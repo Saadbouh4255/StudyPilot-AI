@@ -12,13 +12,13 @@ import { savePack as saveOfflinePackDb, getPack as getOfflinePackDb, removePack 
 const words = {
   en: { dashboard: 'Dashboard', courses: 'My courses', search: 'Search', progress: 'Progress',
     plan: 'Study plan', exports: 'Export center', preferences: 'Preferences', welcome: 'Welcome back', signout: 'Sign out',
-    dna: 'Knowledge DNA', mistakes: 'Mistake Detective', teachback: 'Teach Back AI', examrescue: 'Exam Rescue Mode', offlinepack: 'Offline Study Pack', tools: 'Tools' },
+    dna: 'Knowledge DNA', mistakes: 'Mistake Detective', teachback: 'Teach Back AI', examrescue: 'Exam Rescue Mode', offlinepack: 'Offline Study Pack', tools: 'Tools', addCourse: 'Add a course' },
   fr: { dashboard: 'Tableau de bord', courses: 'Mes cours', search: 'Recherche', progress: 'Progrès',
     plan: 'Plan de révision', exports: "Centre d'export", preferences: 'Préférences', welcome: 'Bon retour', signout: 'Déconnexion',
-    dna: 'ADN des connaissances', mistakes: "Détective d'erreurs", teachback: 'Teach Back AI', examrescue: 'Mode Exam Rescue', offlinepack: 'Pack hors ligne', tools: 'Outils' },
+    dna: 'ADN des connaissances', mistakes: "Détective d'erreurs", teachback: 'Teach Back AI', examrescue: 'Mode Exam Rescue', offlinepack: 'Pack hors ligne', tools: 'Outils', addCourse: 'Ajouter un cours' },
   ar: { dashboard: 'لوحة التحكم', courses: 'دوراتي', search: 'بحث', progress: 'تقدمي',
     plan: 'خطة الدراسة', exports: 'مركز التصدير', preferences: 'التفضيلات', welcome: 'مرحبًا بعودتك', signout: 'تسجيل الخروج',
-    dna: 'خريطة المعرفة', mistakes: 'محقق الأخطاء', teachback: 'علّم الذكاء الاصطناعي', examrescue: 'إنقاذ الامتحان', offlinepack: 'حزمة دون اتصال', tools: 'الأدوات' },
+    dna: 'خريطة المعرفة', mistakes: 'محقق الأخطاء', teachback: 'علّم الذكاء الاصطناعي', examrescue: 'إنقاذ الامتحان', offlinepack: 'حزمة دون اتصال', tools: 'الأدوات', addCourse: 'إضافة مقرر' },
 }
 // Student-facing copy for loading / waiting / error states, fully localized.
 // Technical details (provider names, quotas, retries, endpoints) stay in
@@ -32,6 +32,7 @@ const STR = {
     previewBanner: "Preview mode — AI study tools aren't available right now, but you can explore the interface.",
     chooseCount: 'Please choose between 1 and 50 questions.',
     chooseConcept: 'Please select at least one concept from your course.',
+    askFirst: 'Please write your question first.', chooseCourse: 'Please open a course first, then try again.',
     analysisReading: 'Reading your course…',
     analysisFinding: 'Finding the key ideas…',
     analysisPreparing: 'Preparing your revision materials…',
@@ -65,6 +66,7 @@ const STR = {
     previewBanner: "Mode aperçu — les outils d'étude IA ne sont pas disponibles pour le moment, mais vous pouvez explorer l'interface.",
     chooseCount: 'Veuillez choisir entre 1 et 50 questions.',
     chooseConcept: 'Veuillez sélectionner au moins un concept de votre cours.',
+    askFirst: 'Veuillez d’abord écrire votre question.', chooseCourse: 'Veuillez d’abord ouvrir un cours, puis réessayer.',
     analysisReading: 'Lecture de votre cours…',
     analysisFinding: 'Recherche des idées clés…',
     analysisPreparing: 'Préparation de vos supports de révision…',
@@ -98,6 +100,7 @@ const STR = {
     previewBanner: 'وضع المعاينة — أدوات الدراسة بالذكاء الاصطناعي غير متاحة حالياً، لكن يمكنك استكشاف الواجهة.',
     chooseCount: 'يرجى اختيار ما بين سؤال واحد و٥٠ سؤالاً.',
     chooseConcept: 'يرجى اختيار مفهوم واحد على الأقل من مقررك.',
+    askFirst: 'يرجى كتابة سؤالك أولاً.', chooseCourse: 'يرجى فتح مقرر أولاً ثم المحاولة مجدداً.',
     analysisReading: 'جارٍ قراءة المقرر…',
     analysisFinding: 'جارٍ إيجاد الأفكار الرئيسية…',
     analysisPreparing: 'جارٍ تجهيز مواد المراجعة…',
@@ -131,11 +134,13 @@ function studentText(raw, lang = 'en') {
   if (!raw || typeof raw !== 'string') return raw
   const s = uiText(lang)
   if (/question_count|between 1 and 50/i.test(raw)) return s.chooseCount
-  if (/concepts must|valid course_id|selected concepts/i.test(raw)) return s.chooseConcept
+  if (/concepts must|selected concepts/i.test(raw)) return s.chooseConcept
+  if (/valid course_id|provide a valid course/i.test(raw)) return s.chooseCourse
+  if (/details are required|details must be/i.test(raw)) return s.askFirst
   if (/rate.?limit|quota|429|too many requests|busy/i.test(raw)) return s.busyAssistant
   if (/timeout|timed out|network|reach the server|could not be reached|failed to fetch|connection/i.test(raw)) return s.connectionError
   if (/groq|api key|credential|authentication failed|unsupported.*model|model.*unavailable|configure.*server|provider|missing_api_key|demo|demonstration/i.test(raw)) return s.unavailable
-  if (/\b\d{3}\b|https?:|endpoint|\btokens?\b|chunk|worker|process_ai_jobs|scheduler/i.test(raw)) return s.genericError
+  if (/\b\d{3}\b|https?:|endpoint|\btokens?\b|chunk|worker|process_ai_jobs|scheduler|\bjson\b|conversation context|history must/i.test(raw)) return s.genericError
   return raw
 }
 
@@ -234,6 +239,24 @@ function RichText({ text }) {
         const rows = lines.filter(l => l.trim().includes('|')).map(l => l.split('|').map(c => c.trim()).filter((c, idx, arr) => !(idx === 0 && c === '') && !(idx === arr.length - 1 && c === '')))
         const clean = rows.filter(r => !r.every(c => /^:?-{2,}:?$/.test(c)))
         if (clean.length >= 2) return <div key={i} className="table-wrap"><table className="rich-table"><thead><tr>{clean[0].map((c,j)=><th key={j}>{renderInline(c,`${i}h${j}`)}</th>)}</tr></thead><tbody>{clean.slice(1).map((r,ri)=><tr key={ri}>{r.map((c,j)=><td key={j}>{renderInline(c,`${i}${ri}${j}`)}</td>)}</tr>)}</tbody></table></div>
+      }
+      // Heading/paragraph lines followed by a table in the same block
+      // (models often emit single newlines): render the lead-in, then the table.
+      const tableStart = lines.findIndex((l, idx) => idx + 1 < lines.length && l.includes('|') && lines[idx + 1].includes('|') && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[idx + 1]) && lines[idx + 1].includes('-'))
+      if (tableStart > 0) {
+        const lead = lines.slice(0, tableStart)
+        const tableLines = []
+        for (let j = tableStart; j < lines.length; j++) { if (!lines[j].includes('|')) break; tableLines.push(lines[j]) }
+        const rows = tableLines.map(l => l.split('|').map(c => c.trim()).filter((c, idx, arr) => !(idx === 0 && c === '') && !(idx === arr.length - 1 && c === '')))
+        const clean = rows.filter(r => !r.every(c => /^:?-{2,}:?$/.test(c)))
+        if (clean.length >= 2) {
+          return <div key={i}>
+            {lead.map((line, j) => /^#{1,3}\s+/.test(line)
+              ? <h4 key={`lead${j}`}>{renderInline(line.replace(/^#{1,3}\s+/, ''), `${i}lead${j}`)}</h4>
+              : <p key={`lead${j}`}>{renderInline(line, `${i}lead${j}`)}</p>)}
+            <div className="table-wrap"><table className="rich-table"><thead><tr>{clean[0].map((c,j)=><th key={j}>{renderInline(c,`${i}h${j}`)}</th>)}</tr></thead><tbody>{clean.slice(1).map((r,ri)=><tr key={ri}>{r.map((c,j)=><td key={j}>{renderInline(c,`${i}${ri}${j}`)}</td>)}</tr>)}</tbody></table></div>
+          </div>
+        }
       }
       if (lines.every(l => /^[-*]\s+/.test(l))) return <ul key={i}>{lines.map((l, j) => <li key={j}>{renderInline(l.replace(/^[-*]\s+/, ''), `${i}-${j}`)}</li>)}</ul>
       if (lines.every(l => /^\d+\.\s+/.test(l))) return <ol key={i}>{lines.map((l, j) => <li key={j}>{renderInline(l.replace(/^\d+\.\s+/, ''), `${i}-${j}`)}</li>)}</ol>
@@ -395,13 +418,13 @@ function Dashboard({ data, onNavigate, onCourse, onLanguageChange }) {
   ;(data?.recent_results || []).forEach((r) => { resultByTitle[r.course_title] = r })
   const tasks = (data?.recent_courses || []).slice(0, 4).map((c) => {
     const r = resultByTitle[c.title]
-    if (!r) return { id: c.id, title: `Take your first quiz: ${c.title}`, detail: 'Not practiced yet', pill: 'New', pillClass: 'pill-new' }
+    if (!r) return { id: c.id, title: tr(`Take your first quiz: ${c.title}`, `Faites votre premier quiz : ${c.title}`, `أكمل أول اختبار: ${c.title}`), detail: tr('Not practiced yet', 'Pas encore pratiqué', 'لم يتم التدرب بعد'), pill: 'New', pillClass: 'pill-new' }
     if (r.correct < r.total) return { id: c.id, title: `Review: ${c.title}`, detail: `Last quiz ${r.correct}/${r.total}`, pill: 'Review', pillClass: 'pill-review' }
-    return { id: c.id, title: `Practice more: ${c.title}`, detail: `Last quiz ${r.correct}/${r.total}`, pill: 'Strong', pillClass: 'pill-ok' }
+    return { id: c.id, title: tr(`Practice more: ${c.title}`, `Continuez à pratiquer : ${c.title}`, `تابع التدرب: ${c.title}`), detail: tr(`Last quiz ${r.correct}/${r.total}`, `Dernier quiz ${r.correct}/${r.total}`, `آخر اختبار ${r.correct}/${r.total}`), pill: 'Strong', pillClass: 'pill-ok' }
   })
   return <div className="dashboard-dark">
     <div className="welcome-banner">
-      <div><span className="eyebrow">YOUR LEARNING SPACE</span>
+      <div><span className="eyebrow">{tr('YOUR LEARNING SPACE', 'VOTRE ESPACE D\u2019APPRENTISSAGE', 'مساحة التعلم الخاصة بك')}</span>
         <h2>{isNew ? newTitle : hello}</h2>
         <p>{profile.goals || 'Every great result starts with a small step. Make today count.'}</p>
         <div className="hero-pills">
@@ -434,8 +457,8 @@ function Dashboard({ data, onNavigate, onCourse, onLanguageChange }) {
     </div>
     <div className="dash-grid">
       <section className="dark-card">
-        <div className="card-heading"><div><span className="eyebrow">AT A GLANCE</span><h3>{tr('Your Progress', 'Votre progression', 'تقدمك')}</h3></div>
-          <button className="dash-link" onClick={() => onNavigate('progress')}>View Full Progress <ArrowRight size={15} /></button></div>
+        <div className="card-heading"><div><span className="eyebrow">{tr('AT A GLANCE', 'EN UN COUP D\u0152IL', 'بنظرة سريعة')}</span><h3>{tr('Your Progress', 'Votre progression', 'تقدمك')}</h3></div>
+          <button className="dash-link" onClick={() => onNavigate('progress')}>{tr('View full progress', 'Voir le détail', 'عرض التفاصيل')} <ArrowRight size={15} /></button></div>
         <div className="donut-wrap">
           <div className="donut" role="img" aria-label={`${overviewPct}% ${overviewLabel}`}>
             <svg viewBox="0 0 100 100" width="118" height="118">
@@ -448,36 +471,36 @@ function Dashboard({ data, onNavigate, onCourse, onLanguageChange }) {
           </div>
           <div className="progress-stats">
             <div><BookOpen size={18} className="ps-blue" /><span><strong>{stats.courses || 0}</strong><small>{coursesLabel}</small></span></div>
-            <div><Target size={18} className="ps-teal" /><span><strong>{stats.quizzes_completed || 0}</strong><small>{stats.quizzes_completed ? 'Quizzes completed' : 'Take your first quiz'}</small></span></div>
-            <div><Sparkles size={18} className="ps-gold" /><span><strong>{stats.xp || 0}</strong><small>Total XP · Level {stats.level || 1}</small></span></div>
-            <div><Flame size={18} className="ps-orange" /><span><strong>{stats.streak || 0}</strong><small>Day streak</small></span></div>
+            <div><Target size={18} className="ps-teal" /><span><strong>{stats.quizzes_completed || 0}</strong><small>{stats.quizzes_completed ? tr('Quizzes completed', 'Quiz terminés', 'اختبارات مكتملة') : tr('Take your first quiz', 'Faites votre premier quiz', 'أكمل أول اختبار')}</small></span></div>
+            <div><Sparkles size={18} className="ps-gold" /><span><strong>{stats.xp || 0}</strong><small>{tr(`Total XP · Level ${stats.level || 1}`, `XP total · Niveau ${stats.level || 1}`, `مجموع النقاط · المستوى ${stats.level || 1}`)}</small></span></div>
+            <div><Flame size={18} className="ps-orange" /><span><strong>{stats.streak || 0}</strong><small>{streakLabel}</small></span></div>
           </div>
         </div>
       </section>
       <section className="surface inner-card">
-        <div className="card-heading"><div><span className="eyebrow">STAY ON TRACK</span><h3>{tr('Upcoming Study Tasks', 'Tâches à venir', 'مهام قادمة')}</h3></div>
-          <button className="link-arrow" onClick={() => onNavigate('plan')}>View Plan <ArrowRight size={15} /></button></div>
+        <div className="card-heading"><div><span className="eyebrow">{tr('STAY ON TRACK', 'RESTEZ SUR LA VOIE', 'ابقَ على المسار')}</span><h3>{tr('Upcoming Study Tasks', 'Tâches à venir', 'مهام قادمة')}</h3></div>
+          <button className="link-arrow" onClick={() => onNavigate('plan')}>{tr('View plan', 'Voir le plan', 'عرض الخطة')} <ArrowRight size={15} /></button></div>
         {tasks.length ? <div className="tasks-list">{tasks.map((task) => <button key={task.id} className="task-row" onClick={() => onCourse(task.id, 2)}>
           <span className="task-box" aria-hidden="true" />
           <span className="task-text"><strong>{task.title}</strong>{task.detail && <small>{task.detail}</small>}</span>
           <span className={`task-pill ${task.pillClass}`}>{task.pill === 'New' ? tr('New', 'Nouveau', 'جديد') : task.pill === 'Review' ? tr('Review', 'Révision', 'مراجعة') : tr('Strong', 'Solide', 'قوي')}</span></button>)}</div>
-          : <div className="empty-small"><Target size={25} /><p>No tasks yet. Add a course and take a quiz to get personalized tasks.</p>
-            <button className="button outline" onClick={() => onNavigate('courses')}>Add a course</button></div>}
+          : <div className="empty-small"><Target size={25} /><p>{tr('No tasks yet. Add a course and take a quiz to get personalized tasks.', 'Pas encore de tâches. Ajoutez un cours et faites un quiz pour obtenir des tâches personnalisées.', 'لا مهام بعد. أضف مقرراً وأكمل اختباراً للحصول على مهام مخصصة.')}</p>
+            <button className="button outline" onClick={() => onNavigate('courses')}>{tr('Add a course', 'Ajouter un cours', 'إضافة مقرر')}</button></div>}
       </section>
     </div>
     <div className="dash-grid">
       <section className="surface inner-card">
-        <div className="card-heading"><div><span className="eyebrow">PICK UP WHERE YOU LEFT OFF</span><h3>Recent courses</h3></div>
-          <button className="link-arrow" onClick={() => onNavigate('courses')}>View All Courses <ArrowRight size={15} /></button></div>
+        <div className="card-heading"><div><span className="eyebrow">{tr('PICK UP WHERE YOU LEFT OFF', 'REPRENEZ OÙ VOUS ÉTIEZ', 'تابع من حيث توقفت')}</span><h3>{tr('Recent courses', 'Cours récents', 'المقررات الأخيرة')}</h3></div>
+          <button className="link-arrow" onClick={() => onNavigate('courses')}>{tr('View all courses', 'Voir tous les cours', 'عرض كل المقررات')} <ArrowRight size={15} /></button></div>
         {data?.recent_courses?.length ? data.recent_courses.map((course) =>
           <button className="course-row" key={course.id} onClick={() => onCourse(course.id)}>
             <span className="course-row-icon"><BookOpen size={20} /></span>
-            <span className="course-row-text"><strong>{course.title}</strong><small>{course.summary?.slice(0, 90) || 'Ready to explore'}</small></span>
-            <ArrowRight size={17} /></button>) : <div className="empty-small"><BookOpen size={25} /><p>No courses yet. Upload a PDF to get started.</p>
-              <button className="button outline" onClick={() => onNavigate('courses')}>Add a course</button></div>}
+            <span className="course-row-text"><strong>{course.title}</strong><small>{course.summary?.slice(0, 90) || tr('Ready to explore', 'Prêt à explorer', 'جاهز للاستكشاف')}</small></span>
+            <ArrowRight size={17} /></button>) : <div className="empty-small"><BookOpen size={25} /><p>{tr('No courses yet. Upload a PDF to get started.', 'Pas encore de cours. Importez un PDF pour commencer.', 'لا مقررات بعد. ارفع ملف PDF للبدء.')}</p>
+              <button className="button outline" onClick={() => onNavigate('courses')}>{tr('Add a course', 'Ajouter un cours', 'إضافة مقرر')}</button></div>}
       </section>
       <section className="dark-card dna-card">
-        <div className="card-heading"><div><span className="eyebrow">KNOWLEDGE DNA</span><h3>Your Understanding</h3></div></div>
+        <div className="card-heading"><div><span className="eyebrow">{tr('KNOWLEDGE DNA', 'ADN DES CONNAISSANCES', 'خريطة المعرفة')}</span><h3>{tr('Your understanding', 'Votre compréhension', 'فهمك')}</h3></div></div>
         <div className="dna-card-body">
           <svg className="dna-graph" viewBox="0 0 120 100" width="118" height="98" aria-hidden="true">
             <line x1="60" y1="50" x2="20" y2="22" stroke="#2f7bff" strokeWidth="2" />
@@ -489,27 +512,27 @@ function Dashboard({ data, onNavigate, onCourse, onLanguageChange }) {
             <circle cx="60" cy="50" r="15" fill="#2563eb" stroke="#22d3ee" strokeWidth="2" />
           </svg>
           <div>
-            <p className="muted">{recent ? `Map concepts and evidence-based mastery for ${recent.title}.` : 'Generate a concept map inside a course to see what you know and what needs practice.'}</p>
-            <button className="button cyan-primary small" onClick={() => recent ? onCourse(recent.id, 4) : onNavigate('courses')}><Brain size={16} /> Open Knowledge DNA</button>
+            <p className="muted">{recent ? tr(`Map concepts and evidence-based mastery for ${recent.title}.`, `Cartographiez les concepts et la maîtrise pour ${recent.title}.`, `خريطة المفاهيم وإتقان الأدلة لـ ${recent.title}.`) : tr('Generate a concept map inside a course to see what you know and what needs practice.', 'Générez une carte de concepts dans un cours pour voir ce que vous savez et ce qu’il faut pratiquer.', 'أنشئ خريطة مفاهيم داخل مقرر لترى ما تعرفه وما يحتاج إلى تدريب.')}</p>
+            <button className="button cyan-primary small" onClick={() => recent ? onCourse(recent.id, 4) : onNavigate('courses')}><Brain size={16} /> {tr('Open Knowledge DNA', 'Ouvrir la carte des connaissances', 'افتح خريطة المعرفة')}</button>
           </div>
         </div>
         <div className="dna-legend">
-          <span><i className="dot-ok" /> Consistent practice (≥ 80%)</span>
-          <span><i className="dot-dev" /> Developing (60–79%)</span>
-          <span><i className="dot-need" /> Needs practice (&lt; 60%)</span>
-          <span><i className="dot-none" /> Unassessed</span>
+          <span><i className="dot-ok" /> {tr('Consistent practice (≥ 80%)', 'Pratique régulière (≥ 80 %)', 'ممارسة منتظمة (≥ 80٪)')}</span>
+          <span><i className="dot-dev" /> {tr('Developing (60–79%)', 'En développement (60–79 %)', 'قيد التطوير (60–79٪)')}</span>
+          <span><i className="dot-need" /> {tr('Needs practice (< 60%)', 'À pratiquer (< 60 %)', 'يحتاج إلى تدريب (< 60٪)')}</span>
+          <span><i className="dot-none" /> {tr('Unassessed', 'Non évalué', 'غير مقيّم')}</span>
         </div>
       </section>
     </div>
     <section className="surface inner-card top-gap">
-      <div className="card-heading"><div><span className="eyebrow">SMALL WINS ADD UP</span><h3>Your achievements</h3></div><Award size={21} className="muted" /></div>
+      <div className="card-heading"><div><span className="eyebrow">{tr('SMALL WINS ADD UP', 'LES PETITES VICTOIRES COMPTENT', 'الانتصارات الصغيرة تتراكم')}</span><h3>{tr('Your achievements', 'Vos réussites', 'إنجازاتك')}</h3></div><Award size={21} className="muted" /></div>
       {stats.badges?.length ? <div className="badge-list achieve-row">{stats.badges.slice(0, 3).map((badge) =>
         <div key={badge.id} className="badge-row"><span className="badge-icon"><Trophy size={19} /></span>
           <span><strong>{badge.label}</strong><small>{badge.description}</small></span></div>)}</div>
-        : <div className="empty-small"><Trophy size={26} /><p>Your first badge is waiting. Analyze a course to earn it!</p></div>}
-      <button className="link-arrow lower-link" onClick={() => onNavigate('progress')}>See all achievements <ArrowRight size={15} /></button>
+        : <div className="empty-small"><Trophy size={26} /><p>{tr('Your first badge is waiting. Analyze a course to earn it!', 'Votre premier badge vous attend. Analysez un cours pour l’obtenir !', 'شارتك الأولى بانتظارك. حلّل مقرراً للحصول عليها!')}</p></div>}
+      <button className="link-arrow lower-link" onClick={() => onNavigate('progress')}>{tr('See all achievements', 'Voir toutes mes réussites', 'عرض كل إنجازاتي')} <ArrowRight size={15} /></button>
     </section>
-    <div className="tip-banner"><span><Sparkles size={20} /></span><p><strong>Study tip</strong> · Just {profile.study_minutes || 30} focused minutes a day can change everything. You've got this.</p></div>
+    <div className="tip-banner"><span><Sparkles size={20} /></span><p><strong>{tr('Study tip', 'Conseil d’étude', 'نصيحة للدراسة')}</strong> · {tr(`Just ${profile.study_minutes || 30} focused minutes a day can change everything. You've got this.`, `Juste ${profile.study_minutes || 30} minutes concentrées par jour peuvent tout changer. Vous y arriverez.`, `٣٠ دقيقة مركزة يومياً قد تغيّر كل شيء. يمكنك ذلك.` )}</p></div>
   </div>
 }
 
@@ -1698,7 +1721,7 @@ export default function App() {
       {navigation.filter((item) => ['dashboard', 'courses', 'search', 'progress', 'plan'].includes(item.id)).map(({ id, icon: Icon, label }) => <button key={id}
         className={`nav-item ${view === id ? 'active' : ''}`} aria-current={view === id ? 'page' : undefined}
         onClick={() => navigate(id)}><Icon size={20} strokeWidth={1.9} /><span>{t[label]}</span></button>)}
-        <button className="nav-item" onClick={() => navigate('courses', { focusCourseTitle: true })}><Plus size={20} strokeWidth={1.9} /><span>Add a course</span></button>
+        <button className="nav-item" onClick={() => navigate('courses', { focusCourseTitle: true })}><Plus size={20} strokeWidth={1.9} /><span>{t.addCourse || 'Add a course'}</span></button>
       <div className="sidebar-label">LEARNING TOOLS</div>
         <button className="nav-item" onClick={() => navigate('courses')}><Brain size={20} strokeWidth={1.9} /><span>{t.dna}</span></button>
         <button className="nav-item" onClick={() => navigate('progress')}><FileQuestion size={20} strokeWidth={1.9} /><span>{t.mistakes}</span></button>

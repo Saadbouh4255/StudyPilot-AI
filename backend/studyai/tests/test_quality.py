@@ -127,6 +127,40 @@ class SmartQuizTests(TestCase):
             run_smart_plan(SOURCE, "en", service=service)
 
 
+class ExamRescueFillTests(TestCase):
+    def test_underfilled_exam_plan_rejected_for_regeneration(self):
+        from studyai.workflows import _validate
+
+        result = {
+            "plan": [], "available_minutes": 120,
+            "exam_at": "2026-12-20T09:00:00Z", "timezone": "UTC",
+            "tasks": [
+                {"task_type": "review", "detail": "Revise variables.", "duration_minutes": 30, "status": "pending"},
+                {"task_type": "quiz", "detail": "Quiz on loops.", "duration_minutes": 20, "status": "pending"},
+                {"task_type": "teach_back", "detail": "Explain conditions.", "duration_minutes": 20, "status": "pending"},
+            ],
+        }
+        with self.assertRaises(GroqError):
+            _validate(result, "exam_rescue", SOURCE)
+
+    def test_well_filled_exam_plan_with_breaks_accepted(self):
+        from studyai.workflows import _validate
+
+        result = {
+            "plan": [], "available_minutes": 120,
+            "exam_at": "2026-12-20T09:00:00Z", "timezone": "UTC",
+            "tasks": [
+                {"task_type": "review", "detail": "Revise variables.", "duration_minutes": 40, "status": "pending"},
+                {"task_type": "rest", "detail": "Short break.", "duration_minutes": 10, "status": "pending"},
+                {"task_type": "quiz", "detail": "Quiz on loops.", "duration_minutes": 30, "status": "pending"},
+                {"task_type": "teach_back", "detail": "Explain conditions.", "duration_minutes": 30, "status": "pending"},
+                {"task_type": "rest", "detail": "Short break.", "duration_minutes": 10, "status": "pending"},
+            ],
+        }
+        validated = _validate(result, "exam_rescue", SOURCE)
+        self.assertEqual(sum(t["duration_minutes"] for t in validated["tasks"]), 120)
+
+
 class ReanalyzeTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="alice", password="pass12345")

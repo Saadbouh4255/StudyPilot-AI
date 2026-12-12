@@ -168,6 +168,10 @@ def _validate(result, kind, source):
                 break
         if available_minutes >= 60 and (len(cleaned_tasks) < 3 or all(t.get("task_type") == "rest" for t in cleaned_tasks)):
             raise GroqError("invalid_response", "AI returned an unusable exam plan; please try again.")
+        # Use the student's time effectively: at least 80% scheduled when
+        # there is an hour or more (regeneration gets one more attempt).
+        if available_minutes >= 60 and total < 0.8 * available_minutes:
+            raise GroqError("invalid_response", "AI returned an exam plan that underuses the available study time; schedule review, quiz and teach-back blocks across the full available time, with short rest breaks.")
         result["tasks"] = cleaned_tasks
     elif kind in ("quiz", "corrective_practice"):
         questions = result.get("questions")
@@ -255,7 +259,7 @@ TASKS = {
         '"available_minutes":60,"exam_at":"YYYY-MM-DDTHH:MM:SSZ","timezone":"UTC"}. '
         "Build a realistic exam-rescue plan based on available time, exam date, and weak concepts/evidence. "
         "Prioritize highest-impact weak concepts first. Make tasks specific and actionable, not generic. "
-        "Total task duration must not exceed available_minutes. Return at least 3 and at most 6 tasks, mostly review, quiz and teach_back; include at most one short rest task and never a single rest-only plan. Each task detail must name the specific concept(s) to study, weakest quiz evidence first. "
+        "Use the FULL available time (schedule 90-100% of available_minutes, never more): return 4-8 tasks mixing review, quiz and teach_back blocks, weakest evidence first, with a short 5-10 minute rest task after roughly every 50 minutes of study when the total is at least 90 minutes (at most two rest tasks, never rest-only). Each task detail must name the specific concept(s) to study. "
         "All source_quote values must be contiguous excerpts from the course text."
     ),
     "teach_back": (

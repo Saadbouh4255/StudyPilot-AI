@@ -217,6 +217,20 @@ describe('StudyPilot interface', () => {
     expect(screen.queryByRole('heading', { name: 'A course about gravity.' })).not.toBeInTheDocument()
   })
 
+  it('shows friendly copy instead of raw technical validation messages', async () => {
+    mockBackend({
+      '/tutor/': async () => { throw new Error('details are required for this task') },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue learning' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'AI tutor' }))
+    fireEvent.change(screen.getByLabelText('Ask your tutor'), { target: { value: 'Gravity?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send question' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Please write your question first.')
+    expect(alert).not.toHaveTextContent('details are required')
+  })
+
   it('accepts long pasted course text without truncation', async () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))

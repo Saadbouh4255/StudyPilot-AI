@@ -5,6 +5,20 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Stop stale project processes from earlier sessions first. Background
+# workers hold no port, so a port check alone misses them — duplicates
+# would compete for the same jobs and quota. Only processes whose working
+# directory is inside this repo are touched.
+for pattern in "manage.py process_ai_jobs" "manage.py runserver" "vite --host"; do
+  for pid in $(pgrep -f "$pattern" 2>/dev/null || true); do
+    proc_cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null || true)
+    case "$proc_cwd" in
+      "$PWD"/*) kill "$pid" 2>/dev/null || true ;;
+    esac
+  done
+done
+sleep 1
+
 for port in 8000 5173; do
   if ss -ltn 2>/dev/null | grep -q ":${port} "; then
     echo "Error: port ${port} is already in use. Stop the existing process first, e.g.:"

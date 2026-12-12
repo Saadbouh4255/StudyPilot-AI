@@ -53,7 +53,7 @@ describe('Phase C-G UI integration', () => {
   })
 
   it('renders tutor math, tables and code without raw symbols', async () => {
-    mockBackend({ '/tutor/': async () => ({ answer: 'Le résultat est $x^2 + 1$ pour tout x.\n\n| x | y |\n|---|---|\n| 1 | 2 |\n\n```python\nprint(x)\n```', source_quote: 'Gravity keeps planets in orbit.' }) })
+    mockBackend({ '/tutor/': async () => ({ answer: 'Le résultat est $x^2 + 1$ pour tout x.\n\nComparaison rapide\n| x | y |\n|---|---|\n| 1 | 2 |\n\n```python\nprint(x)\n```', source_quote: 'Gravity keeps planets in orbit.' }) })
     const { container } = render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Continue learning' }))
     fireEvent.click(screen.getByRole('tab', { name: 'AI tutor' }))
@@ -63,6 +63,7 @@ describe('Phase C-G UI integration', () => {
     await waitFor(() => expect(container.querySelector('.katex')).not.toBeNull())
     expect(container.querySelector('.math')?.textContent).toContain('x')
     expect(container.querySelector('table.rich-table')).not.toBeNull()
+    expect(screen.getByText('Comparaison rapide')).toBeInTheDocument()
     expect(container.querySelector('.code-block')).not.toBeNull()
     expect(container.querySelector('.chat-content')?.textContent).not.toContain('$x')
   })
