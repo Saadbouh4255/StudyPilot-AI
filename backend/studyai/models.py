@@ -583,6 +583,7 @@ class QuizGenerationJob(models.Model):
     status = models.CharField(max_length=16, choices=STATUSES, default="queued")
     requested_count = models.PositiveSmallIntegerField()
     generated_count = models.PositiveSmallIntegerField(default=0)
+    smart = models.BooleanField(default=False)
     difficulty = models.CharField(max_length=16, default="mixed")
     coverage = models.CharField(max_length=24, default="entire_course")
     concepts = models.JSONField(default=list, blank=True)

@@ -182,7 +182,17 @@ def _validate(result, kind, source):
                     or item["correct_index"] not in range(4)):
                 raise GroqError("invalid_response", "AI returned an incomplete quiz.")
     elif kind == "tutor":
-        _validate_item(result, ("answer", "source_quote"), source)
+        # Greetings/small talk need no course citation: allow an empty
+        # source_quote only for short greeting-like answers.
+        answer = result.get("answer") if isinstance(result, dict) else None
+        quote = result.get("source_quote") if isinstance(result, dict) else None
+        if (isinstance(answer, str) and answer.strip() and len(answer.strip()) <= 160
+                and not (isinstance(quote, str) and quote.strip())
+                and re.match(r"(?i)\s*(hi|hello|hey|bonjour|salut|bonsoir|merci|thank|thanks|ok|okay|سلام|مرحبا|صباح|مساء)[\s!.،,—-]", answer + " ")
+                and len(re.findall(r"\w+", answer)) <= 25):
+            result["source_quote"] = ""
+        else:
+            _validate_item(result, ("answer", "source_quote"), source)
     elif kind == "teach_back":
         _validate_item(result, ("answer", "source_quote"), source)
         if not isinstance(result.get("feedback", ""), str):
@@ -217,7 +227,7 @@ TASKS = {
         "Create a study-ready course analysis. Summary should be accurate, structured, and under 150 words. "
         "Concepts should capture the most important ideas/definitions/mechanisms (3-5), each detail at most 35 words. "
         "Revision notes should be actionable and include key rules, distinctions, or common mistakes when supported (3-5). "
-        "Key definitions: 3-6 essential terms, each defined in at most 20 words so it is short and memorable, in the requested response language. "
+        "Key definitions: extract ALL important definitions this section actually contains (no fixed count), each defined in at most 20 words so it is short, precise, and memorable, in the requested response language; skip trivia that does not need defining. "
         "No repetition, no invented facts. "
         "IMPORTANT: Write the summary, every concept title/detail and every revision note entirely in the requested response language, even when the course text is in another language. Only source_quote values keep the original course language."
     ),
@@ -286,7 +296,8 @@ TASKS = {
     ),
     "tutor": (
         'Return {"answer":"...","source_quote":"..."}. '
-        "Sound like a patient human tutor having a natural conversation: warm and direct, answer the student's actual question first, in 120-220 words unless the question genuinely needs more depth. "
+        "Sound like a patient human tutor having a natural conversation: warm and direct, answer the student's actual question first. Let response length follow the question naturally — a greeting or simple check gets a brief reply; a complex question gets the depth it needs. "
+        "If the student only greets you or makes small talk (hello, bonjour, thanks, ok...), reply with a short natural greeting in 1-2 sentences: no course content, no example, no follow-up question, and return an empty source_quote. "
         "Use course facts as the primary evidence; if helpful, add brief general explanation but clearly distinguish it from course-supported facts. "
         "Adapt depth to the question: short for simple questions, structured for complex ones. "
         "When useful, include a concrete example, step-by-step reasoning, common mistake, or a short practice prompt; if the student explicitly asks for an example, always give one. "

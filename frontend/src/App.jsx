@@ -3,7 +3,7 @@ import {
   ArrowLeft, ArrowRight, Award, BookOpen, Brain, Check, ChevronDown, Clock3,
   Download, FileQuestion, FileText, Flame, GraduationCap, LayoutDashboard,
   LogOut, Menu, MessageCircle, Plus, Search, Send, Sparkles, Target, Trophy,
-  UploadCloud, X, Settings2,
+  UploadCloud, X, Settings2, RefreshCw,
 } from 'lucide-react'
 import { api, downloadReport } from './api'
 const MathSpan = lazy(() => import('./MathSpan.jsx'))
@@ -53,7 +53,9 @@ const STR = {
     dnaLoading: 'Mapping your concepts…',
     tutorThinking: 'Your tutor is thinking…',
     tutorPlaceholder: 'Ask a question about this course...', tutorAskLabel: 'Ask your tutor',
-    savedOnDevice: 'saved on this device',
+    savedOnDevice: 'saved on this device', smartMode: 'Smart', customMode: 'Custom', smartQuizLabel: 'Smart quiz',
+    smartDescription: 'Questions are chosen automatically to cover the most examinable ideas in this course.',
+    refreshAnalysis: 'Refresh analysis', reanalyzing: 'Preparing an updated version of this course…',
   },
   fr: {
     busyAssistant: "Notre assistant d'étude est très sollicité en ce moment. Veuillez patienter un instant puis réessayer — votre travail est en sécurité.",
@@ -84,7 +86,9 @@ const STR = {
     dnaLoading: 'Cartographie de vos concepts…',
     tutorThinking: 'Votre tuteur réfléchit…',
     tutorPlaceholder: 'Posez une question sur ce cours...', tutorAskLabel: 'Demandez à votre tuteur',
-    savedOnDevice: 'enregistré sur cet appareil',
+    savedOnDevice: 'enregistré sur cet appareil', smartMode: 'Intelligent', customMode: 'Personnalisé', smartQuizLabel: 'Quiz intelligent',
+    smartDescription: 'Les questions sont choisies automatiquement pour couvrir les idées les plus examinables de ce cours.',
+    refreshAnalysis: 'Actualiser l’analyse', reanalyzing: 'Préparation d’une version mise à jour de ce cours…',
   },
   ar: {
     busyAssistant: 'مساعد الدراسة منشغل مع طلاب كثيرين الآن. يرجى الانتظار قليلاً ثم المحاولة مجدداً — عملك محفوظ بأمان.',
@@ -115,7 +119,9 @@ const STR = {
     dnaLoading: 'جارٍ رسم خريطة المفاهيم…',
     tutorThinking: 'المدرّس يفكر…',
     tutorPlaceholder: 'اسأل سؤالاً حول هذا المقرر...', tutorAskLabel: 'اسأل مدرّسك',
-    savedOnDevice: 'محفوظ على هذا الجهاز',
+    savedOnDevice: 'محفوظ على هذا الجهاز', smartMode: 'ذكي', customMode: 'مخصص', smartQuizLabel: 'اختبار ذكي',
+    smartDescription: 'تُختار الأسئلة تلقائياً لتغطية الأفكار الأكثر قابلية للامتحان في هذا المقرر.',
+    refreshAnalysis: 'تحديث التحليل', reanalyzing: 'جارٍ تجهيز نسخة محدّثة من هذا المقرر…',
   },
 }
 const uiText = (lang) => STR[lang] || STR.en
@@ -584,6 +590,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
   const active = generated || stored
   const questions = result?.questions || active?.questions || []
   const answeredCount = questions.filter((_, i) => answers[i] !== undefined).length
+  const [quizMode, setQuizMode] = useState('smart')
   const [countPreset, setCountPreset] = useState('10')
   const [customCount, setCustomCount] = useState('10')
   const [difficulty, setDifficulty] = useState('mixed')
@@ -638,12 +645,14 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
     }
   }
   const generate = async () => {
-    if (countPreset === 'custom' && (!Number.parseInt(customCount, 10) || requestedCount < 1)) { notify(s.chooseCount); return }
-    if (coverage === 'concepts' && !selectedConcepts.length) { notify(s.chooseConcept); return }
-    const data = await run('/quiz/generate/', {
-      course_id: course.id, question_count: requestedCount, difficulty, coverage,
-      ...(coverage === 'concepts' ? { concepts: selectedConcepts } : {}),
-    })
+    if (quizMode === 'custom' && countPreset === 'custom' && (!Number.parseInt(customCount, 10) || requestedCount < 1)) { notify(s.chooseCount); return }
+    if (quizMode === 'custom' && coverage === 'concepts' && !selectedConcepts.length) { notify(s.chooseConcept); return }
+    const data = await run('/quiz/generate/', quizMode === 'smart'
+      ? { course_id: course.id, smart: true }
+      : {
+          course_id: course.id, question_count: requestedCount, difficulty, coverage,
+          ...(coverage === 'concepts' ? { concepts: selectedConcepts } : {}),
+        })
     if (data?.job_id) {
       setResumableJob(null)
       setJobProgress({ jobId: data.job_id, generated: data.generated_count || 0, total: data.requested_count || requestedCount, status: data.status || 'queued', cancellable: true })
@@ -693,6 +702,13 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
     <section className="surface inner-card">
     <div className="card-heading"><div><span className="eyebrow">PRACTICE MAKES PROGRESS</span><h3>Test your knowledge</h3></div><FileQuestion size={23} className="accent-icon" /></div>
     <p className="muted">Questions are generated from this course, never from thin air.</p>
+    <div className="segmented top-gap" aria-label={s.quizCount}>
+      <button type="button" className={quizMode === 'smart' ? 'selected' : ''} onClick={() => setQuizMode('smart')}>{s.smartMode}</button>
+      <button type="button" className={quizMode === 'custom' ? 'selected' : ''} onClick={() => setQuizMode('custom')}>{s.customMode}</button>
+    </div>
+    {quizMode === 'smart'
+      ? <p className="muted">{s.smartDescription}</p>
+      : <>
     <div className="field"><label htmlFor="quiz-count">{s.quizCount}</label>
       <select id="quiz-count" value={countPreset} onChange={(e) => setCountPreset(e.target.value)}>
         {[5, 10, 20, 30, 50].map((n) => <option key={n} value={n}>{n} questions</option>)}
@@ -717,6 +733,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
           onChange={(e) => setSelectedConcepts((old) => e.target.checked ? [...old, title] : old.filter((t) => t !== title))} />
           <span className="option-text">{title}</span></label>
       )) : <p className="muted">No concepts are available yet — generate Knowledge DNA first, or choose another coverage.</p>}</div>}
+      </>}
     {jobProgress && <div className="field" aria-live="polite">
       <span>{s.quizPreparing} <AiDots /></span>
       <span>{jobProgress.generated} of {jobProgress.total} ready. {s.quizWaiting}</span>
@@ -735,7 +752,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
       }}>{course.quizzes.map((quiz, index) => <option key={quiz.id} value={quiz.id}>Quiz {index + 1} · {new Date(quiz.created_at).toLocaleDateString()}</option>)}</select></div>}
     {questions.length ? <form onSubmit={submit} className="question-list">
       <div className="quiz-progress-head">
-        <span>{result ? `Question ${questions.length} of ${questions.length} answered` : `${answeredCount} of ${questions.length} answered`}</span>
+        <span>{active?.smart ? `${s.smartQuizLabel} · ` : ''}{result ? `Question ${questions.length} of ${questions.length} answered` : `${answeredCount} of ${questions.length} answered`}</span>
         <span className="rail-bar quiz-progress-bar" role="progressbar" aria-label="Quiz progress" aria-valuemin={0} aria-valuemax={questions.length} aria-valuenow={result ? questions.length : answeredCount}><span style={{ width: `${questions.length ? Math.round(((result ? questions.length : answeredCount) / questions.length) * 100) : 0}%` }} /></span>
       </div>
       {questions.map((question, index) => <fieldset key={`${active.id || active.quiz_id}-${index}`} className="question">
@@ -1025,7 +1042,7 @@ function CourseDetail({ course, back, run, busy, refresh, history, notify, expor
     <div className="page-heading course-band-head"><div><span className="eyebrow">COURSE WORKSPACE</span><h1>{course.title}</h1>
       <p>Your course, distilled into the things that matter most.</p>
       <div className="course-chips"><span><BookOpen size={13} /> {analysis.concepts?.length || 0} key concepts</span><span><FileQuestion size={13} /> {course.quizzes?.length || 0} quizzes</span></div></div>
-      <div className="action-row"><button className="button outline" aria-current={tab === 'tutor' ? 'page' : undefined} onClick={() => setTab('tutor')}>AI tutor</button><button className="button outline" onClick={() => {
+      <div className="action-row"><button className="button outline" aria-current={tab === 'tutor' ? 'page' : undefined} onClick={() => setTab('tutor')}>AI tutor</button><button className="button outline" onClick={async () => { notify(uiText(user?.language || 'en').reanalyzing); await run(`/courses/${course.id}/reanalyze/`, {}); await refresh() }}><RefreshCw size={15} /> {uiText(user?.language || 'en').refreshAnalysis}</button><button className="button outline" onClick={() => {
         const key = `studypilot.offline.${user?.username || 'anon'}`
         const existing = JSON.parse(localStorage.getItem(key) || '{"courses":{}}')
         existing.courses = existing.courses || {}

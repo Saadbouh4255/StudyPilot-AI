@@ -119,9 +119,30 @@ def _known_concept_titles(course):
     return titles
 
 
+def _smart_quiz_config(course):
+    """Automatic Smart Quiz settings derived from the course itself:
+    count scales with the number of distinct known concepts (full coverage
+    of examinable topics, bounded 5-20), mixed difficulty, entire course."""
+    titles = []
+    analysis = course.analysis or {}
+    if isinstance(analysis, dict):
+        titles += [c.get("title") for c in analysis.get("concepts", []) if isinstance(c, dict) and c.get("title")]
+    titles += list(CourseConcept.objects.filter(course=course).order_by("title").values_list("title", flat=True))
+    titles = list(dict.fromkeys(titles))
+    count = max(5, min(20, round(1.5 * len(titles)))) if titles else 10
+    return count, "mixed", "entire_course", titles
+
+
 def _parse_quiz_config(data, kind, course, user):
     """Validate quiz-generation options; return (count, difficulty, coverage, titles, details_suffix)."""
     from .learning import weak_concept_titles
+
+    if kind == "quiz" and data.get("smart") is True:
+        count, difficulty, coverage, titles = _smart_quiz_config(course)
+        suffix = f"Difficulty: {difficulty}. Coverage: {coverage}."
+        if titles:
+            suffix += " Focus concepts: " + ", ".join(titles) + "."
+        return count, difficulty, coverage, titles, suffix
 
     difficulty = data.get("difficulty", "mixed")
     if difficulty not in QUIZ_DIFFICULTIES:
@@ -157,7 +178,7 @@ def _job_payload(job):
     payload = {
         "job_id": str(job.id), "status": job.status,
         "requested_count": job.requested_count, "generated_count": job.generated_count,
-        "difficulty": job.difficulty, "coverage": job.coverage,
+        "difficulty": job.difficulty, "coverage": job.coverage, "smart": bool(job.smart),
         "progress": round((job.generated_count / job.requested_count) * 100) if job.requested_count else 0,
         "error": job.error or None,
         "retry_at": job.retry_at.isoformat() if job.retry_at else None,
@@ -250,7 +271,7 @@ def _execute(request, kind, course_text=None, course_title=None):
                 job = QuizGenerationJob.objects.create(
                     owner=request.user, course=course, requested_count=quiz_count,
                     difficulty=quiz_difficulty, coverage=quiz_coverage, concepts=quiz_titles,
-                    details=details, language=language,
+                    details=details, language=language, smart=data.get("smart") is True,
                 )
                 return JsonResponse(_job_payload(job), status=202)
         result = run_task(
@@ -401,6 +422,11 @@ def _execute(request, kind, course_text=None, course_title=None):
         elif kind in ("quiz", "corrective_practice"):
             result["quiz_id"] = str(Quiz.objects.create(course=course, questions=result["questions"]).id)
             result["questions"] = public_questions(result["questions"])
+            if data.get("smart") is True:
+                result["smart"] = True
+                result["question_count"] = quiz_count
+                result["difficulty"] = quiz_difficulty
+                result["coverage"] = quiz_coverage
         elif kind == "tutor":
             TutorMessage.objects.create(course=course, user=request.user, question=details,
                                         answer=result["answer"], source_quote=result["source_quote"])
@@ -633,6 +659,54 @@ def course_progress(request, course_id):
     if course is None:
         return _error("not_found", "Course not found.", 404)
     return JsonResponse(_course_progress(course))
+
+
+@require_POST
+@authenticated
+def reanalyze_course(request, course_id):
+    """Re-run analysis with current prompts. The existing analysis is kept
+    until a validated replacement succeeds (worker overwrites only on
+    completion; the sync path below replaces only after validation), and
+    queued work resumes from scratch with the new prompts."""
+    course = owned_course(request.user, course_id)
+    if course is None:
+        return _error("not_found", "Course not found.", 404)
+    if course.analysis_state in ("queued", "processing"):
+        return _error("course_not_ready", "This course is already being prepared. Please wait for it to finish.", 409)
+    if len(course.content) > MAX_COURSE_CHARS:
+        course.analysis_state = "queued"
+        course.analysis_parts = []
+        course.analysis_progress = 0
+        course.analysis_total = len(course_sections(course.content))
+        course.analysis_chunk_chars = SECTION_CHARS
+        course.analysis_retry_at = timezone.now()
+        course.analysis_retry_count = 0
+        course.analysis_error = ""
+        course.save(update_fields=[
+            "analysis_state", "analysis_parts", "analysis_progress", "analysis_total",
+            "analysis_chunk_chars", "analysis_retry_at", "analysis_retry_count", "analysis_error",
+        ])
+        return JsonResponse(_course_progress(course), status=202)
+    try:
+        result = run_task(
+            "analysis", course.content, course.language or profile_for(request.user).language,
+            service=get_service("analysis"),
+        )
+    except GroqError as exc:
+        response = JsonResponse({"error": {
+            "code": exc.code, "message": str(exc),
+            **({"retry_after": exc.retry_after} if exc.retry_after is not None else {}),
+        }}, status=exc.status)
+        if exc.retry_after is not None:
+            response["Retry-After"] = str(exc.retry_after)
+        return response
+    except (ValueError, TypeError) as exc:
+        return _error("invalid_input", str(exc), 400)
+    course.analysis = result
+    course.analysis_state = "ready"
+    course.analysis_error = ""
+    course.save(update_fields=["analysis", "analysis_state", "analysis_error"])
+    return JsonResponse({**result, "course_id": str(course.id)})
 
 
 @require_POST

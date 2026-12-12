@@ -1,0 +1,155 @@
+import hashlib
+import json
+import re
+from unittest.mock import Mock, patch
+
+from django.contrib.auth.models import User
+from django.test import Client, TestCase
+
+from studyai.groq import GroqError
+from studyai.models import Course
+from studyai.workflows import run_task
+
+QUOTE = "Gravity keeps planets in orbit."
+SOURCE = "Gravity keeps planets in orbit. Mass attracts mass across distance."
+
+
+def make_course(user, content=SOURCE, analysis=None, state="ready"):
+    return Course.objects.create(
+        owner=user, title="Physics", content=content,
+        content_hash=hashlib.sha256(content.encode()).hexdigest(),
+        language="en",
+        analysis=analysis if analysis is not None else {
+            "summary": "s", "source_quote": QUOTE,
+            "concepts": [{"title": "Gravity", "detail": "Attraction.", "source_quote": QUOTE}],
+            "revision_notes": [{"title": "N", "detail": "D.", "source_quote": QUOTE}],
+        },
+        analysis_state=state, analysis_progress=1, analysis_total=1)
+
+
+class GreetingTutorTests(TestCase):
+    def test_greeting_answer_needs_no_source_quote(self):
+        service = Mock()
+        service.chat.return_value = {"answer": "Bonjour ! Comment puis-je vous aider ?", "source_quote": ""}
+        result = run_task("tutor", SOURCE, "fr", details="Bonjour", service=service)
+        self.assertEqual(result["source_quote"], "")
+
+    def test_non_greeting_answer_still_requires_quote(self):
+        service = Mock()
+        service.chat.return_value = {"answer": "Gravity is a force described in detail here.", "source_quote": ""}
+        with self.assertRaises(GroqError):
+            run_task("tutor", SOURCE, "en", details="What is gravity?", service=service)
+
+
+class UncappedDefinitionsTests(TestCase):
+    def test_all_definitions_extracted_without_numeric_cap(self):
+        definitions = [
+            {"term": f"Term{i}", "definition": f"Short definition {i}.", "source_quote": QUOTE}
+            for i in range(12)
+        ]
+        service = Mock()
+        service.chat.return_value = {
+            "summary": "s", "source_quote": QUOTE,
+            "concepts": [{"title": "Gravity", "detail": "Attraction.", "source_quote": QUOTE}],
+            "revision_notes": [{"title": "N", "detail": "D.", "source_quote": QUOTE}],
+            "key_definitions": definitions,
+        }
+        result = run_task("analysis", SOURCE, "en", service=service)
+        self.assertEqual(len(result["key_definitions"]), 12)
+        prompt_system = service.chat.call_args.args[0]
+        self.assertNotIn("3-6 essential", prompt_system)
+
+
+class SmartQuizTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="pass12345")
+        self.client.force_login(self.user)
+        concepts = [{"title": f"Concept{i}", "detail": "D.", "source_quote": QUOTE} for i in range(10)]
+        self.course = make_course(self.user, analysis={
+            "summary": "s", "source_quote": QUOTE, "concepts": concepts,
+            "revision_notes": [{"title": "N", "detail": "D.", "source_quote": QUOTE}],
+        })
+
+    def _fake_service(self):
+        counter = {"n": 0}
+
+        def fake_chat(system, prompt, context=None, structured=True, **kw):
+            ask = int(re.search(r"exactly (\d+)", system).group(1))
+            start = counter["n"]
+            counter["n"] += ask
+            return {"questions": [{
+                "question": f"Smart question {i} about gravity?",
+                "options": [f"A{i}", f"B{i}", f"C{i}", f"D{i}"],
+                "correct_index": i % 4,
+                "explanation": f"Because gravity topic {i}.",
+                "source_quote": QUOTE,
+            } for i in range(start, start + ask)]}
+
+        service = Mock()
+        service.chat.side_effect = fake_chat
+        return service
+
+    def test_smart_quiz_auto_count_and_coverage(self):
+        # 10 known concepts -> round(1.5*10)=15 questions, mixed difficulty, entire course.
+        with patch("studyai.views.get_service", return_value=self._fake_service()):
+            res = self.client.post("/api/quiz/generate/", data=json.dumps(
+                {"course_id": str(self.course.id), "smart": True}), content_type="application/json")
+        self.assertEqual(res.status_code, 202, res.content)  # >5 -> background job
+        data = res.json()
+        self.assertEqual(data["requested_count"], 15)
+        self.assertEqual(data["difficulty"], "mixed")
+        self.assertEqual(data["coverage"], "entire_course")
+        self.assertTrue(data["smart"])
+
+
+class ReanalyzeTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="alice", password="pass12345")
+        self.client.force_login(self.user)
+        self.course = make_course(self.user)
+
+    def _new_result(self):
+        return {
+            "summary": "Updated summary.", "source_quote": QUOTE,
+            "concepts": [{"title": "Gravity", "detail": "Attraction.", "source_quote": QUOTE}],
+            "revision_notes": [{"title": "N2", "detail": "D2.", "source_quote": QUOTE}],
+            "key_definitions": [{"term": "Gravity", "definition": "Attraction between masses.", "source_quote": QUOTE}],
+        }
+
+    def test_short_course_reanalysis_replaces_analysis(self):
+        with patch("studyai.views.run_task", return_value=self._new_result()) as mock_run:
+            res = self.client.post(f"/api/courses/{self.course.id}/reanalyze/", data="{}", content_type="application/json")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.course.refresh_from_db()
+        self.assertEqual(self.course.analysis["summary"], "Updated summary.")
+        self.assertEqual(self.course.analysis["key_definitions"][0]["term"], "Gravity")
+        self.assertEqual(mock_run.call_args.args[0], "analysis")
+
+    def test_failed_reanalysis_preserves_existing_analysis(self):
+        old = dict(self.course.analysis)
+        with patch("studyai.views.run_task", side_effect=GroqError("rate_limited", "busy", 429, retry_after=30)):
+            res = self.client.post(f"/api/courses/{self.course.id}/reanalyze/", data="{}", content_type="application/json")
+        self.assertEqual(res.status_code, 429)
+        self.course.refresh_from_db()
+        self.assertEqual(self.course.analysis, old)
+        self.assertEqual(self.course.analysis_state, "ready")
+
+    def test_long_course_reanalysis_queues_and_preserves_old_analysis(self):
+        long_content = SOURCE + " Extra material." * 8000
+        course = make_course(self.user, content=long_content)
+        old = dict(course.analysis)
+        res = self.client.post(f"/api/courses/{course.id}/reanalyze/", data="{}", content_type="application/json")
+        self.assertEqual(res.status_code, 202, res.content)
+        course.refresh_from_db()
+        self.assertEqual(course.analysis_state, "queued")
+        self.assertEqual(course.analysis, old)
+        self.assertEqual(course.analysis_parts, [])
+
+    def test_reanalysis_ownership_and_state_guards(self):
+        other = User.objects.create_user(username="bob", password="pass12345")
+        other_course = make_course(other)
+        res = self.client.post(f"/api/courses/{other_course.id}/reanalyze/", data="{}", content_type="application/json")
+        self.assertEqual(res.status_code, 404)
+        busy = make_course(self.user, content=SOURCE + "unique busy content", state="queued")
+        res = self.client.post(f"/api/courses/{busy.id}/reanalyze/", data="{}", content_type="application/json")
+        self.assertEqual(res.status_code, 409)

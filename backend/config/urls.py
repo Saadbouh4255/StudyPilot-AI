@@ -11,6 +11,7 @@ urlpatterns = [
     path("api/courses/analyze/", views.analyze),
     path("api/courses/<uuid:course_id>/status/", views.course_progress),
     path("api/courses/<uuid:course_id>/retry/", views.retry_course),
+    path("api/courses/<uuid:course_id>/reanalyze/", views.reanalyze_course),
     path("api/quiz/generate/", views.quiz),
     path("api/quiz/generate/<uuid:job_id>/status/", views.quiz_job_status),
     path("api/quiz/generate/<uuid:job_id>/cancel/", views.quiz_job_cancel),
