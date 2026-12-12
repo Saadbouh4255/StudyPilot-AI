@@ -597,6 +597,30 @@ class QuizGenerationJob(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
+class AiQuotaState(models.Model):
+    """Shared Groq quota snapshot per model scope, persisted in the database
+    so the web process, background workers, and restarts all see one state.
+
+    ``scope`` is the model name (Groq limits are scoped per organization and
+    model; all current keys belong to one organization). Values mirror the
+    provider's ``x-ratelimit-*`` headers; reservations use single conditional
+    UPDATEs so concurrent processes cannot overspend the tracked budget.
+    """
+
+    scope = models.CharField(max_length=128, unique=True, db_index=True)
+    remaining_tokens = models.IntegerField(null=True, blank=True)
+    remaining_requests = models.IntegerField(null=True, blank=True)
+    limit_tokens = models.IntegerField(null=True, blank=True)
+    limit_requests = models.IntegerField(null=True, blank=True)
+    reset_tokens_at = models.DateTimeField(null=True, blank=True)
+    reset_requests_at = models.DateTimeField(null=True, blank=True)
+    deferred_since = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"AiQuotaState({self.scope}, tokens={self.remaining_tokens}/{self.limit_tokens})"
+
+
 class TutorMessage(models.Model):
     course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="messages")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)

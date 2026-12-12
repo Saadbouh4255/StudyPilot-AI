@@ -160,7 +160,7 @@ class GroqService:
         # background features defer while shared tokens are below reserve+cost.
         try:
             get_scheduler().before_request(
-                self.feature, est_tokens=self._estimated_tokens(payload), priority=self.priority,
+                self.feature, est_tokens=self._estimated_tokens(payload), priority=self.priority, model=self.model,
             )
         except DeferredRequest as deferred:
             raise GroqError(
@@ -186,7 +186,7 @@ class GroqService:
                     )
                 finally:
                     slot.release()
-                get_scheduler().record_headers(response.headers)
+                get_scheduler().record_headers(response.headers, model=self.model)
             except requests.Timeout:
                 if attempt < 2:
                     self.sleep(min(8, 0.5 * 2**attempt))

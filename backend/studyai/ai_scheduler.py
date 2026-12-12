@@ -13,6 +13,13 @@ buckets from the provider's ``x-ratelimit-*`` response headers and:
 - prevents starvation: a background feature deferred longer than the
   configured maximum wait may proceed without the reserve.
 
+State is persisted in the ``AiQuotaState`` database table, scoped by model
+(Groq limits are per organization and per model), so the web process,
+background workers, and restarts all share one consistent view. Reservations
+are single conditional UPDATEs in the database, so concurrent processes
+cannot overspend the tracked budget. If the database is unavailable (unit
+tests without DB access), scheduling falls back to in-process memory.
+
 The scheduler never bypasses provider limits: it only delays work until the
 provider's own bucket has refilled, and surfaces accurate retry times.
 """
@@ -21,10 +28,12 @@ import math
 import re
 import threading
 import time
+from datetime import timedelta
 
 from django.conf import settings
+from django.db.models import Case, F, IntegerField, Value, When
+from django.utils import timezone
 
-# feature -> priority class: 0 interactive (never deferred for reserve), 1 background.
 FEATURE_PRIORITY = {
     "tutor": 0,
     "teach_back": 0,
@@ -86,82 +95,243 @@ class DeferredRequest(Exception):
         self.kind = kind
 
 
+class _DBUnavailable(Exception):
+    pass
+
+
+def _scope(model):
+    return str(model or "default")[:128]
+
+
 class QuotaScheduler:
     def __init__(self):
         self._lock = threading.Lock()
-        self.reset()
+        self._mem = {}  # scope -> state dict (fallback when DB unavailable)
 
-    def reset(self):
-        with self._lock:
-            self.remaining_tokens = None
-            self.remaining_requests = None
-            self.limit_tokens = None
-            self.limit_requests = None
-            self.reset_tokens_at = None  # monotonic deadline
-            self.reset_requests_at = None
-            self._wait_since = {}
+    # -- low-level DB helpers (with locked-database retries) ------------------
+    def _db(self, fn):
+        from django.db import OperationalError
 
-    # -- provider feedback -------------------------------------------------
-    def record_headers(self, headers):
+        last = None
+        for attempt in range(4):
+            try:
+                return fn()
+            except OperationalError as exc:
+                last = exc
+                if "locked" not in str(exc).lower():
+                    raise _DBUnavailable(str(exc)) from exc
+                time.sleep(0.25 * (attempt + 1))
+            except Exception as exc:  # DB access forbidden in SimpleTestCase, etc.
+                raise _DBUnavailable(str(exc)) from exc
+        raise _DBUnavailable(str(last))
+
+    def _row(self, scope):
+        from studyai.models import AiQuotaState
+
+        def _get():
+            row, _ = AiQuotaState.objects.get_or_create(scope=scope)
+            return row
+
+        return self._db(_get)
+
+    def _refill_db(self, scope):
+        from studyai.models import AiQuotaState
+
+        now = timezone.now()
+        row = self._row(scope)
+        updates = {}
+        if row.reset_tokens_at and row.reset_tokens_at <= now and row.limit_tokens is not None:
+            updates["remaining_tokens"] = row.limit_tokens
+            updates["reset_tokens_at"] = None
+            updates["deferred_since"] = None
+        if row.reset_requests_at and row.reset_requests_at <= now and row.limit_requests is not None:
+            updates["remaining_requests"] = row.limit_requests
+            updates["reset_requests_at"] = None
+        if updates:
+            updates["updated_at"] = now
+
+            def _apply():
+                AiQuotaState.objects.filter(scope=scope).update(**updates)
+
+            self._db(_apply)
+        return now
+
+    def _spend_db(self, scope, est, threshold=None):
+        """Atomically spend ``est`` tokens.
+
+        With ``threshold`` set, succeeds only if remaining >= threshold before
+        spending (single conditional UPDATE). Without it, spends down to 0.
+        Returns True if the spend happened.
+        """
+        from studyai.models import AiQuotaState
+
+        est = int(est or 0)
+        now = timezone.now()
+
+        def _do():
+            qs = AiQuotaState.objects.filter(scope=scope)
+            if threshold is not None:
+                qs = qs.filter(remaining_tokens__gte=threshold)
+                updated = qs.update(
+                    remaining_tokens=F("remaining_tokens") - est,
+                    remaining_requests=F("remaining_requests") - 1,
+                    updated_at=now,
+                )
+                return bool(updated)
+            qs.filter(remaining_tokens__isnull=False).update(
+                remaining_tokens=Case(
+                    When(remaining_tokens__gte=est, then=F("remaining_tokens") - est),
+                    default=Value(0), output_field=IntegerField(),
+                ),
+                remaining_requests=Case(
+                    When(remaining_requests__isnull=True, then=None),
+                    When(remaining_requests__gte=1, then=F("remaining_requests") - 1),
+                    default=Value(0), output_field=IntegerField(),
+                ),
+                updated_at=now,
+            )
+            return True
+
+        return self._db(_do)
+
+    # -- provider feedback -----------------------------------------------------
+    def record_headers(self, headers, model=None):
         if not headers:
             return
+        scope = _scope(model)
         h = {str(k).lower(): v for k, v in dict(headers).items()}
-        now = time.monotonic()
-        with self._lock:
-            for name, attr in (("x-ratelimit-remaining-tokens", "remaining_tokens"),
-                               ("x-ratelimit-limit-tokens", "limit_tokens"),
-                               ("x-ratelimit-remaining-requests", "remaining_requests"),
-                               ("x-ratelimit-limit-requests", "limit_requests")):
-                if name in h:
-                    try:
-                        setattr(self, attr, int(float(h[name])))
-                    except (TypeError, ValueError):
-                        pass
-            delay = _raw_seconds(h.get("x-ratelimit-reset-tokens"))
-            if delay:
-                self.reset_tokens_at = now + delay
-            delay = _raw_seconds(h.get("x-ratelimit-reset-requests"))
-            if delay:
-                self.reset_requests_at = now + delay
+        values = {}
+        for name, attr in (("x-ratelimit-remaining-tokens", "remaining_tokens"),
+                           ("x-ratelimit-limit-tokens", "limit_tokens"),
+                           ("x-ratelimit-remaining-requests", "remaining_requests"),
+                           ("x-ratelimit-limit-requests", "limit_requests")):
+            if name in h:
+                try:
+                    values[attr] = int(float(h[name]))
+                except (TypeError, ValueError):
+                    pass
+        delay = _raw_seconds(h.get("x-ratelimit-reset-tokens"))
+        if delay:
+            values["reset_tokens_at"] = timezone.now() + timedelta(seconds=delay)
+        delay = _raw_seconds(h.get("x-ratelimit-reset-requests"))
+        if delay:
+            values["reset_requests_at"] = timezone.now() + timedelta(seconds=delay)
+        try:
+            from studyai.models import AiQuotaState
 
-    def snapshot(self):
-        with self._lock:
+            def _save():
+                AiQuotaState.objects.update_or_create(scope=scope, defaults={**values, "updated_at": timezone.now()})
+
+            self._db(_save)
+            self._mem.pop(scope, None)
+        except _DBUnavailable:
+            with self._lock:
+                state = self._mem.setdefault(scope, {
+                    "remaining_tokens": None, "remaining_requests": None,
+                    "limit_tokens": None, "limit_requests": None,
+                    "reset_tokens_at": None, "reset_requests_at": None, "_wait_since": {},
+                })
+                now = time.monotonic()
+                for key in ("remaining_tokens", "limit_tokens", "remaining_requests", "limit_requests"):
+                    if key in values:
+                        state[key] = values[key]
+                if "reset_tokens_at" in values:
+                    state["reset_tokens_at"] = now + (values["reset_tokens_at"] - timezone.now()).total_seconds()
+                if "reset_requests_at" in values:
+                    state["reset_requests_at"] = now + (values["reset_requests_at"] - timezone.now()).total_seconds()
+
+    def snapshot(self, model=None):
+        scope = _scope(model)
+        try:
+            row = self._row(scope)
             return {
-                "remaining_tokens": self.remaining_tokens,
-                "remaining_requests": self.remaining_requests,
-                "limit_tokens": self.limit_tokens,
-                "limit_requests": self.limit_requests,
+                "remaining_tokens": row.remaining_tokens,
+                "remaining_requests": row.remaining_requests,
+                "limit_tokens": row.limit_tokens,
+                "limit_requests": row.limit_requests,
+                "scope": scope,
             }
+        except _DBUnavailable:
+            with self._lock:
+                state = self._mem.get(scope) or {}
+                return {
+                    "remaining_tokens": state.get("remaining_tokens"),
+                    "remaining_requests": state.get("remaining_requests"),
+                    "limit_tokens": state.get("limit_tokens"),
+                    "limit_requests": state.get("limit_requests"),
+                    "scope": scope,
+                }
 
-    # -- internal helpers ----------------------------------------------------
-    def _refresh_locked(self, now):
-        if self.reset_tokens_at is not None and now >= self.reset_tokens_at:
-            if self.limit_tokens is not None:
-                self.remaining_tokens = self.limit_tokens
-            self.reset_tokens_at = None
-            self._wait_since.clear()
-        if self.reset_requests_at is not None and now >= self.reset_requests_at:
-            if self.limit_requests is not None:
-                self.remaining_requests = self.limit_requests
-            self.reset_requests_at = None
+    def reset(self, model=None):
+        with self._lock:
+            if model is None:
+                self._mem.clear()
+            else:
+                self._mem.pop(_scope(model), None)
+        try:
+            from studyai.models import AiQuotaState
 
-    def _spend_locked(self, est_tokens):
-        if self.remaining_tokens is not None and est_tokens:
-            self.remaining_tokens = max(0, self.remaining_tokens - int(est_tokens))
-        if self.remaining_requests is not None:
-            self.remaining_requests = max(0, self.remaining_requests - 1)
+            def _clear():
+                if model is None:
+                    AiQuotaState.objects.all().delete()
+                else:
+                    AiQuotaState.objects.filter(scope=_scope(model)).delete()
 
-    # -- gating ---------------------------------------------------------------
-    def before_request(self, feature, est_tokens=0, priority=None, wait_budget=None):
+            self._db(_clear)
+        except _DBUnavailable:
+            pass
+
+    # -- in-memory fallback gating ---------------------------------------------
+    def _before_request_memory(self, scope, feature, est_tokens, priority, reserve, max_wait, wait_budget):
+        deadline = time.monotonic() + max(0.0, wait_budget)
+        while True:
+            now = time.monotonic()
+            with self._lock:
+                state = self._mem.setdefault(scope, {
+                    "remaining_tokens": None, "remaining_requests": None,
+                    "limit_tokens": None, "limit_requests": None,
+                    "reset_tokens_at": None, "reset_requests_at": None, "_wait_since": {},
+                })
+                if state["reset_tokens_at"] is not None and now >= state["reset_tokens_at"]:
+                    if state["limit_tokens"] is not None:
+                        state["remaining_tokens"] = state["limit_tokens"]
+                    state["reset_tokens_at"] = None
+                    state["_wait_since"].clear()
+                if state["reset_requests_at"] is not None and now >= state["reset_requests_at"]:
+                    if state["limit_requests"] is not None:
+                        state["remaining_requests"] = state["limit_requests"]
+                    state["reset_requests_at"] = None
+                if state["remaining_tokens"] is None or priority == 0:
+                    if state["remaining_tokens"] is not None and est_tokens:
+                        state["remaining_tokens"] = max(0, state["remaining_tokens"] - int(est_tokens))
+                    if state["remaining_requests"] is not None:
+                        state["remaining_requests"] = max(0, state["remaining_requests"] - 1)
+                    state["_wait_since"].pop(feature, None)
+                    return
+                starved = (feature in state["_wait_since"] and max_wait > 0
+                           and now - state["_wait_since"][feature] > max_wait)
+                if starved or state["remaining_tokens"] >= reserve + int(est_tokens or 0):
+                    state["remaining_tokens"] -= int(est_tokens or 0)
+                    if state["remaining_requests"] is not None:
+                        state["remaining_requests"] = max(0, state["remaining_requests"] - 1)
+                    state["_wait_since"].pop(feature, None)
+                    return
+                state["_wait_since"].setdefault(feature, now)
+                retry_after = max(1, math.ceil(state["reset_tokens_at"] - now)) if state["reset_tokens_at"] else 60
+            if time.monotonic() >= deadline:
+                raise DeferredRequest(retry_after, "tokens")
+            time.sleep(min(2.0, max(0.05, deadline - time.monotonic())))
+
+    # -- gating (DB-backed, memory fallback) ------------------------------------
+    def before_request(self, feature, est_tokens=0, priority=None, wait_budget=None, model=None):
         """Block/allow a provider request under the shared quota policy.
 
-        Interactive features proceed immediately (and spend from the shared
-        estimate). Background features defer while tokens are below the
-        interactive reserve + their estimated cost, waiting up to
-        ``wait_budget`` seconds for a refill; after that they raise
+        Interactive features proceed immediately. Background features defer
+        while tracked tokens are below reserve + estimated cost, waiting up
+        to ``wait_budget`` seconds for a refill (re-checking the shared DB
+        state written by other processes); after that they raise
         DeferredRequest with the provider-accurate retry time so workers can
-        pause and resume automatically. A background feature deferred longer
-        than AI_BACKGROUND_MAX_WAIT_SECONDS may proceed to avoid starvation.
+        pause and resume automatically. Starved background work proceeds.
         """
         if priority is None:
             priority = FEATURE_PRIORITY.get(feature, 1)
@@ -169,33 +339,56 @@ class QuotaScheduler:
             wait_budget = float(getattr(settings, "AI_SCHEDULER_WAIT_SECONDS", 30) or 0)
         reserve = int(getattr(settings, "AI_INTERACTIVE_TOKEN_RESERVE", 2500) or 0)
         max_wait = float(getattr(settings, "AI_BACKGROUND_MAX_WAIT_SECONDS", 600) or 0)
+        est = int(est_tokens or 0)
+        scope = _scope(model)
         deadline = time.monotonic() + max(0.0, wait_budget)
-        while True:
-            now = time.monotonic()
-            with self._lock:
-                self._refresh_locked(now)
-                if self.remaining_tokens is None or priority == 0:
-                    self._spend_locked(est_tokens)
-                    self._wait_since.pop(feature, None)
+        try:
+            while True:
+                now = self._refill_db(scope)
+                row = self._row(scope)
+                if row.remaining_tokens is None or priority == 0:
+                    self._spend_db(scope, est)
                     return
                 starved = (
-                    feature in self._wait_since
-                    and max_wait > 0
-                    and now - self._wait_since[feature] > max_wait
+                    row.deferred_since is not None and max_wait > 0
+                    and (now - row.deferred_since).total_seconds() > max_wait
                 )
-                if starved or self.remaining_tokens >= reserve + int(est_tokens or 0):
-                    self._wait_since.pop(feature, None)
-                    self._spend_locked(est_tokens)
+                if starved:
+                    self._spend_db(scope, est)
+                    self._clear_deferred(scope)
                     return
-                self._wait_since.setdefault(feature, now)
-                if self.reset_tokens_at is not None:
-                    retry_after = max(1, math.ceil(self.reset_tokens_at - now))
+                if self._spend_db(scope, est, threshold=reserve + est):
+                    self._clear_deferred(scope)
+                    return
+                # Stamp first deferral for the starvation guard (once).
+                if row.deferred_since is None:
+                    def _stamp():
+                        from studyai.models import AiQuotaState
+
+                        AiQuotaState.objects.filter(scope=scope, deferred_since__isnull=True).update(deferred_since=now)
+
+                    self._db(_stamp)
+                    row.refresh_from_db()
+                if row.reset_tokens_at:
+                    retry_after = max(1, math.ceil((row.reset_tokens_at - timezone.now()).total_seconds()))
                 else:
                     retry_after = 60
-                kind = "tokens"
-            if time.monotonic() >= deadline:
-                raise DeferredRequest(retry_after, kind)
-            time.sleep(min(2.0, max(0.05, deadline - time.monotonic())))
+                if time.monotonic() >= deadline:
+                    raise DeferredRequest(retry_after, "tokens")
+                time.sleep(min(2.0, max(0.05, deadline - time.monotonic())))
+        except _DBUnavailable:
+            self._before_request_memory(scope, feature, est, priority, reserve, max_wait, wait_budget)
+
+    def _clear_deferred(self, scope):
+        try:
+            from studyai.models import AiQuotaState
+
+            def _clear():
+                AiQuotaState.objects.filter(scope=scope).update(deferred_since=None)
+
+            self._db(_clear)
+        except _DBUnavailable:
+            pass
 
 
 _scheduler = None

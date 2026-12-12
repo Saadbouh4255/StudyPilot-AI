@@ -1,18 +1,25 @@
+import threading
 import time
+from datetime import timedelta
 from unittest.mock import Mock
 
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
+from django.utils import timezone
 
-from studyai.ai_scheduler import DeferredRequest, FEATURE_PRIORITY, get_scheduler
+from studyai.ai_scheduler import DeferredRequest, FEATURE_PRIORITY, QuotaScheduler, get_scheduler
 from studyai.groq import GroqService
+from studyai.models import AiQuotaState
+
+HEADERS_LOW = {
+    "x-ratelimit-limit-tokens": "8000",
+    "x-ratelimit-remaining-tokens": "3000",
+    "x-ratelimit-reset-tokens": "45s",
+}
 
 
-class SchedulerTests(SimpleTestCase):
+class SchedulerTests(TestCase):
     def setUp(self):
         self.scheduler = get_scheduler()
-        self.scheduler.reset()
-
-    def tearDown(self):
         self.scheduler.reset()
 
     def test_priority_classes(self):
@@ -23,24 +30,18 @@ class SchedulerTests(SimpleTestCase):
 
     def test_unknown_remaining_allows_background(self):
         with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0):
-            self.scheduler.before_request("quiz", est_tokens=4000)  # no headers seen yet
+            self.scheduler.before_request("quiz", est_tokens=4000)
 
     def test_background_deferred_below_reserve_interactive_proceeds(self):
         with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0,
                                AI_BACKGROUND_MAX_WAIT_SECONDS=600):
-            self.scheduler.record_headers({
-                "x-ratelimit-limit-tokens": "8000",
-                "x-ratelimit-remaining-tokens": "3000",
-                "x-ratelimit-reset-tokens": "45s",
-            })
-            # Background needs reserve(2500)+est(1000)=3500 > 3000 -> deferred with provider-accurate wait.
+            self.scheduler.record_headers(HEADERS_LOW)
             with self.assertRaises(DeferredRequest) as ctx:
                 self.scheduler.before_request("quiz", est_tokens=1000)
             self.assertEqual(ctx.exception.kind, "tokens")
             self.assertGreaterEqual(ctx.exception.retry_after, 40)
-            # Interactive draws on the reserve immediately.
             self.scheduler.before_request("tutor", est_tokens=500)
-            self.assertEqual(self.scheduler.remaining_tokens, 2500)
+            self.assertEqual(self.scheduler.snapshot()["remaining_tokens"], 2500)
 
     def test_background_proceeds_after_reset_refills(self):
         with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0):
@@ -51,32 +52,61 @@ class SchedulerTests(SimpleTestCase):
             })
             time.sleep(0.05)
             self.scheduler.before_request("quiz", est_tokens=1000)
-            self.assertLessEqual(self.scheduler.remaining_tokens, 8000)
+            self.assertEqual(self.scheduler.snapshot()["remaining_tokens"], 7000)
 
     def test_starvation_guard_lets_long_deferred_background_proceed(self):
         with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0,
                                AI_BACKGROUND_MAX_WAIT_SECONDS=1):
-            self.scheduler.record_headers({
-                "x-ratelimit-limit-tokens": "8000",
-                "x-ratelimit-remaining-tokens": "3000",
-                "x-ratelimit-reset-tokens": "45s",
-            })
-            self.scheduler._wait_since["quiz"] = time.monotonic() - 10  # deferred long ago
-            self.scheduler.before_request("quiz", est_tokens=1000)  # starved -> proceeds
+            self.scheduler.record_headers(HEADERS_LOW)
+            AiQuotaState.objects.filter(scope="default").update(
+                deferred_since=timezone.now() - timedelta(seconds=30))
+            self.scheduler.before_request("quiz", est_tokens=1000)
 
-    def test_record_headers_spend_and_snapshot(self):
-        self.scheduler.record_headers({"x-ratelimit-remaining-tokens": "5000", "x-ratelimit-limit-tokens": "8000"})
-        self.scheduler.before_request("tutor", est_tokens=700)
-        snap = self.scheduler.snapshot()
-        self.assertEqual(snap["remaining_tokens"], 4300)
-        self.assertEqual(snap["limit_tokens"], 8000)
+    def test_state_shared_across_scheduler_instances_and_persistent(self):
+        # A second instance (simulating another process / a restart) sees the
+        # same persisted state and spends from the same tracked budget.
+        first = QuotaScheduler()
+        second = QuotaScheduler()
+        first.record_headers(HEADERS_LOW, model="shared-model")
+        self.assertEqual(second.snapshot(model="shared-model")["remaining_tokens"], 3000)
+        second.before_request("tutor", est_tokens=1000, model="shared-model")
+        self.assertEqual(first.snapshot(model="shared-model")["remaining_tokens"], 2000)
 
 
-class SchedulerIntegrationTests(SimpleTestCase):
+
+class ConcurrentReservationTests(TransactionTestCase):
     def setUp(self):
         get_scheduler().reset()
+        self.scheduler = get_scheduler()
 
-    def tearDown(self):
+    def test_concurrent_reservations_cannot_overspend(self):
+        with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=0, AI_SCHEDULER_WAIT_SECONDS=0):
+            self.scheduler.record_headers({
+                "x-ratelimit-limit-tokens": "8000",
+                "x-ratelimit-remaining-tokens": "8000",
+                "x-ratelimit-reset-tokens": "45s",
+            }, model="race-model")
+            outcomes = []
+
+            def worker():
+                scheduler = QuotaScheduler()
+                try:
+                    scheduler.before_request("quiz", est_tokens=1000, model="race-model")
+                    outcomes.append("ok")
+                except DeferredRequest:
+                    outcomes.append("deferred")
+
+            threads = [threading.Thread(target=worker) for _ in range(20)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(outcomes.count("ok"), 8)
+            self.assertEqual(self.scheduler.snapshot(model="race-model")["remaining_tokens"], 0)
+
+
+class SchedulerIntegrationTests(TestCase):
+    def setUp(self):
         get_scheduler().reset()
 
     def test_background_service_deferred_by_scheduler_before_provider_call(self):
@@ -84,7 +114,7 @@ class SchedulerIntegrationTests(SimpleTestCase):
             "x-ratelimit-limit-tokens": "8000",
             "x-ratelimit-remaining-tokens": "2400",
             "x-ratelimit-reset-tokens": "30s",
-        })
+        }, model="m")
         session = Mock()
         service = GroqService(key="k", model="m", feature="quiz", session=session, sleep=lambda _: None)
         with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0):
@@ -99,7 +129,7 @@ class SchedulerIntegrationTests(SimpleTestCase):
             "x-ratelimit-limit-tokens": "8000",
             "x-ratelimit-remaining-tokens": "2600",
             "x-ratelimit-reset-tokens": "30s",
-        })
+        }, model="m")
         response = Mock()
         response.status_code = 200
         response.ok = True
