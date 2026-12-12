@@ -62,6 +62,20 @@ GROQ_FEATURE_MODELS = {
     "follow_ups": os.getenv("GROQ_MODEL_FOLLOW_UPS", ""),
     "offline_study_pack": os.getenv("GROQ_MODEL_OFFLINE_STUDY_PACK", ""),
 }
+# Optional per-feature fallback model chain (comma-separated env vars;
+# empty = quality-compatible defaults by primary model in groq.py).
+GROQ_FEATURE_FALLBACK_MODELS = {
+    feature: [m.strip() for m in os.getenv(f"GROQ_FALLBACK_MODEL_{suffix}", "").split(",") if m.strip()]
+    for feature, suffix in [
+        ("analysis", "COURSE_ANALYSIS"), ("quiz", "QUIZ_GENERATION"),
+        ("corrective_practice", "CORRECTIVE_PRACTICE"), ("tutor", "AI_TUTOR"),
+        ("knowledge_dna", "KNOWLEDGE_DNA"), ("mistake_diagnosis", "MISTAKE_DETECTIVE"),
+        ("teach_back", "TEACH_BACK"), ("exam_rescue", "EXAM_RESCUE"),
+        ("study_plan", "STUDY_PLAN"), ("recommendations", "RECOMMENDATIONS"),
+        ("explanation", "QUIZ_EXPLANATION"), ("weaknesses", "WEAKNESSES"),
+        ("follow_ups", "FOLLOW_UPS"), ("offline_study_pack", "OFFLINE_STUDY_PACK"),
+    ]
+}
 # Central quota scheduler: tokens kept in reserve for interactive features,
 # how long a background request may wait inline before deferring to its
 # worker's pause/resume cycle, and the anti-starvation limit.

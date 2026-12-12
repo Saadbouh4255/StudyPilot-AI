@@ -36,6 +36,15 @@ FEATURE_ENV_VARS = {
     "offline_study_pack": "GROQ_API_KEY_OFFLINE_STUDY_PACK",
 }
 
+# Quality-compatible fallback chains by primary model (used when a model's
+# quota is exhausted). Per-feature env GROQ_FALLBACK_MODEL_<FEATURE> overrides.
+DEFAULT_FALLBACKS = {
+    "openai/gpt-oss-120b": ["qwen/qwen3.8-27b", "openai/gpt-oss-20b"],
+    "qwen/qwen3.8-27b": ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
+    "openai/gpt-oss-20b": ["qwen/qwen3.8-27b", "allam-2-7b"],
+    "allam-2-7b": ["openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
+}
+
 _feature_slots = {}
 
 
@@ -79,6 +88,28 @@ class GroqService:
         self._rate_limited_until = 0
         self._last_rate_limit_kind = None
         self._lock = Lock()
+        self._model_states = {}
+
+    def _state(self, model):
+        return self._model_states.setdefault(model or "", {
+            "max_tokens": 8192, "verified_until": 0, "json_until": 0,
+            "cooldown_until": 0, "last_kind": None,
+        })
+
+    def _model_chain(self):
+        primary = self.model or ""
+        configured = (getattr(settings, "GROQ_FEATURE_FALLBACK_MODELS", {}) or {}).get(self.feature) if self.feature else None
+        fallbacks = configured if configured else DEFAULT_FALLBACKS.get(primary, [])
+        chain = []
+        for model in [primary, *fallbacks]:
+            if model and model not in chain:
+                chain.append(model)
+        return chain
+
+    def _ordered_chain(self):
+        now = time.monotonic()
+        return [m for _, m in sorted(enumerate(self._model_chain()),
+                                     key=lambda pair: (self._state(pair[1])["cooldown_until"] > now, pair[0]))]
 
     @property
     def demo_mode(self):
@@ -92,7 +123,7 @@ class GroqService:
                 "missing_api_key",
                 f"AI is unavailable{label}: set {env_var} on the server (no fallback key is used).", 503,
             )
-        if not self.model:
+        if not self._model_chain():
             raise GroqError("missing_model", "AI is unavailable: configure a Groq model on the server.", 503)
 
     def _provider_message(self, response):
@@ -171,8 +202,11 @@ class GroqService:
                 return delay
         return None
 
-    def _rate_error(self, delay, kind=None):
-        self._rate_limited_until = max(self._rate_limited_until, time.monotonic() + delay)
+    def _rate_error(self, delay, kind=None, model=None):
+        state = self._state(model or self.model)
+        state["cooldown_until"] = max(state["cooldown_until"], time.monotonic() + delay)
+        state["last_kind"] = kind
+        self._rate_limited_until = state["cooldown_until"]
         self._last_rate_limit_kind = kind
         return GroqError(
             "rate_limited",
@@ -189,13 +223,16 @@ class GroqService:
                 total += int(len(str(message.get("content") or "")) / 3.5)
         return max(50, total)
 
-    def _request(self, method, path, *, payload=None):
+    def _request(self, method, path, *, payload=None, model_override=None):
         self._configured()
-        # Central quota scheduling: interactive features draw on the reserve,
-        # background features defer while shared tokens are below reserve+cost.
+        effective_model = model_override or (payload or {}).get("model") or self.model
+        is_catalog = path == "models"
+        # Central quota scheduling per effective model scope: interactive
+        # features draw on the reserve, background features defer while
+        # shared tokens are below reserve+cost. Catalog calls are ungated.
         try:
             get_scheduler().before_request(
-                self.feature, est_tokens=self._estimated_tokens(payload), priority=self.priority, model=self.model,
+                self.feature, est_tokens=self._estimated_tokens(payload), priority=self.priority, model=effective_model,
             )
         except DeferredRequest as deferred:
             # Internal scheduler deferral (reserve protection) — distinct code
@@ -206,11 +243,12 @@ class GroqService:
                 f"Waiting for Groq quota (scheduler reserve); retry in about {deferred.retry_after} seconds.",
                 429, retry_after=deferred.retry_after, rate_limit_kind=deferred.kind,
             ) from None
-        remaining = math.ceil(self._rate_limited_until - time.monotonic())
+        state = self._state(effective_model)
+        remaining = math.ceil(state["cooldown_until"] - time.monotonic())
         if remaining > 0:
             raise GroqError(
                 "rate_limited", f"Groq is rate limited. Please retry in about {remaining} seconds.",
-                429, retry_after=remaining, rate_limit_kind=getattr(self, "_last_rate_limit_kind", None),
+                429, retry_after=remaining, rate_limit_kind=state.get("last_kind"),
             )
         slot = _slot_for(self.feature)
         for attempt in range(3):
@@ -224,7 +262,7 @@ class GroqService:
                     )
                 finally:
                     slot.release()
-                get_scheduler().record_headers(response.headers, model=self.model)
+                get_scheduler().record_headers(response.headers, model=effective_model)
             except requests.Timeout:
                 if attempt < 2:
                     self.sleep(min(8, 0.5 * 2**attempt))
@@ -239,11 +277,11 @@ class GroqService:
                 wait = self._retry_after(response)
                 kind = self._rate_limit_kind(response)
                 if wait is not None and wait > 20:
-                    raise self._rate_error(wait, kind)
+                    raise self._rate_error(wait, kind, model=effective_model)
                 if attempt < 2:
                     self.sleep(wait if wait is not None else min(8, 0.5 * 2**attempt + random.uniform(0, 0.2)))
                     continue
-                raise self._rate_error(wait or 10, kind)
+                raise self._rate_error(wait or 10, kind, model=effective_model)
             if response.status_code in (500, 502, 503, 504) and attempt < 2:
                 self.sleep(min(8, 0.5 * 2**attempt + random.uniform(0, 0.2)))
                 continue
@@ -265,44 +303,59 @@ class GroqService:
                 raise GroqError("invalid_response", "The AI provider returned an invalid response.") from None
         raise GroqError("provider_error", "The AI provider is unavailable.")
 
-    def verify_model(self, *, structured=False):
-        """Check catalog availability and probe JSON mode before structured work (cached for an hour)."""
+    def _verify_for(self, model, *, structured=False):
+        """Verify one model (catalog + JSON probe, cached per model).
+        The JSON probe budget is 512 tokens: reasoning models (gpt-oss)
+        fail JSON validation at tiny budgets because reasoning consumes
+        the completion allowance first."""
         self._configured()
+        state = self._state(model)
         with self._lock:
-            if self._verified_until <= time.monotonic():
-                data = self._request("GET", "models")
+            if state["verified_until"] <= time.monotonic():
+                data = self._request("GET", "models", model_override=model)
                 if not isinstance(data, dict) or not isinstance(data.get("data"), list):
                     raise GroqError("invalid_response", "Groq returned an invalid model list.")
-                model = next((m for m in data["data"] if isinstance(m, dict) and m.get("id") == self.model), None)
-                if model is None or model.get("active") is False:
+                entry = next((m for m in data["data"] if isinstance(m, dict) and m.get("id") == model), None)
+                if entry is None or entry.get("active") is False:
                     raise GroqError("unsupported_model", "The configured Groq model is unavailable.", 503)
                 try:
-                    limit = int(model.get("max_completion_tokens", 8192))
-                    self._max_completion_tokens = limit if limit > 0 else 8192
+                    limit = int(entry.get("max_completion_tokens", 8192))
+                    state["max_tokens"] = limit if limit > 0 else 8192
                 except (ValueError, TypeError):
-                    self._max_completion_tokens = 8192
-                self._verified_until = time.monotonic() + 3600
-            if structured and self._json_verified_until <= time.monotonic():
+                    state["max_tokens"] = 8192
+                if model == self.model:
+                    self._max_completion_tokens = state["max_tokens"]
+                state["verified_until"] = time.monotonic() + 3600
+            if structured and state["json_until"] <= time.monotonic():
                 try:
-                    result = self._completion(
-                        [{"role": "system", "content": "Return a JSON object."},
-                         {"role": "user", "content": 'Return {"ready":true}.'}],
-                        json_mode=True, max_tokens=40,
-                    )
-                    if json.loads(result) != {"ready": True}:
+                    data = self._request("POST", "chat/completions", payload={
+                        "model": model,
+                        "messages": [{"role": "system", "content": "Return a JSON object."},
+                                     {"role": "user", "content": 'Return {"ready":true}.'}],
+                        "temperature": 0.2, "max_tokens": 512,
+                        "response_format": {"type": "json_object"},
+                    })
+                    content = data["choices"][0]["message"]["content"]
+                    if json.loads(content) != {"ready": True}:
                         raise ValueError()
                 except GroqError as exc:
                     if exc.code == "provider_rejected":
                         raise GroqError("unsupported_model", "The configured Groq model does not support JSON mode.", 503) from None
                     raise
-                except (ValueError, TypeError):
+                except (ValueError, TypeError, KeyError, IndexError):
                     raise GroqError("invalid_response", "The Groq model did not return valid JSON.") from None
-                self._json_verified_until = time.monotonic() + 3600
+                state["json_until"] = time.monotonic() + 3600
+        return state
 
-    def _completion(self, messages, *, json_mode=False, max_tokens=1800):
-        budget = min(max_tokens, self._max_completion_tokens)
+    def verify_model(self, *, structured=False):
+        """Check catalog availability and probe JSON mode before structured work (cached for an hour)."""
+        self._verify_for(self.model, structured=structured)
+
+    def _completion_with_model(self, model, messages, *, json_mode=False, max_tokens=1800):
+        max_allowed = self._state(model)["max_tokens"]
+        budget = min(max_tokens, max_allowed)
         for attempt in range(3):
-            payload = {"model": self.model, "messages": messages, "temperature": 0.2, "max_tokens": budget}
+            payload = {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": budget}
             if json_mode:
                 payload["response_format"] = {"type": "json_object"}
             data = self._request("POST", "chat/completions", payload=payload)
@@ -313,8 +366,8 @@ class GroqService:
             except (KeyError, IndexError, TypeError):
                 raise GroqError("invalid_response", "Groq returned a malformed answer. Please try again.") from None
             if reason == "length":
-                if attempt < 2 and budget < self._max_completion_tokens:
-                    budget = min(self._max_completion_tokens, budget * 2)
+                if attempt < 2 and budget < max_allowed:
+                    budget = min(max_allowed, budget * 2)
                     continue
                 raise GroqError(
                     "response_truncated",
@@ -327,15 +380,37 @@ class GroqService:
             if reason != "stop":
                 raise GroqError("invalid_response", "Groq could not finish this answer. Please try again.")
             if not isinstance(content, str) or not content.strip():
-                if attempt < 1 and budget < self._max_completion_tokens:
-                    budget = min(self._max_completion_tokens, budget * 2)
+                if attempt < 1 and budget < max_allowed:
+                    budget = min(max_allowed, budget * 2)
                     continue
                 raise GroqError("empty_response", "Groq returned an empty answer. Please try again.")
             return content
         raise GroqError("response_truncated", "The AI response was too long. Try a shorter course or question.")
 
+    def _completion(self, messages, *, json_mode=False, max_tokens=1800):
+        """Try models in chain order (cooled-down models last); quota
+        exhaustion on one model falls through to the next quality-compatible
+        fallback instead of failing the request."""
+        chain = self._ordered_chain()
+        last_exc = None
+        for index, model in enumerate(chain):
+            try:
+                self._verify_for(model, structured=json_mode)
+                return self._completion_with_model(
+                    model, messages, json_mode=json_mode, max_tokens=max_tokens)
+            except GroqError as exc:
+                # Quota exhaustion and structured-output rejection (JSON-mode
+                # validation or unsupported model) fall through to the next
+                # quality-compatible model; genuine errors still surface.
+                if exc.code in ("rate_limited", "quota_deferred", "provider_rejected", "unsupported_model") and index < len(chain) - 1:
+                    last_exc = exc
+                    continue
+                raise
+        raise last_exc
+
     def chat(self, system, user, *, context=None, structured=True, max_tokens=None):
-        self.verify_model(structured=structured)
+        # Verification happens per model inside _completion so a quota-
+        # exhausted primary falls through to its fallback chain.
         messages = [{"role": "system", "content": system}]
         for entry in context or []:
             if (not isinstance(entry, dict) or entry.get("role") not in ("user", "assistant")
@@ -357,11 +432,11 @@ class GroqService:
     def chat_stream(self, system, user, *, context=None, structured=True, max_tokens=None):
         """Yield completion text deltas as they arrive (SSE streaming).
 
-        Same quota gating, cooldowns, and error mapping as _request/chat;
-        the caller reassembles the full text. Raises GroqError on failure
-        (including mid-stream truncation, after any yielded pieces).
+        Same quota gating, cooldowns, and error mapping as _request/chat.
+        If the primary model is quota-exhausted before any text is emitted,
+        the next fallback model is tried transparently; once text has been
+        emitted, failures propagate (a restarted stream would duplicate).
         """
-        self.verify_model(structured=structured)
         messages = [{"role": "system", "content": system}]
         for entry in context or []:
             if (not isinstance(entry, dict) or entry.get("role") not in ("user", "assistant")
@@ -369,13 +444,31 @@ class GroqService:
                 raise ValueError("Invalid conversation context")
             messages.append({"role": entry["role"], "content": entry["content"]})
         messages.append({"role": "user", "content": user})
-        payload = {"model": self.model, "messages": messages, "temperature": 0.2,
-                   "max_tokens": min(max_tokens or 1800, self._max_completion_tokens), "stream": True}
+        chain = self._ordered_chain()
+        last_exc = None
+        for index, model in enumerate(chain):
+            yielded = False
+            try:
+                self._verify_for(model, structured=structured)
+                for piece in self._stream_with_model(model, messages, structured=structured, max_tokens=max_tokens):
+                    yielded = True
+                    yield piece
+                return
+            except GroqError as exc:
+                if not yielded and exc.code in ("rate_limited", "quota_deferred", "provider_rejected", "unsupported_model") and index < len(chain) - 1:
+                    last_exc = exc
+                    continue
+                raise
+        raise last_exc
+
+    def _stream_with_model(self, model, messages, *, structured=True, max_tokens=None):
+        payload = {"model": model, "messages": messages, "temperature": 0.2,
+                   "max_tokens": min(max_tokens or 1800, self._state(model)["max_tokens"]), "stream": True}
         if structured:
             payload["response_format"] = {"type": "json_object"}
         try:
             get_scheduler().before_request(
-                self.feature, est_tokens=self._estimated_tokens(payload), priority=self.priority, model=self.model,
+                self.feature, est_tokens=self._estimated_tokens(payload), priority=self.priority, model=model,
             )
         except DeferredRequest as deferred:
             raise GroqError(
@@ -383,11 +476,12 @@ class GroqService:
                 f"Waiting for Groq quota (scheduler reserve); retry in about {deferred.retry_after} seconds.",
                 429, retry_after=deferred.retry_after, rate_limit_kind=deferred.kind,
             ) from None
-        remaining = math.ceil(self._rate_limited_until - time.monotonic())
+        state = self._state(model)
+        remaining = math.ceil(state["cooldown_until"] - time.monotonic())
         if remaining > 0:
             raise GroqError(
                 "rate_limited", f"Groq is rate limited. Please retry in about {remaining} seconds.",
-                429, retry_after=remaining, rate_limit_kind=getattr(self, "_last_rate_limit_kind", None),
+                429, retry_after=remaining, rate_limit_kind=state.get("last_kind"),
             )
         slot = _slot_for(self.feature)
         slot.acquire()
@@ -402,9 +496,9 @@ class GroqService:
                 raise GroqError("timeout", "The AI provider timed out. Please try again.", 504) from None
             except requests.RequestException:
                 raise GroqError("network_error", "The AI provider could not be reached. Please try again.", 503) from None
-            get_scheduler().record_headers(getattr(response, "headers", {}), model=self.model)
+            get_scheduler().record_headers(getattr(response, "headers", {}), model=model)
             if response.status_code == 429:
-                raise self._rate_error(self._retry_after(response) or 10, self._rate_limit_kind(response))
+                raise self._rate_error(self._retry_after(response) or 10, self._rate_limit_kind(response), model=model)
             if not response.ok:
                 codes = {
                     400: ("provider_rejected", "The AI provider rejected this request.", 502),
