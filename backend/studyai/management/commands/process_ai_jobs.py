@@ -25,19 +25,27 @@ class Command(BaseCommand):
 
         models = getattr(settings, "GROQ_FEATURE_MODELS", {}) or {}
         model = models.get(feature) or getattr(settings, "GROQ_MODEL", "")
+        from studyai.groq import DEFAULT_FALLBACKS
+
+        chain = [model] + [m for m in DEFAULT_FALLBACKS.get(model, []) if m and m != model]
         scheduler = get_scheduler()
-        try:
-            scheduler._refill_db(model)
-        except Exception:
-            pass
-        snap = scheduler.snapshot(model=model)
-        remaining = snap.get("remaining_tokens")
-        if remaining is None:
-            # Unknown/expired snapshot: let the attempt proceed; the
-            # scheduler gate and provider response will refresh state.
-            return True
         reserve = int(getattr(settings, "AI_INTERACTIVE_TOKEN_RESERVE", 2500) or 0)
-        return remaining >= reserve + 3000
+        # A minimal adaptive batch (~1200 tokens over the reserve) can run
+        # on ANY chain model; checking only the primary model starved jobs
+        # while a fallback bucket sat full.
+        for candidate in chain:
+            try:
+                scheduler._refill_db(candidate)
+            except Exception:
+                pass
+            remaining = scheduler.snapshot(model=candidate).get("remaining_tokens")
+            if remaining is None:
+                # Unknown/expired snapshot: let the attempt proceed; the
+                # scheduler gate and provider response will refresh state.
+                return True
+            if remaining >= reserve + 1200:
+                return True
+        return False
 
     def handle(self, *args, **options):
         # Only one worker should run against this SQLite database.

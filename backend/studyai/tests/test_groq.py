@@ -85,6 +85,17 @@ class GroqServiceTests(SimpleTestCase):
         self.assertGreater(context.exception.retry_after, 0)
         self.assertEqual(session.request.call_count, 1)
 
+    def test_cooldown_is_token_aware_small_requests_may_proceed(self):
+        service, session = self.make_service(response({"data": [{"id": "test-model"}]}))
+        # A 429 on a large request arms a long cooldown sized for that request.
+        service._rate_error(600, "tokens", model="test-model", est=5000)
+        self.assertGreater(service._cooldown_block("test-model", 5000), 0)
+        self.assertGreater(service._cooldown_block("test-model", 4000), 0)
+        self.assertEqual(service._cooldown_block("test-model", 2600), 0)
+        # A much smaller request may already fit the refilled bucket.
+        self.assertEqual(service._cooldown_block("test-model", 1000), 0)
+        self.assertEqual(session.request.call_count, 0)
+
     def test_rate_limit_message_can_supply_cooldown_without_leaking_provider_text(self):
         limited = response({"error": {"message": "Account details: Please try again in 2.4s."}}, status=429)
         service, session = self.make_service(limited, response({"data": [{"id": "test-model"}]}))

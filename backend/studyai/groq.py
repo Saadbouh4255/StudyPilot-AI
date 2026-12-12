@@ -93,7 +93,7 @@ class GroqService:
     def _state(self, model):
         return self._model_states.setdefault(model or "", {
             "max_tokens": 8192, "verified_until": 0, "json_until": 0,
-            "cooldown_until": 0, "last_kind": None,
+            "cooldown_until": 0, "cooldown_est": 0, "last_kind": None,
         })
 
     def _model_chain(self):
@@ -213,9 +213,26 @@ class GroqService:
                 return delay
         return None
 
-    def _rate_error(self, delay, kind=None, model=None):
+    def _cooldown_block(self, model, est):
+        """Seconds of cooldown blocking a request of ``est`` tokens, else 0.
+
+        Provider retry waits are sized for the request that triggered the
+        429: a much smaller request may already fit the refilled bucket, so
+        it is allowed through (a fresh 429 simply re-arms the cooldown)."""
+        state = self._state(model)
+        remaining = math.ceil(state["cooldown_until"] - time.monotonic())
+        if remaining <= 0:
+            return 0
+        cooldown_est = state.get("cooldown_est") or 0
+        if cooldown_est and est and int(est) < cooldown_est * 0.75:
+            return 0
+        return remaining
+
+    def _rate_error(self, delay, kind=None, model=None, est=0):
         state = self._state(model or self.model)
         state["cooldown_until"] = max(state["cooldown_until"], time.monotonic() + delay)
+        if est:
+            state["cooldown_est"] = int(est)
         state["last_kind"] = kind
         self._rate_limited_until = state["cooldown_until"]
         self._last_rate_limit_kind = kind
@@ -241,12 +258,23 @@ class GroqService:
         self._configured()
         effective_model = model_override or (payload or {}).get("model") or self.model
         is_catalog = path == "models"
+        est = self._estimated_tokens(payload)
+        # Cooldown check BEFORE the scheduler gate: a cooled-down model must
+        # not burn shared quota (the gate spends on entry) for a request
+        # that will never reach the provider.
+        state = self._state(effective_model)
+        remaining = self._cooldown_block(effective_model, est)
+        if remaining > 0:
+            raise GroqError(
+                "rate_limited", f"Groq is rate limited. Please retry in about {remaining} seconds.",
+                429, retry_after=remaining, rate_limit_kind=state.get("last_kind"),
+            )
         # Central quota scheduling per effective model scope: interactive
         # features draw on the reserve, background features defer while
         # shared tokens are below reserve+cost. Catalog calls are ungated.
         try:
             get_scheduler().before_request(
-                self.feature, est_tokens=self._estimated_tokens(payload), priority=self.priority, model=effective_model,
+                self.feature, est_tokens=est, priority=self.priority, model=effective_model,
             )
         except DeferredRequest as deferred:
             # Internal scheduler deferral (reserve protection) — distinct code
@@ -257,13 +285,6 @@ class GroqService:
                 f"Waiting for Groq quota (scheduler reserve); retry in about {deferred.retry_after} seconds.",
                 429, retry_after=deferred.retry_after, rate_limit_kind=deferred.kind,
             ) from None
-        state = self._state(effective_model)
-        remaining = math.ceil(state["cooldown_until"] - time.monotonic())
-        if remaining > 0:
-            raise GroqError(
-                "rate_limited", f"Groq is rate limited. Please retry in about {remaining} seconds.",
-                429, retry_after=remaining, rate_limit_kind=state.get("last_kind"),
-            )
         slot = _slot_for(self.feature)
         for attempt in range(3):
             try:
@@ -291,11 +312,11 @@ class GroqService:
                 wait = self._retry_after(response)
                 kind = self._rate_limit_kind(response)
                 if wait is not None and wait > 20:
-                    raise self._rate_error(wait, kind, model=effective_model)
+                    raise self._rate_error(wait, kind, model=effective_model, est=est)
                 if attempt < 2:
                     self.sleep(wait if wait is not None else min(8, 0.5 * 2**attempt + random.uniform(0, 0.2)))
                     continue
-                raise self._rate_error(wait or 10, kind, model=effective_model)
+                raise self._rate_error(wait or 10, kind, model=effective_model, est=est)
             if response.status_code in (500, 502, 503, 504) and attempt < 2:
                 self.sleep(min(8, 0.5 * 2**attempt + random.uniform(0, 0.2)))
                 continue
@@ -489,9 +510,17 @@ class GroqService:
                    "max_tokens": min(max_tokens or 1800, self._state(model)["max_tokens"]), "stream": True}
         if structured:
             payload["response_format"] = {"type": "json_object"}
+        est = self._estimated_tokens(payload)
+        state = self._state(model)
+        remaining = self._cooldown_block(model, est)
+        if remaining > 0:
+            raise GroqError(
+                "rate_limited", f"Groq is rate limited. Please retry in about {remaining} seconds.",
+                429, retry_after=remaining, rate_limit_kind=state.get("last_kind"),
+            )
         try:
             get_scheduler().before_request(
-                self.feature, est_tokens=self._estimated_tokens(payload), priority=self.priority, model=model,
+                self.feature, est_tokens=est, priority=self.priority, model=model,
             )
         except DeferredRequest as deferred:
             raise GroqError(
@@ -499,13 +528,6 @@ class GroqService:
                 f"Waiting for Groq quota (scheduler reserve); retry in about {deferred.retry_after} seconds.",
                 429, retry_after=deferred.retry_after, rate_limit_kind=deferred.kind,
             ) from None
-        state = self._state(model)
-        remaining = math.ceil(state["cooldown_until"] - time.monotonic())
-        if remaining > 0:
-            raise GroqError(
-                "rate_limited", f"Groq is rate limited. Please retry in about {remaining} seconds.",
-                429, retry_after=remaining, rate_limit_kind=state.get("last_kind"),
-            )
         slot = _slot_for(self.feature)
         slot.acquire()
         try:
@@ -521,7 +543,7 @@ class GroqService:
                 raise GroqError("network_error", "The AI provider could not be reached. Please try again.", 503) from None
             get_scheduler().record_headers(getattr(response, "headers", {}), model=model)
             if response.status_code == 429:
-                raise self._rate_error(self._retry_after(response) or 10, self._rate_limit_kind(response), model=model)
+                raise self._rate_error(self._retry_after(response) or 10, self._rate_limit_kind(response), model=model, est=est)
             if not response.ok:
                 codes = {
                     400: ("provider_rejected", "The AI provider rejected this request.", 502),

@@ -27,6 +27,41 @@ def make_course(user, content=SOURCE, analysis=None, state="ready"):
         analysis_state=state, analysis_progress=1, analysis_total=1)
 
 
+class AdaptiveQuizBatchTests(TestCase):
+    def test_full_budget_keeps_default_batch_and_context(self):
+        from studyai.course_processing import _adaptive_quiz_batch
+
+        ask, cap = _adaptive_quiz_batch(9, 8000, 8000, 2500, details_chars=500)
+        self.assertEqual(ask, 9)
+        self.assertIsNone(cap)
+
+    def test_unknown_budget_keeps_default_batch(self):
+        from studyai.course_processing import _adaptive_quiz_batch
+
+        self.assertEqual(_adaptive_quiz_batch(9, 8000, None, 2500), (9, None))
+
+    def test_drained_bucket_shrinks_batch_and_context(self):
+        from studyai.course_processing import _adaptive_quiz_batch
+
+        ask, cap = _adaptive_quiz_batch(9, 8000, 3679, 2500, details_chars=500)
+        self.assertEqual(ask, 1)
+        self.assertEqual(cap, 1500)
+        ask, cap = _adaptive_quiz_batch(9, 8000, 6000, 2500, details_chars=500)
+        self.assertEqual(ask, 9)
+        self.assertEqual(cap, 2950)
+
+    def test_slice_window_is_verbatim_and_rotates(self):
+        from studyai.course_processing import _slice_context_window
+
+        text = "".join(f"line {i}\n" for i in range(200))
+        first = _slice_context_window(text, 500, 0)
+        second = _slice_context_window(text, 500, 1)
+        self.assertIn(first, text)
+        self.assertIn(second, text)
+        self.assertNotEqual(first, second)
+        self.assertLessEqual(len(first), 500)
+
+
 class GreetingTutorTests(TestCase):
     def test_greeting_answer_needs_no_source_quote(self):
         service = Mock()

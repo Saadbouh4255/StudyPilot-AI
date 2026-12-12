@@ -175,6 +175,7 @@ credentials*.json
 # Databases (local SQLite state, user accounts and course data)
 *.sqlite3
 *.sqlite
+*.sqlite3-journal
 *.db
 
 # Personal PDFs and generated/uploaded documents

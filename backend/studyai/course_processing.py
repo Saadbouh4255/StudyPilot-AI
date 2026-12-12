@@ -245,6 +245,104 @@ def process_course(course, *, service=None):
     award(course.owner, f"course:{course.id}", 20)
 
 
+def _quiz_est_tokens(context_chars, ask, details_chars=0):
+    """Scheduler-style cost estimate for one quiz request (mirrors
+    GroqService._estimated_tokens: chars/3.5 input + capped output budget,
+    where the batch output budget is min(3600, 400 + ask*260))."""
+    allowance_chars = 1800 + int(details_chars or 0)
+    return int((int(context_chars or 0) + allowance_chars) / 3.5) + min(400 + int(ask) * 260, 2000)
+
+
+def _best_remaining_tokens(client):
+    """Best remaining-token snapshot across the client's model chain, or
+    None when unknown (mock/test clients, DB unavailable). Refills are
+    applied first so a just-reset bucket is seen at its true level."""
+    try:
+        chain = client._model_chain()
+    except Exception:
+        return None
+    if not isinstance(chain, (list, tuple)) or not chain or not all(isinstance(m, str) and m for m in chain):
+        return None
+    try:
+        from django.conf import settings
+
+        from .ai_scheduler import get_scheduler
+
+        scheduler = get_scheduler()
+        best = None
+        for model in chain:
+            try:
+                scheduler._refill_db(model)
+                snap = scheduler.snapshot(model=model)
+            except Exception:
+                continue
+            remaining = snap.get("remaining_tokens")
+            if remaining is None:
+                remaining = snap.get("limit_tokens")
+            if remaining is None:
+                continue
+            # A model that recently 429'd on a request of est E does not
+            # currently have its nominal remaining available: cap the
+            # effective budget just below E so adaptive sizing shrinks the
+            # next request under the size the provider just rejected.
+            try:
+                import time as _time
+
+                state = client._state(model) or {}
+                if state.get("cooldown_until", 0) > _time.monotonic() and state.get("cooldown_est"):
+                    remaining = min(int(remaining), max(0, int(state["cooldown_est"]) - 1))
+            except Exception:
+                pass
+            best = int(remaining) if best is None else max(best, int(remaining))
+        return best
+    except Exception:
+        return None
+
+
+def _adaptive_quiz_batch(default_batch, context_chars, best_remaining, reserve, details_chars=0):
+    """Choose (ask, context_cap) fitting the reserve-protected token budget.
+
+    Prefers the largest batch whose estimated cost leaves the interactive
+    reserve intact; otherwise shrinks the batch and then the context window
+    (never below a minimal viable slice) so a small request can still fit
+    the provider bucket when the scheduler gate opens. ``context_cap`` is
+    None when the full context fits."""
+    default_batch = max(1, int(default_batch or 1))
+    if best_remaining is None:
+        return default_batch, None
+    allowance_chars = 1800 + int(details_chars or 0)
+    for ask in range(default_batch, 0, -1):
+        output_tokens = min(400 + ask * 260, 2000)
+        budget_tokens = int(best_remaining) - int(reserve or 0) - output_tokens
+        if budget_tokens <= 0:
+            continue
+        max_input_chars = int(budget_tokens * 3.5)
+        if int(context_chars or 0) + allowance_chars <= max_input_chars:
+            return ask, None
+        cap = max_input_chars - allowance_chars
+        if cap >= 1200:
+            return ask, int(cap)
+    return 1, 1500
+
+
+def _slice_context_window(text, cap, done):
+    """Verbatim rotating window of at most ``cap`` chars from ``text``.
+
+    The slice is always an exact substring of the course text (passage-ID
+    grounding is unaffected); the window rotates with progress so repeated
+    small batches still cover the whole section instead of its first page."""
+    if not text or cap is None or len(text) <= cap:
+        return text
+    windows = (len(text) + cap - 1) // cap
+    start = (int(done or 0) % max(1, windows)) * cap
+    end = min(len(text), start + cap)
+    if end < len(text):
+        boundary = text.rfind("\n", start + cap // 2, end)
+        if boundary > start:
+            end = boundary
+    return text[start:end]
+
+
 def _quiz_job_details(job, focus_concept=None):
     parts = [job.details or ""]
     if job.concepts:
@@ -327,7 +425,7 @@ def process_quiz_job(job, *, service=None):
         if job.status == "cancelled":
             return  # user cancelled; saved questions stay on the job for resume
         rounds += 1
-        if rounds > 20:
+        if rounds > max(24, int(job.requested_count or 0) * 2 + 10):
             job.status = "failed"
             job.error = "Could not generate enough unique grounded questions; please try again."
             job.save(update_fields=["status", "error", "updated_at"])
@@ -345,10 +443,30 @@ def process_quiz_job(job, *, service=None):
             getattr(client, "_max_completion_tokens", None), len(course_text),
         )
         focus = _least_covered_concept(course, job.questions) if zero_streak > 0 else None
+        details_text = _quiz_job_details(job, focus_concept=focus)
+        # Quota-adaptive sizing: under a drained token bucket, shrink the
+        # batch (and, if needed, the context window) so the request fits the
+        # reserve-protected budget instead of deferring forever at 0/N.
+        # Every successful iteration is persisted below before the next call.
+        from django.conf import settings as dj_settings
+
+        ask, context_cap = _adaptive_quiz_batch(
+            batch, len(course_text), _best_remaining_tokens(client),
+            int(getattr(dj_settings, "AI_INTERACTIVE_TOKEN_RESERVE", 2500) or 0),
+            details_chars=len(details_text),
+        )
+        batch = ask
+        if context_cap is not None:
+            if job.concepts:
+                course_text = course_context(
+                    course, "quiz", seed,
+                    section_index=(len(job.questions or []) + zero_streak),
+                )
+            course_text = _slice_context_window(course_text, context_cap, len(job.questions or []))
         try:
             result = run_task(
                 "quiz", course_text, job.language or course.language or "en",
-                details=_quiz_job_details(job, focus_concept=focus), service=client,
+                details=details_text, service=client,
                 shared_context=shared, question_count=batch,
                 difficulty=job.difficulty or "mixed", coverage=job.coverage or "entire_course",
                 concepts=_coverage_titles(course, job) or None,
