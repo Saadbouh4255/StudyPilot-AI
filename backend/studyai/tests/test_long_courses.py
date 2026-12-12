@@ -25,6 +25,7 @@ def grounded_reply(system, user, **kwargs):
     return {
         "summary": f"Summary for {quote}.", "source_quote": quote,
         "concepts": [item.copy()], "revision_notes": [item.copy()],
+        "key_definitions": [{"term": "Concept", "definition": "Supported by the source.", "source_quote": quote}],
     }
 
 

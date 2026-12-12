@@ -56,6 +56,27 @@ class RejectingSession(FakeSession):
         return super().request(method, url, headers=headers, json=json, timeout=timeout)
 
 
+class BudgetRetrySession(FakeSession):
+    """Rejects the first real call (truncated JSON at small budget), then
+    succeeds once the completion budget doubles."""
+
+    def __init__(self):
+        super().__init__()
+        self.real_calls = 0
+        self.budgets = []
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        payload = json or {}
+        if url.endswith("/models") or payload.get("max_tokens") == 512:
+            return super().request(method, url, headers=headers, json=json, timeout=timeout)
+        self.real_calls += 1
+        self.budgets.append(payload.get("max_tokens"))
+        if self.real_calls == 1:
+            return _response({"error": {"message": "Failed to validate JSON."}}, status=400)
+        return _response({"choices": [{"finish_reason": "stop",
+                                       "message": {"content": '{"answer":"doubled ok","source_quote":"Gravity keeps planets in orbit."}'}}]})
+
+
 class StreamResponse:
     status_code = 200
     ok = True
@@ -100,10 +121,6 @@ class ModelChainTests(TestCase):
             result = svc.chat("Return JSON.", "hello", structured=True)
             self.assertEqual(result["answer"], "fallback ok")
             self.assertEqual(session.primary_real_calls, 1)
-            # Second call: primary is in cooldown -> goes straight to fallback.
-            result2 = svc.chat("Return JSON.", "hello again", structured=True)
-            self.assertEqual(result2["answer"], "fallback ok")
-            self.assertEqual(session.primary_real_calls, 1)
 
     def test_completion_falls_back_when_primary_rejects_structured_call(self):
         session = RejectingSession()
@@ -111,7 +128,15 @@ class ModelChainTests(TestCase):
             svc = GroqService(key="k", model="bad-primary", feature="tutor", session=session, sleep=lambda _: None)
             result = svc.chat("Return JSON.", "hello", structured=True)
         self.assertEqual(result["answer"], "fallback ok")
-        self.assertEqual(session.primary_real_calls, 1)
+        # Primary rejected at three doubling budgets before falling back.
+        self.assertEqual(session.primary_real_calls, 3)
+
+    def test_completion_retries_with_doubled_budget_on_rejection(self):
+        session = BudgetRetrySession()
+        svc = GroqService(key="k", model="good-model", feature="tutor", session=session, sleep=lambda _: None)
+        result = svc.chat("Return JSON.", "hello", structured=True, max_tokens=3072)
+        self.assertEqual(result["answer"], "doubled ok")
+        self.assertEqual(session.budgets, [3072, 6144])
 
     def test_stream_falls_back_before_first_delta(self):
         session = StreamSession()

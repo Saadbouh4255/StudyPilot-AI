@@ -654,6 +654,103 @@ def offline_sync(request):
     return JsonResponse({"results": results})
 
 
+_LIGATURES = {
+    "Ɵ": "ti", "ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl",
+    "ﬅ": "st", "ﬆ": "st", "\u00ad": "",
+}
+
+
+def _clean_pdf_text(text):
+    for src, dst in _LIGATURES.items():
+        text = text.replace(src, dst)
+    return text
+
+
+def _extract_page_text(page):
+    """Column-aware extraction for multi-column/slide layouts.
+
+    Fragment coordinates are used to find a vertical gutter (a band with no
+    text coverage) in the middle of the page; when one exists the page is
+    read column by column, giving contiguous per-column text that models
+    can quote verbatim. Single-column pages fall back to pypdf's default
+    extraction, which is already reliable there.
+    """
+    fragments = []  # (x, y, font_size, text)
+
+    def visitor(text, cm, tm, font_dict, font_size):
+        if text and text.strip():
+            fragments.append((float(tm[4]), float(tm[5]), float(font_size or 12), text))
+
+    try:
+        page.extract_text(visitor_text=visitor)
+    except Exception:
+        return page.extract_text() or ""
+    if len(fragments) < 12:
+        return page.extract_text() or ""
+    try:
+        width = float(page.mediabox.width) or 612.0
+    except Exception:
+        width = 612.0
+
+    def est_width(frag):
+        return len(frag[3]) * frag[2] * 0.52
+
+    # Split at the least-covered vertical line in the middle band: column
+    # gutters have near-zero text coverage even when a full-width title
+    # fragment spans the page above the columns.
+    candidates = sorted({f[0] for f in fragments} | {f[0] + est_width(f) for f in fragments})
+    split_x = None
+    for a, b in zip(candidates, candidates[1:]):
+        mid = (a + b) / 2
+        if not (0.28 * width <= mid <= 0.72 * width):
+            continue
+        coverage = sum(1 for f in fragments if f[0] <= mid < f[0] + est_width(f))
+        left_n = sum(1 for f in fragments if f[0] < mid)
+        right_n = len(fragments) - left_n
+        if left_n < 0.2 * len(fragments) or right_n < 0.2 * len(fragments):
+            continue
+        if coverage <= 2:  # first (leftmost) real gutter between columns
+            split_x = mid
+            break
+    if split_x is None:
+        return page.extract_text() or ""
+
+    def lines_of(frags):
+        buckets = {}
+        for x, y, size, text in frags:
+            buckets.setdefault(round(y / 4), []).append((x, size, text))
+        lines = []
+        for key in sorted(buckets, reverse=True):  # PDF y grows upward
+            parts = sorted(buckets[key])
+            line = ""
+            prev_x = prev_size = prev_text = None
+            for x, size, text in parts:
+                if prev_text is not None:
+                    gap = x - (prev_x + len(prev_text) * prev_size * 0.52)
+                    if not line.endswith(" ") and not text.startswith(" ") and gap > size * 0.55:
+                        line += " "
+                line += text
+                prev_x, prev_size, prev_text = x, size, text
+            if line.strip():
+                lines.append(line.strip())
+        return lines
+
+    left = [f for f in fragments if f[0] < split_x]
+    right = [f for f in fragments if f[0] >= split_x]
+
+    def y_range(frags):
+        ys = [f[1] for f in frags]
+        return (min(ys), max(ys)) if ys else (0.0, 0.0)
+
+    lo_l, hi_l = y_range(left)
+    lo_r, hi_r = y_range(right)
+    overlap = max(0.0, min(hi_l, hi_r) - max(lo_l, lo_r))
+    shorter_span = min(hi_l - lo_l, hi_r - lo_r) or 1.0
+    if overlap <= 0.35 * shorter_span:
+        return page.extract_text() or ""
+    return "\n".join(lines_of(left) + lines_of(right))
+
+
 @require_POST
 @authenticated
 def analyze(request):
@@ -671,7 +768,7 @@ def analyze(request):
         extracted = []
         length = 0
         for page in reader.pages:
-            section = page.extract_text() or ""
+            section = _clean_pdf_text(_extract_page_text(page))
             extracted.append(section)
             length += len(section) + 1
             if length > MAX_DOCUMENT_CHARS:

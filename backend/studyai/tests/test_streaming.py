@@ -143,6 +143,29 @@ class KeyDefinitionsTests(TestCase):
         result = run_task("analysis", SOURCE, "en", service=service)
         self.assertEqual(result["key_definitions"][0]["term"], "Gravity")
 
+    def test_missing_definitions_regenerated_once(self):
+        without = self._analysis([])
+        del without["key_definitions"]
+        with_defs = self._analysis(
+            [{"term": "Gravity", "definition": "Attraction between masses.", "source_quote": QUOTE}])
+        service = Mock()
+        service.chat.side_effect = [without, with_defs]
+        result = run_task("analysis", SOURCE, "en", service=service)
+        self.assertEqual(len(result["key_definitions"]), 1)
+        self.assertEqual(service.chat.call_count, 2)
+
+    def test_incomplete_analysis_regenerated_once(self):
+        incomplete = self._analysis(
+            [{"term": "Gravity", "definition": "Attraction between masses.", "source_quote": QUOTE}])
+        del incomplete["concepts"]
+        complete = self._analysis(
+            [{"term": "Gravity", "definition": "Attraction between masses.", "source_quote": QUOTE}])
+        service = Mock()
+        service.chat.side_effect = [incomplete, complete]
+        result = run_task("analysis", SOURCE, "en", service=service)
+        self.assertEqual(result["concepts"][0]["title"], "Gravity")
+        self.assertEqual(service.chat.call_count, 2)
+
     def test_invented_definition_quote_rejected(self):
         service = Mock()
         service.chat.return_value = self._analysis(

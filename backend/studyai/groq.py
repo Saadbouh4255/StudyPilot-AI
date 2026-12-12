@@ -358,7 +358,16 @@ class GroqService:
             payload = {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": budget}
             if json_mode:
                 payload["response_format"] = {"type": "json_object"}
-            data = self._request("POST", "chat/completions", payload=payload)
+            try:
+                data = self._request("POST", "chat/completions", payload=payload)
+            except GroqError as exc:
+                # Long structured outputs can fail provider JSON validation
+                # when truncated by the token budget; retry once with a
+                # doubled budget on the same model before falling back.
+                if exc.code == "provider_rejected" and attempt < 2 and budget < max_allowed:
+                    budget = min(max_allowed, budget * 2)
+                    continue
+                raise
             try:
                 choice = data["choices"][0]
                 reason = choice["finish_reason"]

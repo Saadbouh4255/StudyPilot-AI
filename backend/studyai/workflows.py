@@ -220,10 +220,11 @@ def _validate(result, kind, source):
 
 TASKS = {
     "analysis": (
-        'Return {"summary":"...","source_quote":"...","concepts":[{"title":"...",'
+        'Return {"key_definitions":[{"term":"...","definition":"...","source_quote":"..."}],'
+        '"summary":"...","source_quote":"...","concepts":[{"title":"...",'
         '"detail":"...","source_quote":"..."}],"revision_notes":[{"title":"...",'
-        '"detail":"...","source_quote":"..."}],'
-        '"key_definitions":[{"term":"...","definition":"...","source_quote":"..."}]}. '
+        '"detail":"...","source_quote":"..."}]}. '
+        "key_definitions is REQUIRED and comes first: include it even when the section defines few terms. "
         "Create a study-ready course analysis. Summary should be accurate, structured, and under 150 words. "
         "Concepts should capture the most important ideas/definitions/mechanisms (3-5), each detail at most 35 words. "
         "Revision notes should be actionable and include key rules, distinctions, or common mistakes when supported (3-5). "
@@ -690,19 +691,35 @@ def run_task(kind, course_text, language="en", *, details="", history=None, serv
             shared_context=shared_context if coverage == "weak_points" else None,
             concepts=concepts,
         )
+    retry_hint = ""
     for attempt in range(2):
-        instructions = system if attempt == 0 else (
-            system + " Your previous answer contained a citation that was NOT in the course. "
-            "Regenerate the answer from scratch. Every source_quote must be copied exactly "
-            "from a contiguous passage in COURSE SOURCE. Never invent or translate a citation."
-        )
-        result = client.chat(instructions, prompt, context=history, structured=True)
+        instructions = system if attempt == 0 else (system + retry_hint)
+        # Analysis outputs are the longest; give them a larger budget so
+        # reasoning models don't truncate into invalid structured output.
+        extra = {"max_tokens": 3072} if kind == "analysis" and isinstance(client, GroqService) else {}
         try:
+            result = client.chat(instructions, prompt, context=history, structured=True, **extra)
             validated = _validate(result, kind, course_text)
         except GroqError as exc:
-            if exc.code != "ungrounded_citation" or attempt == 1:
+            if exc.code not in ("ungrounded_citation", "invalid_response", "invalid_json") or attempt == 1:
                 raise
+            retry_hint = (
+                " Your previous answer contained a citation that was NOT in the course. "
+                "Regenerate the answer from scratch. Every source_quote must be copied exactly "
+                "from a contiguous passage in COURSE SOURCE. Never invent or translate a citation."
+                if exc.code == "ungrounded_citation" else
+                " Your previous answer was incomplete or malformed. Regenerate the COMPLETE JSON "
+                "object with every required field present and well-formed; do not truncate any list."
+            )
             continue
+        if kind == "analysis" and not validated.get("key_definitions"):
+            if attempt == 0:
+                retry_hint = (
+                    " Your previous answer omitted key_definitions. Regenerate the complete answer "
+                    "including ALL important definitions from this section as key_definitions "
+                    "(term, definition in at most 20 words, source_quote copied exactly)."
+                )
+                continue
         if kind == "analysis" and requested_language not in ("auto", None):
             output_text = " ".join(
                 [str(validated.get("summary", ""))]

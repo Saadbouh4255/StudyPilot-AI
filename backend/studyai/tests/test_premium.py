@@ -18,6 +18,8 @@ ANALYSIS = {
                   "source_quote": "Gravity keeps planets in orbit"}],
     "revision_notes": [{"title": "Orbit", "detail": "Revise gravity and orbit.",
                         "source_quote": "Gravity keeps planets in orbit"}],
+    "key_definitions": [{"term": "Gravity", "definition": "Attraction between masses.",
+                         "source_quote": "Gravity keeps planets in orbit"}],
 }
 QUESTIONS = [{"question": "What keeps planets in orbit?", "options": ["Gravity", "Wind", "Rain", "Sound"],
               "correct_index": 0, "explanation": "Gravity keeps them in orbit.",

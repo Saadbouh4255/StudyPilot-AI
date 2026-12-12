@@ -87,11 +87,11 @@ class FeatureApiTests(TestCase):
                     return {'summary': 'This course explains variables and assignment in Python.',
                             'source_quote': quote,
                             'concepts': [{'title': 'Variables', 'detail': 'Variables are created by assignment.', 'source_quote': quote}],
-                            'revision_notes': [{'title': 'Assignment', 'detail': 'Use the equals sign to assign values.', 'source_quote': quote}]}
+                            'revision_notes': [{'title': 'Assignment', 'detail': 'Use the equals sign to assign values.', 'source_quote': quote}], 'key_definitions': [{'term': 'Variables', 'definition': 'Variables are created by assignment.', 'source_quote': quote}]}
                 return {'summary': 'Ce cours explique les variables et les affectations en Python avec des exemples pour les boucles et les conditions.',
                         'source_quote': quote,
                         'concepts': [{'title': 'Variables', 'detail': 'Les variables sont créées par affectation avec le signe égal.', 'source_quote': quote}],
-                        'revision_notes': [{'title': 'Affectation', 'detail': 'Utilisez le signe égal pour assigner des valeurs aux variables.', 'source_quote': quote}]}
+                        'revision_notes': [{'title': 'Affectation', 'detail': 'Utilisez le signe égal pour assigner des valeurs aux variables.', 'source_quote': quote}], 'key_definitions': [{'term': 'Variables', 'definition': 'Les variables sont créées par affectation avec le signe égal.', 'source_quote': quote}]}
         text = quote + ' La boucle répète les instructions pour chaque élément de la liste avec une condition.'
         result = run_task('analysis', text, language='en', service=FakeService())
         self.assertEqual(len(calls), 2)

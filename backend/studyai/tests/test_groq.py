@@ -231,6 +231,8 @@ class WorkflowTests(SimpleTestCase):
                           "source_quote": "The Earth orbits the Sun"}],
             "revision_notes": [{"title": "Water", "detail": "Plants need water.",
                                 "source_quote": "L'eau nourrit la plante."}],
+            "key_definitions": [{"term": "Orbit", "definition": "Path around the Sun.",
+                                 "source_quote": "The Earth orbits the Sun"}],
         }
         result = run_task("analysis", source, service=service)
         for citation in [result["source_quote"], result["concepts"][0]["source_quote"],
