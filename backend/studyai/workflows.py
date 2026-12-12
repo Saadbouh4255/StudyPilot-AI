@@ -319,6 +319,22 @@ QUIZ_COVERAGES = {"entire_course", "concepts", "weak_points"}
 QUIZ_BATCH_SIZE = 5
 MAX_QUESTIONS = 50
 
+
+def dynamic_quiz_batch_size(remaining, max_completion_tokens=None, context_chars=0):
+    """Choose a batch size from model output capacity and context size.
+
+    Output budget uses ~55% of the model's max completion tokens at ~240
+    tokens/question; larger contexts favor larger batches (cap 10) because
+    bigger batches amortize the repeated course-context tokens — the scarce
+    resource under Groq's token-per-minute limit.
+    """
+    if remaining <= 0:
+        return 0
+    budget = max_completion_tokens if isinstance(max_completion_tokens, int) and max_completion_tokens > 0 else 8192
+    by_output = max(1, int(budget * 0.55) // 240)
+    cap = 10 if context_chars >= 3000 else 6
+    return max(1, min(cap, by_output, remaining))
+
 _DIFFICULTY_GUIDE = {
     "easy": "Difficulty: EASY — direct recall and clear comprehension of central facts; distractors are clearly wrong to a prepared student.",
     "medium": "Difficulty: MEDIUM — comprehension and straightforward application; distractors are plausible but distinguishable from the course text.",
@@ -337,34 +353,56 @@ def _normalized_question(text):
 
 
 def _run_quiz_batched(kind, course_text, language, details, history, client, system_base,
-                      question_count, difficulty, coverage, shared_context=None):
-    """Generate exactly ``question_count`` unique, validated questions in batches of 5.
+                      question_count, difficulty, coverage, shared_context=None, concepts=None):
+    """Generate exactly ``question_count`` unique, validated questions in dynamic batches.
 
+    Batch sizes follow model capacity/context (see dynamic_quiz_batch_size);
+    a coverage plan assigns concepts round-robin to batches up front so the
+    full set is planned before generation (avoids late-stage repetition).
     Each batch is validated (grounded citations, 4 distinct options, valid
     correct_index); duplicates/short batches are refilled with follow-up rounds
     listing already-generated questions. Provider rate-limit errors propagate
     immediately (per-feature cooldown) instead of being hammered.
     """
+    max_tokens = getattr(client, "_max_completion_tokens", None)
+    # Pre-plan: batch sizes, then concepts round-robin across those batches.
+    plan_sizes, remaining = [], question_count
+    while remaining > 0:
+        size = dynamic_quiz_batch_size(remaining, max_tokens, len(course_text))
+        plan_sizes.append(size)
+        remaining -= size
+    plan_concepts = [
+        [c for i, c in enumerate(concepts or []) if i % max(1, len(plan_sizes)) == batch_idx]
+        for batch_idx in range(len(plan_sizes))
+    ]
     collected, seen = [], set()
+    batch_idx = 0
     while len(collected) < question_count:
         prev_len = len(collected)
-        batch_goal = min(prev_len + QUIZ_BATCH_SIZE, question_count)
+        planned = plan_sizes[min(batch_idx, len(plan_sizes) - 1)] if plan_sizes else QUIZ_BATCH_SIZE
+        batch_goal = min(prev_len + planned, question_count)
+        batch_idx += 1
         for _round in range(3):
             if len(collected) >= batch_goal:
                 break
             ask = batch_goal - len(collected)
             existing = ""
             if collected:
-                listed = "; ".join(f'"{q["question"][:90]}"' for q in collected[-50:])
+                listed = "; ".join(f'"{q["question"][:60]}"' for q in collected[-50:])
                 existing = (
                     "\nQuestions already generated (do NOT repeat or rephrase any of these):\n"
-                    f"{listed[:3000]}\n"
+                    f"{listed[:1500]}\n"
                 )
+            assigned = plan_concepts[min(batch_idx - 1, len(plan_concepts) - 1)] if plan_concepts else []
+            coverage_plan = (
+                f"Coverage plan for this batch: focus on {', '.join(assigned)}. " if assigned else ""
+            )
             instruction = (
                 f"Write exactly {ask} NEW multiple-choice question(s) (batch progress: "
                 f"{len(collected)} of {question_count} already done). "
                 + _DIFFICULTY_GUIDE[difficulty] + " " + _COVERAGE_GUIDE[coverage] + " "
-                "Sampling: cover different concepts than the earlier questions where possible. "
+                + coverage_plan
+                + "Sampling: cover different concepts than the earlier questions where possible. "
                 "Quality first: one unambiguous correct answer, plausible distractors, concise grounded explanation."
                 + existing
             )
@@ -400,7 +438,8 @@ def _run_quiz_batched(kind, course_text, language, details, history, client, sys
 
 
 def run_task(kind, course_text, language="en", *, details="", history=None, service=None,
-             shared_context=None, question_count=None, difficulty="mixed", coverage="entire_course"):
+             shared_context=None, question_count=None, difficulty="mixed", coverage="entire_course",
+             concepts=None):
     if kind not in TASKS:
         raise ValueError("Unknown task")
     if language not in LANGUAGES and language != "auto":
@@ -460,7 +499,11 @@ def run_task(kind, course_text, language="en", *, details="", history=None, serv
         system_base = system[: -len(TASKS[kind])].rstrip()
         return _run_quiz_batched(
             kind, course_text, language, details, history, client, system_base,
-            question_count, difficulty, coverage, shared_context=shared_context,
+            question_count, difficulty, coverage,
+            # Shared context costs tokens on every batch; it only changes quiz
+            # behaviour for weak-points coverage, so send it only there.
+            shared_context=shared_context if coverage == "weak_points" else None,
+            concepts=concepts,
         )
     for attempt in range(2):
         instructions = system if attempt == 0 else (

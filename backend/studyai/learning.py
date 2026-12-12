@@ -33,22 +33,52 @@ def _hash_question(question: dict) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:64]
 
 
+_STOP_TOKENS = {
+    "les", "des", "une", "est", "pour", "avec", "dans", "sur", "aux", "être", "le", "la", "de", "du",
+    "the", "and", "for", "with", "are", "this", "that", "from", "what", "which", "can", "when",
+}
+
+
+def _tokens(text):
+    import re as _re
+
+    out = set()
+    for tok in _re.findall(r"\w{3,}", (text or "").casefold()):
+        if tok in _STOP_TOKENS:
+            continue
+        if len(tok) > 4 and tok.endswith("s"):
+            tok = tok[:-1]  # crude FR/EN plural folding (variables -> variable)
+        out.add(tok)
+    return out
+
+
 def ensure_question_concepts(quiz, questions: list[dict]) -> list[QuestionConcept]:
-    """Map quiz questions to course concepts deterministically (keyword/title match).
-    Creates/updates QuestionConcept rows; does not guess when no concept matches."""
+    """Map quiz questions to course concepts deterministically.
+
+    Score by significant-token overlap between the question (text, explanation,
+    source quote) and each concept (title weighted heavier than detail), with
+    verbatim title matches always winning. Concepts with no meaningful overlap
+    stay unmapped rather than guessing.
+    """
     concepts = list(CourseConcept.objects.filter(course_id=quiz.course_id))
+    profiles = [
+        (_tokens(c.title), _tokens(f"{c.title} {c.detail}")) for c in concepts
+    ]
     mappings = []
     for index, question in enumerate(questions or []):
         qtext = ((question.get("question") or "") + " " + (question.get("explanation") or "")).casefold()
-        primary = None
-        supporting = []
-        for concept in concepts:
+        qtokens = _tokens(f"{question.get('question', '')} {question.get('explanation', '')} {question.get('source_quote', '')}")
+        scored = []
+        for concept, (title_tokens, all_tokens) in zip(concepts, profiles):
             title = (concept.title or "").strip().casefold()
-            if title and title in qtext:
-                if primary is None:
-                    primary = concept
-                else:
-                    supporting.append(concept)
+            title_overlap = len(title_tokens & qtokens)
+            score = 3 * title_overlap + len(all_tokens & qtokens)
+            verbatim = bool(title and title in qtext)
+            if verbatim or (title_overlap >= 1 and score >= 4) or score >= 8:
+                scored.append((verbatim, score, concept))
+        scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        primary = scored[0][2] if scored else None
+        supporting = [c for _, _, c in scored[1:3]]
         qhash = _hash_question(question)
         qc, _ = QuestionConcept.objects.get_or_create(
             quiz=quiz, question_index=index,

@@ -44,11 +44,29 @@ def _slot_for(feature):
     return _feature_slots[feature]
 
 
+def _parse_duration(value):
+    """Parse Groq duration strings like '24m46s', '142ms', '2h13m55.2s' to seconds."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    try:
+        delay = float(text)
+        return min(max(math.ceil(delay), 0), 86400) if math.isfinite(delay) else None
+    except ValueError:
+        pass
+    units = re.findall(r"(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)", text, re.IGNORECASE)
+    if not units:
+        return None
+    total = sum(float(n) * {"ms": .001, "s": 1, "m": 60, "h": 3600, "d": 86400}[u.lower()] for n, u in units)
+    return min(max(math.ceil(total), 1), 86400)
+
+
 class GroqError(Exception):
-    def __init__(self, code, message, status=502, retry_after=None):
+    def __init__(self, code, message, status=502, retry_after=None, rate_limit_kind=None):
         super().__init__(message)
         self.code, self.status = code, status
         self.retry_after = retry_after
+        self.rate_limit_kind = rate_limit_kind  # "tokens" | "requests" | None
 
 
 class GroqService:
@@ -68,6 +86,7 @@ class GroqService:
         self._json_verified_until = 0
         self._max_completion_tokens = 8192
         self._rate_limited_until = 0
+        self._last_rate_limit_kind = None
         self._lock = Lock()
 
     @property
@@ -85,8 +104,17 @@ class GroqService:
         if not self.model:
             raise GroqError("missing_model", "AI is unavailable: configure a Groq model on the server.", 503)
 
+    def _rate_limit_kind(self, response):
+        headers = {k.lower(): v for k, v in (response.headers or {}).items()}
+        if "x-ratelimit-reset-tokens" in headers or "x-ratelimit-remaining-tokens" in headers:
+            return "tokens"
+        if "x-ratelimit-reset-requests" in headers or "x-ratelimit-remaining-requests" in headers:
+            return "requests"
+        return None
+
     def _retry_after(self, response):
-        header = response.headers.get("Retry-After", "")
+        headers = {k.lower(): v for k, v in (response.headers or {}).items()}
+        header = headers.get("retry-after", "")
         if header:
             try:
                 delay = float(header)
@@ -97,6 +125,11 @@ class GroqService:
                     delay = 0
             if math.isfinite(delay) and delay > 0:
                 return min(math.ceil(delay), 86400)
+        # Precise provider guidance: when the token/request bucket refills.
+        for name in ("x-ratelimit-reset-tokens", "x-ratelimit-reset-requests"):
+            delay = _parse_duration(headers.get(name))
+            if delay:
+                return delay
         # Groq can return a cooldown only in its 429 error message. Extract
         # the duration without exposing the rest of the provider response.
         try:
@@ -107,20 +140,18 @@ class GroqService:
                 message, re.IGNORECASE,
             )
             if match:
-                units = re.findall(r"(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)", match.group(1), re.IGNORECASE)
-                delay = sum(float(number) * {"ms": .001, "s": 1, "m": 60, "h": 3600, "d": 86400}[unit.lower()]
-                            for number, unit in units)
-                return min(max(math.ceil(delay), 1), 86400)
+                return _parse_duration(match.group(1))
         except (ValueError, TypeError, AttributeError, OverflowError):
             pass
         return None
 
-    def _rate_error(self, delay):
+    def _rate_error(self, delay, kind=None):
         self._rate_limited_until = max(self._rate_limited_until, time.monotonic() + delay)
+        self._last_rate_limit_kind = kind
         return GroqError(
             "rate_limited",
             f"Groq is rate limited. Please retry in about {delay} seconds.",
-            429, retry_after=delay,
+            429, retry_after=delay, rate_limit_kind=kind,
         )
 
     def _request(self, method, path, *, payload=None):
@@ -129,7 +160,7 @@ class GroqService:
         if remaining > 0:
             raise GroqError(
                 "rate_limited", f"Groq is rate limited. Please retry in about {remaining} seconds.",
-                429, retry_after=remaining,
+                429, retry_after=remaining, rate_limit_kind=getattr(self, "_last_rate_limit_kind", None),
             )
         slot = _slot_for(self.feature)
         for attempt in range(3):
@@ -155,12 +186,13 @@ class GroqService:
                 raise GroqError("network_error", "The AI provider could not be reached. Please try again.", 503) from None
             if response.status_code == 429:
                 wait = self._retry_after(response)
+                kind = self._rate_limit_kind(response)
                 if wait is not None and wait > 20:
-                    raise self._rate_error(wait)
+                    raise self._rate_error(wait, kind)
                 if attempt < 2:
                     self.sleep(wait if wait is not None else min(8, 0.5 * 2**attempt + random.uniform(0, 0.2)))
                     continue
-                raise self._rate_error(wait or 10)
+                raise self._rate_error(wait or 10, kind)
             if response.status_code in (500, 502, 503, 504) and attempt < 2:
                 self.sleep(min(8, 0.5 * 2**attempt + random.uniform(0, 0.2)))
                 continue

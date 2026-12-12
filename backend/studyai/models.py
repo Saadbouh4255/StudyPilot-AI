@@ -575,7 +575,7 @@ class QuizGenerationJob(models.Model):
 
     STATUSES = (
         ("queued", "Queued"), ("processing", "Processing"),
-        ("ready", "Ready"), ("failed", "Failed"),
+        ("ready", "Ready"), ("failed", "Failed"), ("cancelled", "Cancelled"),
     )
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="quiz_generation_jobs")

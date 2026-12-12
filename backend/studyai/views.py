@@ -138,6 +138,11 @@ def _job_payload(job):
         "difficulty": job.difficulty, "coverage": job.coverage,
         "progress": round((job.generated_count / job.requested_count) * 100) if job.requested_count else 0,
         "error": job.error or None,
+        "retry_at": job.retry_at.isoformat() if job.retry_at else None,
+        "next_attempt_in": max(0, math.ceil((job.retry_at - timezone.now()).total_seconds()))
+        if job.retry_at and job.status == "queued" else 0,
+        "cancellable": job.status in ("queued", "processing"),
+        "resumable": job.status in ("cancelled", "failed") and job.generated_count < job.requested_count,
     }
     if job.status == "ready" and job.quiz_id:
         payload["quiz_id"] = str(job.quiz_id)
@@ -204,6 +209,7 @@ def _execute(request, kind, course_text=None, course_title=None):
         quiz_count = None
         quiz_difficulty = "mixed"
         quiz_coverage = "entire_course"
+        quiz_plan_titles = []
         if kind != "analysis":
             from .learning import shared_learning_context
 
@@ -212,6 +218,11 @@ def _execute(request, kind, course_text=None, course_title=None):
             quiz_count, quiz_difficulty, quiz_coverage, quiz_titles, suffix = _parse_quiz_config(
                 data, kind, course, request.user
             )
+            # Pre-planned coverage: selected/weak titles, else the course's own concepts.
+            quiz_plan_titles = quiz_titles or [
+                c.get("title") for c in (course.analysis or {}).get("concepts", [])
+                if isinstance(c, dict) and c.get("title")
+            ][:12]
             details = (f"{details}\n{suffix}".strip() if details else suffix)[:3900]
             if kind == "quiz" and quiz_count and quiz_count > SYNC_QUIZ_LIMIT:
                 job = QuizGenerationJob.objects.create(
@@ -225,6 +236,7 @@ def _execute(request, kind, course_text=None, course_title=None):
             details=details, history=data.get("history"), service=get_service(kind),
             shared_context=shared_context, question_count=quiz_count,
             difficulty=quiz_difficulty, coverage=quiz_coverage,
+            concepts=quiz_plan_titles or None,
         )
         if kind == "analysis":
             try:
@@ -637,6 +649,35 @@ def quiz_job_status(request, job_id):
     )
     if job is None:
         return _error("not_found", "Quiz generation job not found.", 404)
+    return JsonResponse(_job_payload(job))
+
+
+@require_POST
+@authenticated
+def quiz_job_cancel(request, job_id):
+    job = QuizGenerationJob.objects.filter(id=job_id).filter(Q_owner_or_course_owner(request.user)).first()
+    if job is None:
+        return _error("not_found", "Quiz generation job not found.", 404)
+    if job.status in ("queued", "processing"):
+        job.status = "cancelled"
+        job.error = "Cancelled by student. Saved questions can be resumed."
+        job.generated_count = len(job.questions or [])
+        job.save(update_fields=["status", "error", "generated_count", "updated_at"])
+    return JsonResponse(_job_payload(job))
+
+
+@require_POST
+@authenticated
+def quiz_job_resume(request, job_id):
+    job = QuizGenerationJob.objects.filter(id=job_id).filter(Q_owner_or_course_owner(request.user)).first()
+    if job is None:
+        return _error("not_found", "Quiz generation job not found.", 404)
+    if job.status in ("cancelled", "failed") and len(job.questions or []) < job.requested_count:
+        job.status = "queued"
+        job.retry_at = timezone.now()
+        job.error = ""
+        job.attempts = 0
+        job.save(update_fields=["status", "retry_at", "error", "attempts", "updated_at"])
     return JsonResponse(_job_payload(job))
 
 

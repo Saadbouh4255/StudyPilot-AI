@@ -74,17 +74,55 @@ class FeatureKeyTests(SimpleTestCase):
 
 class QuizBatchTests(SimpleTestCase):
     def test_generates_exact_count_in_batches_with_difficulty_and_coverage(self):
+        import re as _re
+
+        counter = {"n": 0}
+
+        def fake_chat(system, prompt, context=None, structured=True):
+            ask = int(_re.search(r"exactly (\d+)", system).group(1))
+            start = counter["n"]
+            counter["n"] += ask
+            return batch(start, ask)
+
         service = Mock()
-        service.chat.side_effect = [batch(0, 5), batch(5, 2)]
+        service._max_completion_tokens = 8192
+        service.chat.side_effect = fake_chat
         result = run_task("quiz", SOURCE, service=service, question_count=7,
-                          difficulty="hard", coverage="concepts", details="Focus concepts: Gravity.")
+                          difficulty="hard", coverage="concepts", details="Focus concepts: Gravity.",
+                          concepts=["Gravity", "Orbits"])
         self.assertEqual(len(result["questions"]), 7)
         self.assertEqual(len({q["question"] for q in result["questions"]}), 7)
-        self.assertEqual(service.chat.call_count, 2)
-        self.assertIn("exactly 5", service.chat.call_args_list[0].args[0])
-        self.assertIn("exactly 2", service.chat.call_args_list[1].args[0])
-        self.assertIn("HARD", service.chat.call_args_list[0].args[0])
-        self.assertIn("SPECIFIC CONCEPTS", service.chat.call_args_list[0].args[0])
+        self.assertGreaterEqual(service.chat.call_count, 1)
+        all_systems = " ".join(c.args[0] for c in service.chat.call_args_list)
+        self.assertIn("HARD", all_systems)
+        self.assertIn("SPECIFIC CONCEPTS", all_systems)
+        self.assertIn("Coverage plan for this batch", all_systems)
+
+    def test_dynamic_batch_size_uses_model_capacity_and_context(self):
+        from studyai.workflows import dynamic_quiz_batch_size
+
+        # Small model output budget -> small batches.
+        self.assertEqual(dynamic_quiz_batch_size(20, 1024, 1000), 2)
+        # Large budget + large context -> amortized cap of 10.
+        self.assertEqual(dynamic_quiz_batch_size(20, 8192, 6000), 10)
+        # Small context -> cap of 6; never asks for more than remaining.
+        self.assertEqual(dynamic_quiz_batch_size(20, 8192, 500), 6)
+        self.assertEqual(dynamic_quiz_batch_size(3, 8192, 6000), 3)
+        self.assertEqual(dynamic_quiz_batch_size(0, 8192, 6000), 0)
+
+    def test_rate_limit_kind_and_duration_parsing(self):
+        from studyai.groq import _parse_duration
+
+        self.assertEqual(_parse_duration("24m46s"), 1486)
+        self.assertEqual(_parse_duration("142ms"), 1)
+        self.assertEqual(_parse_duration("30"), 30)
+        service = GroqService(key="k", model="m")
+
+        class Resp:
+            headers = {"x-ratelimit-reset-tokens": "24m46s", "x-ratelimit-limit-tokens": "8000"}
+
+        self.assertEqual(service._rate_limit_kind(Resp()), "tokens")
+        self.assertEqual(service._retry_after(Resp()), 1486)
 
     def test_duplicate_questions_are_refilled(self):
         first = [make_question(i) for i in range(4)] + [make_question(0)]
@@ -121,6 +159,21 @@ def make_course(user):
                                   "concepts": [{"title": "Gravity", "detail": "Attraction."}]},
         analysis_state="ready", analysis_progress=1, analysis_total=1,
     )
+
+
+class CourseContextRotationTests(SimpleTestCase):
+    def test_section_index_rotates_through_long_course(self):
+        from studyai.course_processing import course_context
+
+        first = "Alpha apples orchards harvest trees fruit. " * 160
+        second = "Beta boats harbors sails waves ocean. " * 160
+        course = Course(title="T", content=first + second)
+        a = course_context(course, "quiz", "", section_index=0)
+        b = course_context(course, "quiz", "", section_index=1)
+        self.assertIn("Alpha", a)
+        self.assertNotIn("Beta", b[:200])
+        self.assertIn("Beta", b)
+        self.assertNotEqual(a, b)
 
 
 class QuizApiTests(TestCase):
@@ -167,8 +220,19 @@ class QuizApiTests(TestCase):
         from studyai.course_processing import process_quiz_job
         from studyai.models import QuizGenerationJob
 
+        import re as _re
+
+        counter = {"n": 0}
+
+        def fake_chat(system, prompt, context=None, structured=True):
+            ask = int(_re.search(r"exactly (\d+)", system).group(1))
+            start = counter["n"]
+            counter["n"] += ask
+            return batch(start, ask)
+
         service = Mock()
-        service.chat.side_effect = [batch(0, 5), batch(5, 5)]
+        service._max_completion_tokens = 8192
+        service.chat.side_effect = fake_chat
         with patch("studyai.views.get_service", return_value=service):
             res = self.post_json("/api/quiz/generate/", {
                 "course_id": str(self.course.id), "question_count": 10,
@@ -193,6 +257,75 @@ class QuizApiTests(TestCase):
         self.assertTrue(other.login(username="bob", password="pass12345"))
         self.assertEqual(other.get(f"/api/quiz/generate/{job_id}/status/").status_code, 404)
 
+    def test_quiz_job_rate_limits_do_not_consume_transient_retry_budget(self):
+        from studyai.course_processing import process_quiz_job
+        from studyai.groq import GroqError as GE
+        from studyai.models import QuizGenerationJob
+
+        job = QuizGenerationJob.objects.create(
+            owner=self.user, course=self.course, requested_count=5,
+            difficulty="easy", coverage="entire_course", language="en")
+        # Many rate-limit cycles first: must reschedule, never fail, attempts stay 0.
+        for _ in range(4):
+            with patch("studyai.course_processing.run_task",
+                       side_effect=GE("rate_limited", "slow down", 429, retry_after=10)):
+                process_quiz_job(job, service=Mock())
+            job.refresh_from_db()
+            self.assertEqual(job.status, "queued")
+            self.assertEqual(job.attempts, 0)
+        # A transient network failure reschedules with attempts=1, then progress resets it.
+        with patch("studyai.course_processing.run_task",
+                   side_effect=GE("network_error", "unreachable", 503)):
+            process_quiz_job(job, service=Mock())
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.attempts), ("queued", 1))
+        with patch("studyai.course_processing.run_task", return_value=batch(40, 5)):
+            process_quiz_job(job, service=Mock())
+        job.refresh_from_db()
+        self.assertEqual(job.status, "ready")
+        self.assertEqual(job.generated_count, 5)
+        self.assertEqual(job.attempts, 0)
+
+    def test_quiz_job_duplicate_batch_retries_with_focus_then_succeeds(self):
+        from studyai.course_processing import process_quiz_job
+        from studyai.models import QuizGenerationJob
+
+        job = QuizGenerationJob.objects.create(
+            owner=self.user, course=self.course, requested_count=2,
+            difficulty="easy", coverage="entire_course", language="en",
+            questions=[make_question(0)], generated_count=1)
+        with patch("studyai.course_processing.run_task",
+                   side_effect=[{"questions": [make_question(0)]}, {"questions": [make_question(9)]}]) as mock_run:
+            process_quiz_job(job, service=Mock())
+        job.refresh_from_db()
+        self.assertEqual(job.status, "ready")
+        self.assertEqual(job.generated_count, 2)
+        self.assertEqual(mock_run.call_count, 2)
+        self.assertIn("Focus this batch", mock_run.call_args_list[1].kwargs["details"])
+
+    def test_quiz_job_cancel_and_resume(self):
+        from studyai.models import QuizGenerationJob
+
+        job = QuizGenerationJob.objects.create(
+            owner=self.user, course=self.course, requested_count=10,
+            difficulty="easy", coverage="entire_course", language="en",
+            questions=[make_question(0)], generated_count=1)
+        cancelled = self.client.post(f"/api/quiz/generate/{job.id}/cancel/", data="{}", content_type="application/json")
+        self.assertEqual(cancelled.status_code, 200, cancelled.content)
+        self.assertEqual(cancelled.json()["status"], "cancelled")
+        self.assertTrue(cancelled.json()["resumable"])
+        job.refresh_from_db()
+        self.assertEqual(job.status, "cancelled")
+
+        resumed = self.client.post(f"/api/quiz/generate/{job.id}/resume/", data="{}", content_type="application/json")
+        self.assertEqual(resumed.status_code, 200, resumed.content)
+        self.assertEqual(resumed.json()["status"], "queued")
+        self.assertEqual(resumed.json()["generated_count"], 1)
+
+        other = Client()
+        self.assertTrue(other.login(username="bob", password="pass12345"))
+        self.assertEqual(other.post(f"/api/quiz/generate/{job.id}/cancel/", data="{}", content_type="application/json").status_code, 404)
+
     def test_quiz_validation_errors(self):
         for payload in (
             {"question_count": 51}, {"question_count": 0},
@@ -203,6 +336,29 @@ class QuizApiTests(TestCase):
         ):
             res = self.post_json("/api/quiz/generate/", {"course_id": str(self.course.id), **payload})
             self.assertEqual(res.status_code, 400, (payload, res.content))
+
+    def test_quiz_evidence_links_realistic_questions_to_concepts(self):
+        # Realistic (non-verbatim-title) question wording must still produce
+        # server-graded mastery evidence for the matching DNA concept.
+        self.seed_concept("Variables")
+        question = {
+            "question": "Pourquoi ne doit-on pas utiliser 'if' comme nom de variable en Python ?",
+            "options": ["Parce que les mots-clés sont réservés", "Parce que c'est trop court",
+                        "Parce qu'une variable commence par un chiffre", "Aucune raison"],
+            "correct_index": 0,
+            "explanation": "Les variables ne peuvent pas porter le nom d'un mot-clé réservé comme if.",
+            "source_quote": QUOTE,
+        }
+        from studyai.models import Quiz
+
+        quiz = Quiz.objects.create(course=self.course, questions=[question])
+        graded = self.post_json("/api/quiz/submit/", {"quiz_id": str(quiz.id), "answers": [1]})
+        self.assertEqual(graded.status_code, 200, graded.content)
+        self.assertGreaterEqual(graded.json()["evidence"]["created_evidence"], 1)
+        dna = self.client.get(f"/api/courses/{self.course.id}/knowledge-dna/").json()
+        gravity = [c for c in dna["concepts"] if c["title"] == "Variables"][0]
+        self.assertGreaterEqual(gravity["mastery"]["evidence_count"], 1)
+        self.assertEqual(gravity["mastery"]["observed_correct"], 0)
 
     def test_corrective_practice_endpoint(self):
         service = Mock()

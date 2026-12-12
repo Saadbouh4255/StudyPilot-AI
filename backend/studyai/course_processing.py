@@ -34,11 +34,18 @@ def course_sections(text, size=SECTION_CHARS):
     return sections
 
 
-def course_context(course, kind, details=""):
-    """Use contiguous original text; never feed an arbitrarily truncated document to Groq."""
+def course_context(course, kind, details="", section_index=None):
+    """Use contiguous original text; never feed an arbitrarily truncated document to Groq.
+
+    ``section_index`` (quiz jobs) rotates through sections batch by batch so
+    entire-course quizzes actually cover the whole document instead of
+    repeatedly sampling one section.
+    """
     if len(course.content) <= MAX_COURSE_CHARS:
         return course.content
     parts = course_sections(course.content)
+    if section_index is not None:
+        return parts[section_index % len(parts)]
     if kind == "quiz" and not details.strip():
         index = course.quizzes.count() % len(parts)
     else:
@@ -112,14 +119,53 @@ def process_course(course, *, service=None):
     award(course.owner, f"course:{course.id}", 20)
 
 
-def _quiz_job_details(job):
+def _quiz_job_details(job, focus_concept=None):
     parts = [job.details or ""]
     if job.concepts:
         parts.append("Focus concepts: " + ", ".join(job.concepts))
+    if focus_concept:
+        parts.append(
+            f"Focus this batch on the concept '{focus_concept}': create questions about "
+            "aspects of this concept that none of the already generated questions cover."
+        )
     if job.questions:
         listed = "; ".join(f'"{q.get("question", "")[:80]}"' for q in job.questions[-50:])
         parts.append(f"Do not repeat these already generated questions: {listed[:2000]}")
     return "\n".join(p for p in parts if p).strip()[:3900]
+
+
+def _coverage_titles(course, job):
+    """Ordered concept titles for pre-planned batch coverage."""
+    if job.concepts:
+        return list(job.concepts)
+    titles = []
+    analysis = course.analysis or {}
+    if isinstance(analysis, dict):
+        titles += [c.get("title") for c in analysis.get("concepts", []) if isinstance(c, dict) and c.get("title")]
+    from .models import CourseConcept
+
+    titles += list(CourseConcept.objects.filter(course=course).order_by("title").values_list("title", flat=True))
+    return list(dict.fromkeys(titles))[:14]
+
+
+def _least_covered_concept(course, questions):
+    """Concept title (analysis/DNA) least token-covered by existing questions."""
+    from .learning import _tokens
+
+    titles = []
+    analysis = course.analysis or {}
+    if isinstance(analysis, dict):
+        titles += [c.get("title") for c in analysis.get("concepts", []) if isinstance(c, dict) and c.get("title")]
+    from .models import CourseConcept
+
+    titles += list(CourseConcept.objects.filter(course=course).values_list("title", flat=True))
+    titles = list(dict.fromkeys(titles))
+    if not titles:
+        return None
+    covered = set()
+    for q in questions or []:
+        covered |= _tokens(q.get("question", ""))
+    return min(titles, key=lambda t: (len(_tokens(t) & covered), titles.index(t)))
 
 
 def _normalized(text):
@@ -141,35 +187,55 @@ def process_quiz_job(job, *, service=None):
     job.questions = list(job.questions or [])
     course = job.course
     seed = " ".join(job.concepts or []) + " " + (job.details or "")
-    course_text = course_context(course, "quiz", seed)
     shared = shared_learning_context(job.owner, course) or None
     seen = {_normalized(q.get("question")) for q in (job.questions or [])}
     job.status = "processing"
     job.error = ""
     job.save(update_fields=["status", "error", "updated_at"])
+    from .workflows import dynamic_quiz_batch_size
+
     rounds = 0
+    zero_streak = 0
     while len(job.questions or []) < job.requested_count:
+        job.refresh_from_db()
+        if job.status == "cancelled":
+            return  # user cancelled; saved questions stay on the job for resume
         rounds += 1
-        if rounds > 12:
+        if rounds > 20:
             job.status = "failed"
             job.error = "Could not generate enough unique grounded questions; please try again."
             job.save(update_fields=["status", "error", "updated_at"])
             return
-        batch = min(5, job.requested_count - len(job.questions or []))
+        # Rotate source sections across batches for entire-course coverage;
+        # focused coverage (chosen/weak concepts) keeps keyword retrieval.
+        if job.concepts:
+            course_text = course_context(course, "quiz", seed)
+        else:
+            course_text = course_context(
+                course, "quiz", seed, section_index=(len(job.questions) // 5) + zero_streak,
+            )
+        batch = dynamic_quiz_batch_size(
+            job.requested_count - len(job.questions or []),
+            getattr(client, "_max_completion_tokens", None), len(course_text),
+        )
+        focus = _least_covered_concept(course, job.questions) if zero_streak > 0 else None
         try:
             result = run_task(
                 "quiz", course_text, job.language or course.language or "en",
-                details=_quiz_job_details(job), service=client,
+                details=_quiz_job_details(job, focus_concept=focus), service=client,
                 shared_context=shared, question_count=batch,
                 difficulty=job.difficulty or "mixed", coverage=job.coverage or "entire_course",
+                concepts=_coverage_titles(course, job) or None,
             )
         except GroqError as exc:
             if exc.code == "rate_limited":
+                # Provider quota cycles must not consume the transient-failure
+                # budget: a long job may legitimately wait out many cooldowns.
                 delay = exc.retry_after or 30
-                job.attempts += 1
                 job.status = "queued"
                 job.retry_at = timezone.now() + timedelta(seconds=delay)
-                job.error = f"Waiting for quiz-generation quota; retry in about {delay} seconds."
+                kind_label = getattr(exc, "rate_limit_kind", None) or "rate limit"
+                job.error = f"Waiting for quiz-generation {kind_label} quota; retry in about {delay} seconds."
             elif exc.code in TRANSIENT_ERRORS and job.attempts < 3:
                 job.attempts += 1
                 job.status = "queued"
@@ -189,12 +255,20 @@ def process_quiz_job(job, *, service=None):
                 added += 1
         job.questions = job.questions[: job.requested_count]
         job.generated_count = len(job.questions)
-        job.save(update_fields=["questions", "generated_count", "updated_at"])
+        if added:
+            job.attempts = 0  # progress resets the transient-failure budget
+        job.save(update_fields=["questions", "generated_count", "attempts", "updated_at"])
         if added == 0:
-            job.status = "failed"
-            job.error = "Generation stalled: the provider returned only duplicate questions."
-            job.save(update_fields=["status", "error", "updated_at"])
-            return
+            # Provider repeated itself (small/easy saturation): rotate to the
+            # next section and retry a few times before failing the job.
+            zero_streak += 1
+            if zero_streak >= 5:
+                job.status = "failed"
+                job.error = "Generation stalled: the provider returned only duplicate questions."
+                job.save(update_fields=["status", "error", "updated_at"])
+                return
+            continue
+        zero_streak = 0
     quiz = Quiz.objects.create(course=course, questions=job.questions)
     job.quiz = quiz
     job.status = "ready"

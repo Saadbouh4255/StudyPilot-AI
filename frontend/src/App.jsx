@@ -467,6 +467,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
   const [coverage, setCoverage] = useState('entire_course')
   const [selectedConcepts, setSelectedConcepts] = useState([])
   const [jobProgress, setJobProgress] = useState(null)
+  const [resumableJob, setResumableJob] = useState(null)
   const conceptTitles = [...new Set([
     ...(course.analysis?.concepts || []).map((c) => c.title).filter(Boolean),
     ...(course.concepts || []).map((c) => (typeof c === 'string' ? c : c.title)).filter(Boolean),
@@ -478,16 +479,39 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
     if (data) { setGenerated(data); setQuizId(data.quiz_id); setResult(null); setAnswers({}); setMistakes({}); await refresh() }
   }
   const pollJob = async (jobId, total) => {
-    for (let attempt = 0; attempt < 300; attempt += 1) {
+    for (let attempt = 0; attempt < 900; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 2000))
       let status
       try { status = await api(`/quiz/generate/${jobId}/status/`) } catch { continue }
-      setJobProgress({ generated: status.generated_count || 0, total: status.requested_count || total, status: status.status })
-      if (status.status === 'ready') { setJobProgress(null); return status }
-      if (status.status === 'failed') { setJobProgress(null); notify(status.error || 'Quiz generation failed. Please try again.'); return null }
+      setJobProgress({
+        jobId, generated: status.generated_count || 0, total: status.requested_count || total,
+        status: status.status, error: status.error || null,
+        nextAttemptIn: status.next_attempt_in || 0, cancellable: !!status.cancellable,
+      })
+      if (status.status === 'ready') { setJobProgress(null); setResumableJob(null); return status }
+      if (status.status === 'failed' || status.status === 'cancelled') {
+        setJobProgress(null)
+        if (status.resumable) setResumableJob({ id: jobId, generated: status.generated_count || 0, total: status.requested_count || total })
+        if (status.status === 'failed') notify(status.error || 'Quiz generation failed. Please try again.')
+        return null
+      }
     }
     setJobProgress(null); notify('Quiz generation is taking longer than expected — check back shortly.')
     return null
+  }
+  const cancelJob = async () => {
+    if (!jobProgress?.jobId) return
+    try { await api(`/quiz/generate/${jobProgress.jobId}/cancel/`, { method: 'POST', body: {} }) } catch {}
+  }
+  const resumeJob = async () => {
+    if (!resumableJob?.id) return
+    const resumed = await run(`/quiz/generate/${resumableJob.id}/resume/`, {})
+    if (resumed?.job_id) {
+      setResumableJob(null)
+      setJobProgress({ jobId: resumed.job_id, generated: resumed.generated_count || 0, total: resumed.requested_count || resumableJob.total, status: resumed.status, cancellable: true })
+      const ready = await pollJob(resumed.job_id, resumed.requested_count || resumableJob.total)
+      if (ready) await applyGenerated(ready)
+    }
   }
   const generate = async () => {
     if (countPreset === 'custom' && (!Number.parseInt(customCount, 10) || requestedCount < 1)) { notify('Enter a custom question count between 1 and 50.'); return }
@@ -497,7 +521,8 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
       ...(coverage === 'concepts' ? { concepts: selectedConcepts } : {}),
     })
     if (data?.job_id) {
-      setJobProgress({ generated: data.generated_count || 0, total: data.requested_count || requestedCount, status: data.status || 'queued' })
+      setResumableJob(null)
+      setJobProgress({ jobId: data.job_id, generated: data.generated_count || 0, total: data.requested_count || requestedCount, status: data.status || 'queued', cancellable: true })
       const ready = await pollJob(data.job_id, requestedCount)
       if (ready) await applyGenerated(ready)
       return
@@ -564,8 +589,16 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
       )) : <p className="muted">No concepts are available yet — generate Knowledge DNA first, or choose another coverage.</p>}</div>}
     {jobProgress && <div className="field" aria-live="polite">
       <span>Generating {jobProgress.total} questions… {jobProgress.generated} of {jobProgress.total} ready. Other features stay available while this runs in the background.</span>
+      {jobProgress.status === 'queued' && jobProgress.nextAttemptIn > 0 && <span>Waiting for Groq quota — next attempt in about {jobProgress.nextAttemptIn}s.{jobProgress.error ? ` (${jobProgress.error})` : ''}</span>}
+      {jobProgress.status === 'queued' && !jobProgress.nextAttemptIn && <span>Queued — generation starts shortly.</span>}
       <span className="rail-bar quiz-progress-bar" role="progressbar" aria-label="Quiz generation progress" aria-valuemin={0} aria-valuemax={jobProgress.total} aria-valuenow={jobProgress.generated}>
-        <span style={{ width: `${jobProgress.total ? Math.round((jobProgress.generated / jobProgress.total) * 100) : 0}%` }} /></span></div>}
+        <span style={{ width: `${jobProgress.total ? Math.round((jobProgress.generated / jobProgress.total) * 100) : 0}%` }} /></span>
+      {jobProgress.cancellable && <button type="button" className="button outline small" onClick={cancelJob}>Cancel generation</button>}
+    </div>}
+    {resumableJob && !jobProgress && <div className="field">
+      <span>Generation stopped at {resumableJob.generated} of {resumableJob.total} questions. Saved questions are kept.</span>
+      <button type="button" className="button primary small" onClick={resumeJob} disabled={busy}>Resume generation</button>
+    </div>}
     <button className="button outline" type="button" onClick={generate} disabled={busy || !!jobProgress}><Plus size={17} /> Generate a new quiz</button>
     {course.quizzes.length > 1 && <div className="field top-gap"><label htmlFor="quiz-select">Previous quizzes</label>
       <select id="quiz-select" value={quizId || stored?.id || ''} onChange={(e) => {

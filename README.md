@@ -203,7 +203,7 @@ npm run build   # ✓ Build réussi
 
 # Backend
 cd backend
-.venv/bin/python manage.py test    # ✓ 71/71 tests passent (dont clés par fonctionnalité, génération de quiz par lots et contexte partagé)
+.venv/bin/python manage.py test    # ✓ 78/78 tests passent (dont clés par fonctionnalité, quiz par lots dynamiques, annulation/reprise et contexte partagé)
 .venv/bin/python manage.py check   # ✓ Aucune erreur
 DJANGO_DEBUG=false DJANGO_SECRET_KEY='<secret-long>' DJANGO_ALLOWED_HOSTS=localhost DJANGO_SESSION_COOKIE_SECURE=true DJANGO_CSRF_COOKIE_SECURE=true DJANGO_SECURE_SSL_REDIRECT=true DJANGO_SECURE_HSTS_SECONDS=3600 DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS=true DJANGO_SECURE_HSTS_PRELOAD=true .venv/bin/python manage.py check --deploy  # ✓ Vérifications déploiement (avec variables prod)
 ```

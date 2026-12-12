@@ -272,6 +272,12 @@ def submit_quiz(request):
                 evidence = record_quiz_evidence(
                     user=request.user, quiz=quiz, attempt=attempt, answers=answers, questions=quiz.questions,
                 )
+            else:
+                # Idempotent backfill: re-derive evidence (no duplicate rows/XP)
+                # so questions mapped by improved concept linking still count.
+                evidence = record_quiz_evidence(
+                    user=request.user, quiz=quiz, attempt=attempt, answers=attempt.answers, questions=quiz.questions,
+                )
         return JsonResponse({
             "attempt_id": str(attempt.id), "correct": attempt.correct, "total": attempt.total,
             "answers": attempt.answers, "questions": quiz.questions, "already_submitted": not created,
