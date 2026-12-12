@@ -233,7 +233,7 @@ TASKS = {
         "Concepts should capture the most important ideas/definitions/mechanisms (3-5), each detail at most 35 words. "
         "Revision notes should be actionable and include key rules, distinctions, or common mistakes when supported (3-5). "
         "Key definitions: extract ALL important definitions this section actually contains (no fixed count), each defined in at most 20 words so it is short, precise, and memorable, in the requested response language; skip trivia that does not need defining. "
-        "No repetition, no invented facts. "
+        "No repetition, no invented facts. Ignore page headers, footers, logos, and decorative page furniture (especially in scanned documents); only educational body content counts as evidence. "
         "IMPORTANT: Write the summary, every concept title/detail and every revision note entirely in the requested response language, even when the course text is in another language. Only source_quote values keep the original course language."
     ),
     "knowledge_dna": (
