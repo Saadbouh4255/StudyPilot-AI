@@ -1,0 +1,262 @@
+import json
+from unittest.mock import Mock
+
+import requests
+from django.test import SimpleTestCase
+
+from studyai.groq import GroqError, GroqService
+from studyai.workflows import run_task
+
+SOURCE = "The Earth orbits the Sun. One orbit takes approximately 365 days."
+QUOTE = "The Earth orbits the Sun."
+
+
+def response(data=None, status=200, headers=None):
+    result = Mock()
+    result.status_code = status
+    result.ok = status < 400
+    result.headers = headers or {}
+    result.json.return_value = data
+    return result
+
+
+def completion(result, *, finish="stop"):
+    return response({"choices": [{"message": {"content": json.dumps(result)}, "finish_reason": finish}]})
+
+
+class GroqServiceTests(SimpleTestCase):
+    def make_service(self, *responses):
+        session = Mock()
+        session.request.side_effect = responses
+        service = GroqService(key="test-secret", model="test-model", session=session, sleep=lambda _: None)
+        return service, session
+
+    def test_auth_model_json_probe_and_user_conversation(self):
+        service, session = self.make_service(
+            response({"data": [{"id": "test-model", "active": True}]}),
+            completion({"ready": True}),
+            completion({"answer": "hello"}),
+            completion({"answer": "again"}),
+        )
+        result = service.chat("System", "Question", context=[{"role": "user", "content": "Earlier"}])
+        self.assertEqual(result["answer"], "hello")
+        self.assertEqual(service.chat("System", "Again")["answer"], "again")
+        self.assertEqual(session.request.call_count, 4)  # model and JSON capability cached
+        request = session.request.call_args_list[2]
+        self.assertEqual(request.kwargs["json"]["messages"][1]["content"], "Earlier")
+        self.assertEqual(request.kwargs["json"]["model"], "test-model")
+        self.assertEqual(request.kwargs["timeout"], (5, 30))
+        self.assertEqual(request.kwargs["headers"]["Authorization"], "Bearer test-secret")
+
+    def test_invalid_model_and_unsupported_json(self):
+        service, _ = self.make_service(response({"data": [{"id": "different"}]}))
+        with self.assertRaises(GroqError) as context:
+            service.verify_model()
+        self.assertEqual(context.exception.code, "unsupported_model")
+        service, _ = self.make_service(
+            response({"data": [{"id": "test-model"}]}),
+            response(status=400),
+        )
+        with self.assertRaises(GroqError) as context:
+            service.verify_model(structured=True)
+        self.assertEqual(context.exception.code, "unsupported_model")
+
+    def test_retry_rate_limit_and_timeout(self):
+        service, session = self.make_service(
+            response(status=429, headers={"Retry-After": "0"}),
+            response({"data": [{"id": "test-model"}]}),
+        )
+        service.verify_model()
+        self.assertEqual(session.request.call_count, 2)
+        service, _ = self.make_service(requests.Timeout(), requests.Timeout(), requests.Timeout())
+        with self.assertRaises(GroqError) as context:
+            service.verify_model()
+        self.assertEqual(context.exception.code, "timeout")
+
+    def test_long_provider_cooldown_is_forwarded_without_repeated_requests(self):
+        service, session = self.make_service(response(status=429, headers={"Retry-After": "47"}))
+        with self.assertRaises(GroqError) as context:
+            service.verify_model()
+        self.assertEqual(context.exception.code, "rate_limited")
+        self.assertEqual(context.exception.retry_after, 47)
+        self.assertEqual(session.request.call_count, 1)
+        with self.assertRaises(GroqError) as context:
+            service.verify_model()
+        self.assertGreater(context.exception.retry_after, 0)
+        self.assertEqual(session.request.call_count, 1)
+
+    def test_rate_limit_message_can_supply_cooldown_without_leaking_provider_text(self):
+        limited = response({"error": {"message": "Account details: Please try again in 2.4s."}}, status=429)
+        service, session = self.make_service(limited, response({"data": [{"id": "test-model"}]}))
+        service.verify_model()
+        self.assertEqual(session.request.call_count, 2)
+        self.assertEqual(service._retry_after(limited), 3)
+        limited.json.return_value["error"]["message"] = "Please try again in 1m20s."
+        self.assertEqual(service._retry_after(limited), 80)
+
+    def test_truncated_completion_retries_within_model_limit(self):
+        service, session = self.make_service(
+            response({"data": [{"id": "test-model", "max_completion_tokens": 5000}]}),
+            completion({"partial": True}, finish="length"),
+            completion({"partial": True}, finish="length"),
+            completion({"answer": "complete"}),
+        )
+        self.assertIn("complete", service.chat("System", "Question", structured=False))
+        budgets = [call.kwargs["json"]["max_tokens"] for call in session.request.call_args_list[1:]]
+        self.assertEqual(budgets, [1800, 3600, 5000])
+
+    def test_truncation_at_model_limit_is_clear_and_bounded(self):
+        service, session = self.make_service(
+            response({"data": [{"id": "test-model", "max_completion_tokens": 2200}]}),
+            completion({"partial": True}, finish="length"),
+            completion({"partial": True}, finish="length"),
+        )
+        with self.assertRaises(GroqError) as context:
+            service.chat("System", "Question", structured=False)
+        self.assertEqual(context.exception.code, "response_truncated")
+        self.assertIn("shorter course", str(context.exception))
+        self.assertEqual(session.request.call_count, 3)
+
+    def test_provider_restriction_and_malformed_choice_are_not_retried(self):
+        for answer, code in (
+            (completion({}, finish="content_filter"), "provider_restricted"),
+            (response({"choices": []}), "invalid_response"),
+        ):
+            service, session = self.make_service(
+                response({"data": [{"id": "test-model"}]}), answer,
+            )
+            with self.assertRaises(GroqError) as context:
+                service.chat("System", "Question", structured=False)
+            self.assertEqual(context.exception.code, code)
+            self.assertEqual(session.request.call_count, 2)
+
+    def test_empty_answer_retries_once_then_raises_clear_error(self):
+        empty = response({"choices": [{"message": {"content": ""}, "finish_reason": "stop"}]})
+        service, session = self.make_service(
+            response({"data": [{"id": "test-model"}]}), empty, empty,
+        )
+        with self.assertRaises(GroqError) as context:
+            service.chat("System", "Question", structured=False)
+        self.assertEqual(context.exception.code, "empty_response")
+        self.assertEqual(session.request.call_count, 3)
+
+    def test_invalid_key_quota_network_and_malformed_response(self):
+        for status, code in ((401, "invalid_api_key"), (402, "quota_exceeded"), (403, "provider_restricted")):
+            service, _ = self.make_service(response(status=status))
+            with self.assertRaises(GroqError) as context:
+                service.verify_model()
+            self.assertEqual(context.exception.code, code)
+        service, _ = self.make_service(*[requests.ConnectionError()] * 3)
+        with self.assertRaises(GroqError) as context:
+            service.verify_model()
+        self.assertEqual(context.exception.code, "network_error")
+        service, _ = self.make_service(response({"data": [{"id": "test-model"}]}), completion({"ready": True}))
+        service.verify_model(structured=True)
+        bad = completion({})
+        bad.json.return_value["choices"][0]["message"]["content"] = "not json"
+        service.session.request.side_effect = [bad]
+        with self.assertRaises(GroqError) as context:
+            service.chat("system", "prompt")
+        self.assertEqual(context.exception.code, "invalid_json")
+
+    def test_missing_key_is_demonstration_not_fake_completion(self):
+        service = GroqService(key="", model="test-model")
+        self.assertTrue(service.demo_mode)
+        with self.assertRaises(GroqError) as context:
+            service.chat("system", "hello")
+        self.assertEqual(context.exception.code, "missing_api_key")
+        with self.assertRaises(GroqError) as context:
+            GroqService(key="test-secret", model="").verify_model()
+        self.assertEqual(context.exception.code, "missing_model")
+
+
+class WorkflowTests(SimpleTestCase):
+    def test_three_languages_and_all_features_use_service(self):
+        fixtures = {
+            "analysis": {"summary": "Summary", "source_quote": QUOTE,
+                         "concepts": [{"title": "Orbit", "detail": "Sun", "source_quote": QUOTE}],
+                         "revision_notes": [{"title": "Remember", "detail": "Sun", "source_quote": QUOTE}]},
+            "quiz": {"questions": [{"question": "What?", "options": ["Sun", "Moon", "Mars", "Venus"],
+                                    "correct_index": 0, "explanation": "Orbit", "source_quote": QUOTE}]},
+            "tutor": {"answer": "The Sun", "source_quote": QUOTE},
+            "explanation": {"explanation": "The Sun", "source_quote": QUOTE},
+        }
+        for kind in ("weaknesses", "study_plan", "follow_ups", "recommendations"):
+            fixtures[kind] = {"items": [{"title": "Orbit", "detail": "Review", "source_quote": QUOTE}]}
+        for language in ("en", "fr", "ar"):
+            for kind, fixture in fixtures.items():
+                with self.subTest(language=language, kind=kind):
+                    service = Mock()
+                    service.chat.return_value = fixture
+                    result = run_task(kind, SOURCE, language, details="Question", service=service)
+                    self.assertEqual(result, fixture)
+                    system, prompt = service.chat.call_args.args
+                    self.assertIn({"en": "English", "fr": "French", "ar": "Arabic"}[language], system)
+                    self.assertIn(SOURCE, prompt)
+                    self.assertTrue(service.chat.call_args.kwargs["structured"])
+
+    def test_rejects_invented_quotes_and_incomplete_quiz(self):
+        service = Mock()
+        service.chat.return_value = {"answer": "The Sun", "source_quote": "invented reference"}
+        with self.assertRaises(GroqError) as context:
+            run_task("tutor", SOURCE, details="Question", service=service)
+        self.assertEqual(context.exception.code, "ungrounded_citation")
+        self.assertEqual(service.chat.call_count, 2)
+        service.chat.return_value = {"questions": [{"question": "Question", "options": ["A"],
+                                                     "correct_index": 0, "explanation": "Why",
+                                                     "source_quote": QUOTE}]}
+        with self.assertRaises(GroqError):
+            run_task("quiz", SOURCE, service=service)
+
+    def test_language_specific_responses_keep_original_source_quote(self):
+        answers = {"en": "The Earth orbits the Sun.",
+                   "fr": "La Terre tourne autour du Soleil.",
+                   "ar": "تدور الأرض حول الشمس."}
+        for language, answer in answers.items():
+            with self.subTest(language=language):
+                service = Mock()
+                service.chat.return_value = {"answer": answer, "source_quote": QUOTE}
+                self.assertEqual(
+                    run_task("tutor", SOURCE, language, details="What does Earth orbit?", service=service),
+                    {"answer": answer, "source_quote": QUOTE},
+                )
+
+    def test_pdf_whitespace_punctuation_and_typography_become_verbatim_excerpts(self):
+        source = "The Earth,\norbits the Sun. L’eau nourrit la plante."
+        service = Mock()
+        service.chat.return_value = {
+            "summary": "Earth and plants.",
+            "source_quote": "The Earth orbits the Sun.",
+            "concepts": [{"title": "Orbit", "detail": "Earth orbits.",
+                          "source_quote": "The Earth orbits the Sun"}],
+            "revision_notes": [{"title": "Water", "detail": "Plants need water.",
+                                "source_quote": "L'eau nourrit la plante."}],
+        }
+        result = run_task("analysis", source, service=service)
+        for citation in [result["source_quote"], result["concepts"][0]["source_quote"],
+                         result["revision_notes"][0]["source_quote"]]:
+            self.assertIn(citation, source)
+        self.assertIn("\n", result["source_quote"])
+        self.assertIn("’", result["revision_notes"][0]["source_quote"])
+        self.assertEqual(service.chat.call_count, 1)
+
+    def test_retry_after_hallucinated_citation_recovers_without_faking_a_source(self):
+        service = Mock()
+        service.chat.side_effect = [
+            {"answer": "The Moon", "source_quote": "Invented reference"},
+            {"answer": "The Sun", "source_quote": QUOTE},
+        ]
+        result = run_task("tutor", SOURCE, details="What does Earth orbit?", service=service)
+        self.assertEqual(result["source_quote"], QUOTE)
+        self.assertEqual(service.chat.call_count, 2)
+        self.assertIn("previous answer contained a citation", service.chat.call_args.args[0])
+
+    def test_numeric_citation_must_not_change_quantity_or_match_inside_number(self):
+        service = Mock()
+        service.chat.return_value = {"answer": "A dose", "source_quote": "Dose 50 mg"}
+        with self.assertRaises(GroqError) as context:
+            run_task("tutor", "Dose 5.0 mg", details="What dose?", service=service)
+        self.assertEqual(context.exception.code, "ungrounded_citation")
+        service.chat.return_value = {"answer": "A dose", "source_quote": "5%"}
+        with self.assertRaises(GroqError):
+            run_task("tutor", "The concentration is 15%", details="What concentration?", service=service)

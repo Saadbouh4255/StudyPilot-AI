@@ -1,0 +1,279 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import App from './App.jsx'
+import { api, downloadReport } from './api'
+
+vi.mock('./api', () => ({ api: vi.fn(), downloadReport: vi.fn() }))
+
+const profile = { username: 'learner', language: 'en', goals: 'Master physics',
+  subjects: ['Science'], study_minutes: 30, onboarded: true }
+const course = { id: 'course-1', title: 'Physics', created_at: '2026-01-01T00:00:00Z',
+  analysis: { summary: 'Gravity keeps planets in orbit.',
+    source_quote: 'Gravity keeps planets in orbit.',
+    concepts: [{ title: 'Gravity', detail: 'It attracts objects.', source_quote: 'Gravity keeps planets in orbit.' }],
+    revision_notes: [{ title: 'Orbit', detail: 'Revise gravity.', source_quote: 'Gravity keeps planets in orbit.' }] },
+  quizzes: [] }
+const stats = { xp: 20, level: 1, next_level_xp: 80, streak: 1, courses: 1,
+  quizzes_completed: 0, correct_answers: 0, total_answers: 0, accuracy: 0, badges: [] }
+
+function mockBackend(overrides = {}) {
+  api.mockImplementation(async (path, options = {}) => {
+    if (overrides[path]) return overrides[path](options)
+    if (path === '/auth/csrf/') return { ok: true }
+    if (path === '/auth/me/') return profile
+    if (path === '/status/') return { mode: 'live' }
+    if (path === '/courses/') return { courses: [course] }
+    if (path === '/dashboard/') return { profile, stats, recent_courses: [
+      { id: course.id, title: course.title, summary: course.analysis.summary }], recent_results: [] }
+    if (path === '/quiz/results/') return { results: [] }
+    if (path === '/conversations/') return { conversations: [] }
+    if (path.startsWith('/search/')) return { results: [
+      { type: 'notes', course_id: course.id, title: course.title, snippet: 'Revise gravity.', relevance: 2 }] }
+    throw new Error(`Unexpected request: ${path}`)
+  })
+}
+
+beforeEach(() => { vi.clearAllMocks(); mockBackend() })
+afterEach(cleanup)
+
+describe('StudyPilot interface', () => {
+  it('has accessible navigation, keyboard search and relevant clickable search results', async () => {
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: /Welcome back, learner/i })).toBeInTheDocument()
+    expect(screen.getByRole('navigation')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: '/' })
+    const search = await screen.findByRole('searchbox', { name: /Search your learning materials/i })
+    expect(search).toHaveFocus()
+    fireEvent.change(search, { target: { value: 'gravity' } })
+    fireEvent.click(within(screen.getByRole('search')).getByRole('button', { name: /^Search$/ }))
+    expect(await screen.findByRole('button', { name: /notes Physics Revise gravity/i })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /notes Physics Revise gravity/i }))
+    expect(await screen.findByRole('tab', { name: 'Revision notes' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Revision notes' }), { key: 'ArrowRight' })
+    expect(screen.getByRole('tab', { name: 'Practice quiz' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('completes first-login onboarding and personalizes the dashboard', async () => {
+    const newbie = { ...profile, onboarded: false, goals: '', subjects: [] }
+    mockBackend({
+      '/auth/me/': async () => newbie,
+      '/onboarding/': async () => profile,
+    })
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: /Great things start with/i })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Let's begin/i }))
+    fireEvent.change(screen.getByLabelText('Your learning goals'), { target: { value: 'Master physics' } })
+    fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
+    fireEvent.click(screen.getByLabelText('Science'))
+    fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
+    fireEvent.change(screen.getByLabelText('Preferred language'), { target: { value: 'fr' } })
+    fireEvent.change(screen.getByLabelText('Time available each day'), { target: { value: '45' } })
+    fireEvent.click(screen.getByRole('button', { name: /Open my dashboard/i }))
+    await waitFor(() => expect(api).toHaveBeenCalledWith('/onboarding/', {
+      method: 'POST', body: { goals: 'Master physics', language: 'fr', subjects: ['Science'], study_minutes: 45 },
+    }))
+    expect(await screen.findByRole('heading', { name: /Welcome back, learner/i })).toBeInTheDocument()
+  })
+
+  it('exports real reports from the export center', async () => {
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Export center' }))
+    expect(screen.getByRole('heading', { name: 'Export center' })).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: /Download PDF/i })[4])
+    await waitFor(() => expect(downloadReport).toHaveBeenCalledWith('analytics', undefined))
+  })
+
+  it('shows a clearly labeled provider warning instead of sample AI data', async () => {
+    mockBackend({ '/status/': async () => ({
+      mode: 'demonstration', message: 'Demonstration mode: Groq credentials are missing.',
+    }) })
+    render(<App />)
+    expect(await screen.findByText('Demonstration mode: Groq credentials are missing.')).toHaveAttribute('role', 'status')
+  })
+
+  it('submits quiz answers before revealing the explanation and score', async () => {
+    const question = { question: 'What keeps planets in orbit?', options: ['Gravity', 'Wind', 'Rain', 'Sound'] }
+    mockBackend({
+      '/quiz/generate/': async () => ({ quiz_id: 'quiz-1', questions: [question] }),
+      '/quiz/submit/': async ({ body }) => ({
+        attempt_id: 'attempt-1', correct: 1, total: 1, answers: body.answers, already_submitted: false,
+        questions: [{ ...question, correct_index: 0, explanation: 'Gravity is responsible.',
+          source_quote: 'Gravity keeps planets in orbit.' }],
+      }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: /Physics Gravity keeps planets/i }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Practice quiz' }))
+    fireEvent.click(screen.getByRole('button', { name: /Generate a new quiz/i }))
+    expect(await screen.findByText('What keeps planets in orbit?')).toBeInTheDocument()
+    expect(screen.queryByText('Gravity is responsible.')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: /Gravity/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Submit answers/i }))
+    expect(await screen.findByText('1 / 1 correct')).toBeInTheDocument()
+    expect(screen.getByText(/Gravity is responsible/)).toBeInTheDocument()
+    expect(api).toHaveBeenCalledWith('/quiz/submit/', {
+      method: 'POST', body: { quiz_id: 'quiz-1', answers: [0] },
+    })
+  })
+
+  it('shows earned badges and a personalized plan without inventing progress', async () => {
+    mockBackend({
+      '/dashboard/': async () => ({ profile, stats: {
+        ...stats, xp: 70, quizzes_completed: 1,
+        badges: [{ id: 'first_quiz', label: 'Knowledge seeker', description: 'Completed a quiz' }],
+      }, recent_courses: [], recent_results: [] }),
+      '/study-plan/': async () => ({ items: [{
+        title: 'Review gravity', detail: 'Revisit your course.',
+        source_quote: 'Gravity keeps planets in orbit.',
+      }] }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Progress' }))
+    expect(screen.getByText('Knowledge seeker')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Study plan' }))
+    fireEvent.click(screen.getByRole('button', { name: /Create study plan/i }))
+    expect(await screen.findByRole('heading', { name: 'Review gravity' })).toBeInTheDocument()
+    expect(api).toHaveBeenCalledWith('/study-plan/', expect.objectContaining({
+      method: 'POST', body: expect.objectContaining({ course_id: course.id }),
+    }))
+  })
+
+  it('keeps weakness analysis separate from the study plan and recommendations', async () => {
+    mockBackend({
+      '/weaknesses/': async () => ({ items: [{
+        title: 'Review orbital forces', detail: 'Revisit your incorrect answers.',
+        source_quote: 'Gravity keeps planets in orbit.',
+      }] }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Study plan' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze weaknesses' }))
+    expect(await screen.findByRole('heading', { name: 'Review orbital forces' })).toBeInTheDocument()
+    expect(api).toHaveBeenCalledWith('/weaknesses/', expect.objectContaining({
+      method: 'POST', body: expect.objectContaining({ course_id: course.id }),
+    }))
+    expect(api.mock.calls.some(([path]) => path === '/study-plan/')).toBe(false)
+  })
+
+  it('opens the actual recent course and its quiz and tutor from the dashboard', async () => {
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue learning' }))
+    expect(screen.getByRole('heading', { name: 'Physics' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }))
+    fireEvent.click(screen.getByRole('button', { name: /Practice with a quiz/ }))
+    expect(screen.getByRole('tab', { name: 'Practice quiz' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }))
+    fireEvent.click(screen.getByRole('button', { name: /Ask your AI tutor/ }))
+    expect(screen.getByRole('tab', { name: 'AI tutor' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }))
+    fireEvent.click(screen.getByRole('button', { name: 'AI tutor', exact: true }))
+    expect(screen.getByRole('tab', { name: 'AI tutor' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: 'AI tutor', exact: true })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('uses recorded XP and does not invent quiz accuracy for a new learner', async () => {
+    mockBackend({
+      '/courses/': async () => ({ courses: [] }),
+      '/dashboard/': async () => ({ profile, stats: {
+        ...stats, xp: 0, courses: 0, streak: 0, next_level_xp: 100,
+      }, recent_courses: [], recent_results: [] }),
+    })
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Your next chapter starts here' })).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Progress to next level' })).toHaveAttribute('aria-valuenow', '0')
+    expect(screen.getByText('Take your first quiz')).toBeInTheDocument()
+    expect(screen.queryByText('75%')).not.toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Add a course' }))
+    expect(screen.getByLabelText('Course title')).toHaveFocus()
+  })
+
+  it('saves the dashboard language preference and switches to Arabic RTL', async () => {
+    mockBackend({
+      '/onboarding/': async ({ body }) => ({ ...profile, ...body }),
+    })
+    render(<App />)
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Language' }), { target: { value: 'ar' } })
+    expect(await screen.findByRole('heading', { name: /مرحبًا learner/ })).toBeInTheDocument()
+    expect(document.documentElement).toHaveAttribute('dir', 'rtl')
+    expect(document.documentElement).toHaveAttribute('lang', 'ar')
+    expect(api).toHaveBeenCalledWith('/onboarding/', {
+      method: 'POST', body: { goals: profile.goals, subjects: profile.subjects, study_minutes: 30, language: 'ar' },
+    })
+  })
+
+  it('displays Groq cooldown errors and never inserts fake course content', async () => {
+    mockBackend({
+      '/courses/analyze/': async () => { throw new Error('Groq is rate limited. Please retry in about 47 seconds.') },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add course' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Paste text' }))
+    fireEvent.change(screen.getByLabelText('Course content'), { target: { value: 'A course about gravity.' } })
+    fireEvent.click(screen.getByRole('button', { name: /Analyze course/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('47 seconds')
+    expect(screen.queryByRole('heading', { name: 'A course about gravity.' })).not.toBeInTheDocument()
+  })
+
+  it('accepts long pasted course text without truncation', async () => {
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add course' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Paste text' }))
+    const input = screen.getByLabelText('Course content')
+    fireEvent.change(input, { target: { value: 'A'.repeat(10001) } })
+    expect(input).toHaveValue('A'.repeat(10001))
+    expect(screen.getByText(/processed section by section without truncation/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Analyze course/i })).toBeEnabled()
+  })
+
+  it('shows progress for a long course without claiming XP before completion', async () => {
+    const pending = { ...course, id: 'long-1', title: 'Long document', status: 'queued',
+      progress: 0, total: 4, analysis: {}, quizzes: [] }
+    let uploaded = false
+    mockBackend({
+      '/courses/analyze/': async ({ body }) => {
+        expect(body.course_text).toHaveLength(12000)
+        uploaded = true
+        return { course_id: pending.id, status: 'queued', progress: 0, total: 4 }
+      },
+      '/courses/': async () => ({ courses: uploaded ? [pending, course] : [course] }),
+      '/courses/long-1/status/': async () => ({ course_id: pending.id, status: 'processing',
+        progress: 1, total: 4, message: '' }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add course' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Paste text' }))
+    fireEvent.change(screen.getByLabelText('Course content'), { target: { value: 'A'.repeat(12000) } })
+    fireEvent.click(screen.getByRole('button', { name: /Analyze course/i }))
+    expect(await screen.findByText('1 / 4 sections analyzed')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Course analysis progress' })).toHaveAttribute('aria-valuenow', '1')
+    expect(screen.queryByText(/You earned 20 XP/i)).not.toBeInTheDocument()
+  })
+
+  it('resumes a failed long analysis from saved progress', async () => {
+    const pending = { ...course, id: 'long-1', title: 'Long document', status: 'failed',
+      progress: 2, total: 4, message: 'Temporary analysis error.', analysis: {}, quizzes: [] }
+    let restarted = false
+    mockBackend({
+      '/courses/': async () => ({ courses: [{ ...pending, status: restarted ? 'queued' : 'failed' }] }),
+      '/courses/long-1/retry/': async () => {
+        restarted = true
+        return { status: 'queued', progress: 2, total: 4 }
+      },
+      '/courses/long-1/status/': async () => ({
+        status: 'processing', progress: 2, total: 4, message: '',
+      }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: /Long document/i }))
+    expect(screen.getByText('2 / 4 sections analyzed')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Retry from saved progress/i }))
+    expect(await screen.findByText(/Resuming analysis from the last saved section/i)).toBeInTheDocument()
+    expect(api).toHaveBeenCalledWith('/courses/long-1/retry/', { method: 'POST' })
+  })
+})

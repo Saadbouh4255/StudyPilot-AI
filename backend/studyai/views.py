@@ -1,0 +1,555 @@
+import hashlib
+import json
+import math
+import uuid
+
+from django.http import JsonResponse
+from django.db import IntegrityError
+from django.db import connection
+from django.utils import timezone
+from django.views.decorators.http import require_GET, require_POST
+from pypdf import PdfReader
+
+from .groq import GroqError, get_service
+from .course_processing import SECTION_CHARS, course_context, course_sections
+from django.db import transaction
+from .models import (
+    Course, Quiz, QuizAttempt, TutorMessage,
+    CourseConcept, ConceptRelation, LearningEvidence, ConceptMastery,
+    MistakeCase, MistakeObservation, TeachBackSession, TeachBackTurn,
+    ExamPlan, ExamPlanTask, OfflinePack, OfflineAttemptReceipt,
+)
+from .premium import authenticated, award, owned_course, profile_for, public_questions
+from .workflows import MAX_COURSE_CHARS, MAX_DOCUMENT_CHARS, LANGUAGES, run_task, detect_course_language
+
+
+def _error(code, message, status):
+    return JsonResponse({"error": {"code": code, "message": message}}, status=status)
+
+
+def _course_progress(course):
+    return {
+        "course_id": str(course.id), "status": course.analysis_state,
+        "progress": course.analysis_progress, "total": course.analysis_total,
+        "message": course.analysis_error,
+        "retry_after": max(0, math.ceil((course.analysis_retry_at - timezone.now()).total_seconds()))
+        if course.analysis_state == "queued" else 0,
+    }
+
+
+@require_GET
+def health(request):
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except Exception:
+        return JsonResponse({"status": "unavailable"}, status=503)
+    return JsonResponse({"status": "ok"})
+
+
+@require_GET
+def status(request):
+    service = get_service()
+    if service.demo_mode:
+        mode = "demonstration"
+        message = "Demonstration mode: Groq credentials are missing; AI features are unavailable."
+    elif not service.model:
+        mode = "configuration_error"
+        message = "AI is unavailable: configure a Groq model on the server."
+    else:
+        mode = "live"
+        message = "Groq is configured; AI requests will be checked with Groq."
+    return JsonResponse({
+        "mode": mode,
+        "message": message,
+    })
+
+
+def _execute(request, kind, course_text=None, course_title=None):
+    if request.content_type != "application/json" and course_text is None:
+        return _error("invalid_input", "Send a JSON body.", 400)
+    try:
+        data = json.loads(request.body) if course_text is None else {
+            "language": request.POST.get("language", profile_for(request.user).language)
+        }
+        if not isinstance(data, dict):
+            raise ValueError("The request must be an object")
+        details = data.get("details", "")
+        if not isinstance(details, str):
+            raise ValueError("details must be text")
+        if kind in ("weaknesses", "study_plan", "recommendations") and not details.strip():
+            raise ValueError("details are required (e.g. quiz results or learning progress)")
+        if kind != "analysis":
+            try:
+                course = owned_course(request.user, uuid.UUID(data["course_id"]))
+            except (KeyError, ValueError, TypeError):
+                course = None
+            if course is None:
+                return _error("invalid_input", "Provide a valid course_id from course analysis.", 400)
+            if course.analysis_state != "ready":
+                return _error("course_not_ready", "This course is still being analyzed. Check its progress.", 409)
+            course_text = course_context(course, kind, details)
+        else:
+            course_text = course_text if course_text is not None else data.get("course_text")
+            if not isinstance(course_text, str) or not course_text.strip() or len(course_text) > MAX_DOCUMENT_CHARS:
+                raise ValueError(
+                    f"Course text must contain 1 to {MAX_DOCUMENT_CHARS:,} characters."
+                )
+            course_title = course_title or data.get("title", "Untitled course")
+            if not isinstance(course_title, str) or not course_title.strip() or len(course_title) > 180:
+                raise ValueError("Course title must contain 1–180 characters.")
+            content_hash = hashlib.sha256(course_text.strip().encode()).hexdigest()
+            existing = Course.objects.filter(owner=request.user, content_hash=content_hash).first()
+            if existing:
+                if existing.analysis_state != "ready":
+                    return JsonResponse(_course_progress(existing), status=202)
+                return JsonResponse({**existing.analysis, "course_id": str(existing.id), "already_exists": True})
+        language = data.get("language", profile_for(request.user).language)
+        if language != "auto" and language not in LANGUAGES:
+            raise ValueError("language must be en, fr, ar, or auto")
+        if language == "auto":
+            language = detect_course_language(course_text, profile_for(request.user).language)
+        if kind == "analysis" and len(course_text) > MAX_COURSE_CHARS:
+            try:
+                course = Course.objects.create(
+                    owner=request.user, title=course_title.strip(), content=course_text,
+                    content_hash=content_hash, language=language, analysis_state="queued",
+                    analysis_progress=0, analysis_total=len(course_sections(course_text)),
+                    analysis_chunk_chars=SECTION_CHARS,
+                )
+            except IntegrityError:
+                course = Course.objects.get(owner=request.user, content_hash=content_hash)
+            return JsonResponse(_course_progress(course), status=202)
+        result = run_task(
+            kind, course_text, language,
+            details=details, history=data.get("history"), service=get_service(),
+        )
+        if kind == "analysis":
+            try:
+                course = Course.objects.create(owner=request.user, title=course_title.strip(),
+                                               content=course_text, content_hash=content_hash,
+                                               language=language, analysis=result)
+            except IntegrityError:
+                course = Course.objects.get(owner=request.user, content_hash=content_hash)
+                return JsonResponse({**course.analysis, "course_id": str(course.id), "already_exists": True})
+            award(request.user, f"course:{course.id}", 20)
+            result["course_id"] = str(course.id)
+        elif kind == "knowledge_dna":
+            concepts_data = result.get("concepts", [])
+            prerequisites_data = result.get("prerequisites", [])
+            # course is already resolved/owned above; persist against it only.
+            concept_ids = []
+            for concept in concepts_data:
+                from hashlib import sha256 as _sha256
+                stable_key = _sha256(f"{course.content_hash}:{concept.get('title','')}".encode()).hexdigest()[:32]
+                cc, created = CourseConcept.objects.get_or_create(
+                    course=course,
+                    source_version=course.content_hash,
+                    stable_key=stable_key,
+                    defaults={
+                        "title": concept.get("title", "")[:200],
+                        "detail": concept.get("detail", ""),
+                        "source_quote": concept.get("source_quote", ""),
+                        "extraction_prompt_version": "knowledge_dna-policy-v1.0",
+                    }
+                )
+                if not created:
+                    cc.detail = concept.get("detail", cc.detail)
+                    cc.source_quote = concept.get("source_quote", cc.source_quote)
+                    cc.extraction_prompt_version = "knowledge_dna-policy-v1.0"
+                    cc.save(update_fields=["detail", "source_quote", "extraction_prompt_version"])
+                concept_ids.append(cc.id)
+                ConceptMastery.objects.get_or_create(
+                    user=request.user, concept=cc, evidence_version="evidence-policy-v1.0",
+                    defaults={"evidence_count": 0, "observed_correct": 0, "category": "unassessed"}
+                )
+            for prereq in prerequisites_data:
+                from_concept = CourseConcept.objects.filter(course=course, title=prereq.get("from")).first()
+                to_concept = CourseConcept.objects.filter(course=course, title=prereq.get("to")).first()
+                if from_concept and to_concept and from_concept.id != to_concept.id:
+                    ConceptRelation.objects.get_or_create(
+                        from_concept=from_concept, to_concept=to_concept,
+                        relation_type=prereq.get("type", "prerequisite"),
+                        defaults={"supporting_source_quotes": [prereq.get("source_quote", "")] if prereq.get("source_quote") else [], "status": "proposed"}
+                    )
+            result["concept_count"] = len(concept_ids)
+            result["prerequisite_count"] = len(prerequisites_data)
+            result["course_id"] = str(course.id)
+        elif kind == "mistake_diagnosis":
+            mistake_data = (result.get("mistake") or [{}])[0]
+            misconceptions_data = result.get("misconceptions", [])
+            correct_option = result.get("correct_option")
+            mo = MistakeCase.objects.create(
+                user=request.user,
+                concept=None,
+                originating_attempt=None,
+                question_index=None,
+                hypothesis=str((misconceptions_data[0].get("detail") if misconceptions_data else mistake_data.get("explanation", "")))[:500],
+                confidence="low",
+                supporting_quotes=[m.get("source_quote", "") for m in misconceptions_data if isinstance(m, dict) and m.get("source_quote")],
+                observed_at=timezone.now(),
+                resolution="Provisional hypothesis only. Verify with a server-graded corrective question.",
+            )
+            MistakeObservation.objects.create(
+                case=mo, attempt=None, question_index=None,
+                selected_option=None, is_correct=False,
+            )
+            result["mistake_case_id"] = str(mo.id)
+            result["misconception_count"] = len(misconceptions_data)
+            result["correct_option"] = correct_option
+            result["provisional"] = True
+        elif kind == "exam_rescue":
+            tasks_data = result.get("tasks", [])
+            available_minutes = int(result.get("available_minutes") or 60)
+            exam_at_raw = result.get("exam_at")
+            tz_name = result.get("timezone", "UTC")
+            from datetime import datetime
+            if isinstance(exam_at_raw, str) and 'T' in exam_at_raw:
+                parsed_exam_at = datetime.fromisoformat(exam_at_raw.replace('Z', '+00:00'))
+                if timezone.is_naive(parsed_exam_at):
+                    parsed_exam_at = timezone.make_aware(parsed_exam_at)
+            else:
+                parsed_exam_at = timezone.now()
+            exam_plan = ExamPlan.objects.create(
+                owner=request.user,
+                title=f"Exam rescue: {course.title}"[:200],
+                exam_at=parsed_exam_at,
+                timezone=tz_name,
+                available_minutes=available_minutes,
+                status="active",
+            )
+            exam_plan.selected_courses.add(course)
+            remaining_minutes = available_minutes
+            for task_data in tasks_data:
+                duration = max(0, min(int(task_data.get("duration_minutes", 30) or 30), remaining_minutes))
+                if duration == 0 and remaining_minutes <= 0:
+                    break
+                task_type = task_data.get("task_type", "review")
+                if task_type not in {"review", "quiz", "teach_back", "rest"}:
+                    task_type = "review"
+                ExamPlanTask.objects.create(
+                    plan=exam_plan,
+                    course=course if task_type in ("review", "teach_back", "quiz") else None,
+                    concept=None,
+                    task_type=task_type,
+                    duration_minutes=duration,
+                    status="pending",
+                )
+                remaining_minutes -= duration
+            result["exam_plan_id"] = str(exam_plan.id)
+            result["available_minutes"] = available_minutes
+            result["remaining_minutes"] = max(0, remaining_minutes)
+            result["exam_at"] = exam_plan.exam_at.isoformat()
+            result["timezone"] = tz_name
+            result["tasks"] = [{"task_type": t.task_type, "duration_minutes": t.duration_minutes, "status": t.status, "detail": (tasks_data[i].get("detail", "") if i < len(tasks_data) else "")} for i, t in enumerate(exam_plan.tasks.order_by("created_at"))]
+        elif kind == "offline_study_pack":
+            material_types = result.get("material_types", []) or ["summary", "notes", "quiz"]
+            pack_name = result.get("pack_name", "Offline Study Pack")
+            source_hash = hashlib.sha256(f"{request.user.id}:{course.id}:{sorted(material_types)}:{course.content_hash}".encode()).hexdigest()
+            pack = OfflinePack.objects.create(
+                owner=request.user,
+                manifest_version="offline-policy-v1.0",
+                source_hash=source_hash,
+                selected_material_types=material_types,
+                expires_at=timezone.now() + timezone.timedelta(days=14),
+                revoked=False,
+            )
+            result["pack_id"] = str(pack.id)
+            result["pack_name"] = pack_name
+            result["material_types"] = pack.selected_material_types
+            result["revoked"] = pack.revoked
+            result["expires_at"] = pack.expires_at.isoformat() if pack.expires_at else None
+        elif kind == "quiz":
+            result["quiz_id"] = str(Quiz.objects.create(course=course, questions=result["questions"]).id)
+            result["questions"] = public_questions(result["questions"])
+        elif kind == "tutor":
+            TutorMessage.objects.create(course=course, user=request.user, question=details,
+                                        answer=result["answer"], source_quote=result["source_quote"])
+        elif kind == "teach_back":
+            session_id = request.POST.get("session_id") if hasattr(request, 'POST') else None
+            try:
+                payload = json.loads(request.body.decode("utf-8")) if request.body else {}
+            except Exception:
+                payload = {}
+            session_id = payload.get("session_id")
+            session = None
+            if session_id:
+                session = TeachBackSession.objects.filter(id=session_id, user=request.user).first()
+            if session is None:
+                session = TeachBackSession.objects.create(user=request.user, course=course, language=language, state="active", turn_count=0)
+            turn_number = (session.turn_records.last().turn_number + 1) if session.turn_records.exists() else 1
+            TeachBackTurn.objects.create(session=session, turn_number=turn_number, role="student", content=details, source_quotes=[])
+            TeachBackTurn.objects.create(session=session, turn_number=turn_number, role="ai", content=result.get("answer", ""), source_quotes=[result.get("source_quote", "")] if result.get("source_quote") else [])
+            session.turn_count = session.turn_records.filter(role="student").count()
+            session.evaluation = {"feedback": result.get("feedback", ""), "follow_up_question": result.get("follow_up_question", ""), "provisional": True}
+            session.save(update_fields=["turn_count", "evaluation", "updated_at"] if hasattr(session, "updated_at") else ["turn_count", "evaluation"])
+            result["session_id"] = str(session.id)
+            result["turn_count"] = session.turn_count
+            result["evaluation"] = session.evaluation
+        return JsonResponse(result)
+    except (ValueError, TypeError, UnicodeDecodeError) as exc:
+        return _error("invalid_input", str(exc), 400)
+    except GroqError as exc:
+        response = JsonResponse({"error": {
+            "code": exc.code, "message": str(exc),
+            **({"retry_after": exc.retry_after} if exc.retry_after is not None else {}),
+        }}, status=exc.status)
+        if exc.retry_after is not None:
+            response["Retry-After"] = str(exc.retry_after)
+        return response
+
+
+@require_GET
+@authenticated
+def course_knowledge_dna(request, course_id):
+    course = owned_course(request.user, course_id)
+    concepts = []
+    for concept in CourseConcept.objects.filter(course=course).order_by("title"):
+        mastery = ConceptMastery.objects.filter(user=request.user, concept=concept).order_by("-last_updated").first()
+        relations = list(ConceptRelation.objects.filter(from_concept=concept).select_related("to_concept").values(
+            "to_concept_id", "relation_type", "status", "to_concept__title"))
+        concepts.append({
+            "id": str(concept.id),
+            "title": concept.title,
+            "detail": concept.detail,
+            "source_quote": concept.source_quote,
+            "mastery": {
+                "category": mastery.category if mastery else "unassessed",
+                "evidence_count": mastery.evidence_count if mastery else 0,
+                "observed_correct": mastery.observed_correct if mastery else 0,
+            },
+            "relations": [{"to": str(r["to_concept_id"]), "to_title": r["to_concept__title"], "type": r["relation_type"], "status": r["status"]} for r in relations],
+        })
+    return JsonResponse({"course_id": str(course.id), "concepts": concepts})
+
+
+@require_POST
+@authenticated
+def knowledge_dna(request):
+    if request.content_type == "application/json":
+        return _execute(request, "knowledge_dna")
+    return _error("invalid_input", "Send a JSON body.", 400)
+
+
+@require_POST
+@authenticated
+def mistake_diagnosis(request):
+    if request.content_type == "application/json":
+        return _execute(request, "mistake_diagnosis")
+    return _error("invalid_input", "Send a JSON body.", 400)
+
+
+@require_POST
+@authenticated
+def exam_rescue(request):
+    if request.content_type == "application/json":
+        return _execute(request, "exam_rescue")
+    return _error("invalid_input", "Send a JSON body.", 400)
+
+
+@require_POST
+@authenticated
+def teach_back(request):
+    if request.content_type == "application/json":
+        return _execute(request, "teach_back")
+    return _error("invalid_input", "Send a JSON body.", 400)
+
+
+@require_POST
+@authenticated
+def offline_study_pack(request):
+    if request.content_type == "application/json":
+        return _execute(request, "offline_study_pack")
+    return _error("invalid_input", "Send a JSON body.", 400)
+
+
+@require_POST
+@authenticated
+def offline_sync(request):
+    """Idempotent sync of offline quiz attempts. Server grades and records evidence."""
+    if request.content_type != "application/json":
+        return _error("invalid_input", "Send a JSON body.", 400)
+    try:
+        data = json.loads(request.body.decode("utf-8"))
+    except Exception:
+        return _error("invalid_input", "Invalid JSON body.", 400)
+    items = data.get("attempts", [])
+    if not isinstance(items, list) or len(items) > 100:
+        return _error("invalid_input", "Provide attempts as a list (max 100).", 400)
+    results = []
+    for item in items:
+        if not isinstance(item, dict):
+            results.append({"status": "invalid", "message": "Invalid item."})
+            continue
+        pack_id = item.get("pack_id")
+        client_attempt_id = item.get("client_attempt_id")
+        quiz_id = item.get("quiz_id")
+        answers = item.get("answers")
+        payload_hash = item.get("payload_hash", "")
+        pack = OfflinePack.objects.filter(id=pack_id, owner=request.user).first()
+        if pack is None:
+            results.append({"client_attempt_id": client_attempt_id, "status": "not_found", "message": "Pack not found."})
+            continue
+        if pack.revoked:
+            results.append({"client_attempt_id": client_attempt_id, "status": "conflict", "message": "Pack revoked."})
+            continue
+        if pack.expires_at and pack.expires_at < timezone.now():
+            results.append({"client_attempt_id": client_attempt_id, "status": "expired", "message": "Pack expired."})
+            continue
+        try:
+            quiz = Quiz.objects.select_related("course").get(pk=uuid.UUID(str(quiz_id)), course__owner=request.user)
+        except Exception:
+            results.append({"client_attempt_id": client_attempt_id, "status": "not_found", "message": "Quiz not found."})
+            continue
+        if not isinstance(answers, list) or len(answers) != len(quiz.questions) or any(type(a) is not int or a not in range(4) for a in answers):
+            results.append({"client_attempt_id": client_attempt_id, "status": "invalid", "message": "Invalid answers."})
+            continue
+        # compute server payload hash for integrity/conflict detection
+        server_hash = hashlib.sha256(json.dumps({"quiz_id": str(quiz.id), "answers": answers}, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
+        if payload_hash and payload_hash != server_hash:
+            results.append({"client_attempt_id": client_attempt_id, "status": "conflict", "message": "Payload hash mismatch."})
+            continue
+        receipt, receipt_created = OfflineAttemptReceipt.objects.get_or_create(
+            pack=pack,
+            client_attempt_id=client_attempt_id,
+            defaults={
+                "quiz": quiz,
+                "quiz_version": str(quiz.created_at.isoformat()) if quiz.created_at else "",
+                "answers": answers,
+                "completed_at": timezone.now(),
+                "payload_hash": server_hash,
+                "sync_status": "pending",
+            },
+        )
+        if not receipt_created:
+            # idempotent: if same payload already synced/exists, report duplicate; if different payload, conflict
+            if receipt.payload_hash != server_hash or str(receipt.quiz_id) != str(quiz.id):
+                receipt.sync_status = "conflict"
+                receipt.save(update_fields=["sync_status"])
+                results.append({"client_attempt_id": client_attempt_id, "status": "conflict", "message": "Duplicate client_attempt_id with different payload."})
+                continue
+            results.append({"client_attempt_id": client_attempt_id, "status": "duplicate", "attempt_id": None, "message": "Already synced."})
+            continue
+        # server-side grading
+        correct = sum(a == q["correct_index"] for a, q in zip(answers, quiz.questions))
+        with transaction.atomic():
+            attempt, created = QuizAttempt.objects.get_or_create(
+                quiz=quiz, user=request.user,
+                defaults={"answers": answers, "correct": correct, "total": len(answers)},
+            )
+            evidence = {"created_evidence": 0, "affected_concepts": 0}
+            if created:
+                award(request.user, f"quiz:{quiz.id}", 30 + round(correct / len(answers) * 20))
+                from .learning import record_quiz_evidence
+                evidence = record_quiz_evidence(user=request.user, quiz=quiz, attempt=attempt, answers=answers, questions=quiz.questions)
+            receipt.sync_status = "synced" if created else "duplicate"
+            receipt.synced_at = timezone.now()
+            receipt.save(update_fields=["sync_status", "synced_at"])
+        results.append({
+            "client_attempt_id": client_attempt_id,
+            "status": "synced" if created else "duplicate",
+            "attempt_id": str(attempt.id),
+            "correct": attempt.correct,
+            "total": attempt.total,
+            "already_submitted": not created,
+            "evidence": evidence,
+        })
+    return JsonResponse({"results": results})
+
+
+@require_POST
+@authenticated
+def analyze(request):
+    if request.content_type == "application/json":
+        return _execute(request, "analysis")
+    pdf = request.FILES.get("file")
+    if not pdf or not pdf.name.lower().endswith(".pdf"):
+        return _error("invalid_input", "Upload a PDF as the file field.", 400)
+    if pdf.size > 20 * 1024 * 1024:
+        return _error("invalid_input", "PDF exceeds 20 MB.", 400)
+    try:
+        reader = PdfReader(pdf)
+        if len(reader.pages) > 500:
+            return _error("invalid_input", "PDF exceeds 500 pages.", 400)
+        extracted = []
+        length = 0
+        for page in reader.pages:
+            section = page.extract_text() or ""
+            extracted.append(section)
+            length += len(section) + 1
+            if length > MAX_DOCUMENT_CHARS:
+                return _error("course_too_large", "PDF exceeds 1,000,000 extracted characters.", 413)
+        text = "\n".join(extracted)
+    except Exception:
+        return _error("invalid_input", "Unable to extract text from this PDF.", 400)
+    if not text.strip():
+        return _error("invalid_input", "This PDF has no extractable text.", 400)
+    return _execute(request, "analysis", course_text=text, course_title=request.POST.get("title") or pdf.name[:-4])
+
+
+@require_GET
+@authenticated
+def course_progress(request, course_id):
+    course = owned_course(request.user, course_id)
+    if course is None:
+        return _error("not_found", "Course not found.", 404)
+    return JsonResponse(_course_progress(course))
+
+
+@require_POST
+@authenticated
+def retry_course(request, course_id):
+    course = owned_course(request.user, course_id)
+    if course is None:
+        return _error("not_found", "Course not found.", 404)
+    if course.analysis_state != "failed":
+        return _error("invalid_state", "Only failed analyses can be retried.", 409)
+    course.analysis_state = "queued"
+    course.analysis_retry_at = timezone.now()
+    course.analysis_retry_count = 0
+    course.analysis_error = ""
+    course.save(update_fields=["analysis_state", "analysis_retry_at", "analysis_retry_count", "analysis_error"])
+    return JsonResponse(_course_progress(course), status=202)
+
+
+@require_POST
+@authenticated
+def quiz(request):
+    return _execute(request, "quiz")
+
+
+@require_POST
+@authenticated
+def explain(request):
+    return _execute(request, "explanation")
+
+
+@require_POST
+@authenticated
+def weaknesses(request):
+    return _execute(request, "weaknesses")
+
+
+@require_POST
+@authenticated
+def study_plan(request):
+    return _execute(request, "study_plan")
+
+
+@require_POST
+@authenticated
+def tutor(request):
+    return _execute(request, "tutor")
+
+
+@require_POST
+@authenticated
+def follow_ups(request):
+    return _execute(request, "follow_ups")
+
+
+@require_POST
+@authenticated
+def recommendations(request):
+    return _execute(request, "recommendations")

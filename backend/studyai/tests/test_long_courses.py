@@ -1,0 +1,189 @@
+import hashlib
+import json
+import re
+from io import BytesIO
+from unittest.mock import Mock, patch
+
+from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
+from django.test import TestCase
+from django.utils import timezone
+from pypdf import PdfWriter
+
+from studyai.course_processing import course_context, course_sections, process_course
+from studyai.groq import GroqError
+from studyai.models import Course
+from studyai.premium import statistics
+from studyai.workflows import MAX_COURSE_CHARS
+
+
+def grounded_reply(system, user, **kwargs):
+    source = user.split("<course>\n", 1)[1].split("\n</course>", 1)[0]
+    quote = re.search(r"\w{4,}", source).group()
+    item = {"title": "Concept", "detail": "Supported by the source.", "source_quote": quote}
+    return {
+        "summary": f"Summary for {quote}.", "source_quote": quote,
+        "concepts": [item.copy()], "revision_notes": [item.copy()],
+    }
+
+
+class LongCourseTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="reader", password="some-valid-pass123")
+        self.client.force_login(self.user)
+        self.text = ("Chapter one explains gravity and planetary orbits.\n" * 280
+                     + "Later chapters cover mitochondria and cellular energy.\n" * 240)
+        self.assertGreater(len(self.text), MAX_COURSE_CHARS)
+
+    def queued_course(self):
+        return Course.objects.create(
+            owner=self.user, title="Long science course", content=self.text,
+            content_hash=hashlib.sha256(self.text.strip().encode()).hexdigest(),
+            analysis_state="queued", analysis_progress=0, analysis_total=len(course_sections(self.text)),
+        )
+
+    def test_sections_preserve_document_and_ground_each_excerpt(self):
+        sections = course_sections(self.text)
+        self.assertEqual("".join(sections), self.text)
+        self.assertTrue(all(len(chunk) <= 6000 and chunk.strip() for chunk in sections))
+        course = self.queued_course()
+        selected = course_context(course, "tutor", "What are mitochondria?")
+        self.assertIn("mitochondria", selected)
+        self.assertLessEqual(len(selected), 7000)
+        self.assertIn(selected, self.text)
+        self.assertNotEqual(selected, self.text)
+        self.assertEqual(course_context(course, "quiz"), sections[0])
+
+    def test_worker_resumes_after_groq_rate_limit_without_reprocessing_saved_sections(self):
+        course = self.queued_course()
+        service = Mock()
+        attempts = 0
+
+        def first_pass(system, user, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 2:
+                raise GroqError("rate_limited", "Quota reached.", 429, retry_after=20)
+            return grounded_reply(system, user, **kwargs)
+
+        service.chat.side_effect = first_pass
+        process_course(course, service=service)
+        course.refresh_from_db()
+        self.assertEqual(course.analysis_state, "queued")
+        self.assertEqual(course.analysis_progress, 1)
+        self.assertEqual(len(course.analysis_parts), 1)
+        self.assertGreater(course.analysis_retry_at, timezone.now())
+        self.assertEqual(statistics(self.user)["xp"], 0)
+        first_part = course.analysis_parts[0]
+
+        course.analysis_state = "processing"
+        course.save(update_fields=["analysis_state"])
+        service.chat.side_effect = grounded_reply
+        process_course(course, service=service)
+        course.refresh_from_db()
+        self.assertEqual(course.analysis_state, "ready")
+        self.assertEqual(course.analysis_progress, course.analysis_total)
+        self.assertEqual(course.analysis_parts[0], first_part)
+        self.assertEqual(len(course.analysis["sections"]), course.analysis_total)
+        self.assertEqual(statistics(self.user)["xp"], 20)
+        self.assertTrue(all(part["source_quote"] in self.text for part in course.analysis_parts))
+        process_course(course, service=service)
+        self.assertEqual(statistics(self.user)["xp"], 20)
+
+    @patch("studyai.course_processing.get_service")
+    def test_worker_command_completes_queued_course_and_status_is_private(self, get_service):
+        course = self.queued_course()
+        get_service.return_value.chat.side_effect = grounded_reply
+        call_command("process_ai_jobs", once=True)
+        course.refresh_from_db()
+        self.assertEqual(course.analysis_state, "ready")
+        self.assertEqual(self.client.get(f"/api/courses/{course.id}/status/").json()["status"], "ready")
+        self.assertEqual(statistics(self.user)["xp"], 20)
+        other = User.objects.create_user(username="otherreader", password="some-valid-pass123")
+        self.client.force_login(other)
+        self.assertEqual(self.client.get(f"/api/courses/{course.id}/status/").status_code, 404)
+        self.assertEqual(self.client.post(f"/api/courses/{course.id}/retry/").status_code, 404)
+
+    @patch("studyai.course_processing.get_service")
+    def test_worker_restart_recovers_interrupted_course_without_repeating_saved_sections(self, get_service):
+        course = self.queued_course()
+        first = course_sections(course.content)[0]
+        course.analysis_parts = [grounded_reply("", f"<course>\n{first}\n</course>")]
+        course.analysis_progress = 1
+        course.analysis_state = "processing"
+        course.save(update_fields=["analysis_parts", "analysis_progress", "analysis_state"])
+        get_service.return_value.chat.side_effect = grounded_reply
+        call_command("process_ai_jobs", once=True)
+        course.refresh_from_db()
+        self.assertEqual(course.analysis_state, "ready")
+        self.assertEqual(course.analysis_progress, course.analysis_total)
+        self.assertEqual(get_service.return_value.chat.call_count, course.analysis_total - 1)
+        self.assertEqual(statistics(self.user)["xp"], 20)
+
+    def test_failure_can_be_retried_from_saved_progress(self):
+        course = self.queued_course()
+        service = Mock()
+        service.chat.side_effect = GroqError("invalid_response", "Groq returned invalid JSON.")
+        process_course(course, service=service)
+        course.refresh_from_db()
+        self.assertEqual(course.analysis_state, "failed")
+        self.assertEqual(statistics(self.user)["xp"], 0)
+        response = self.client.post(f"/api/courses/{course.id}/retry/")
+        self.assertEqual(response.status_code, 202)
+        course.refresh_from_db()
+        self.assertEqual(course.analysis_state, "queued")
+        self.assertEqual(course.analysis_progress, 0)
+        self.assertEqual(self.client.get(f"/api/export/?type=summary&course_id={course.id}").status_code, 409)
+
+    def test_long_pdf_upload_accepts_full_text_then_worker_finishes(self):
+        pdf = BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=100, height=100)
+        writer.write(pdf)
+        with patch("studyai.views.PdfReader") as reader, patch("studyai.views.get_service") as service:
+            reader.return_value.pages = [type("Page", (), {"extract_text": lambda self, passage=text: passage})()
+                                         for text in (self.text[:9000], self.text[9000:])]
+            response = self.client.post("/api/courses/analyze/", {
+                "file": SimpleUploadedFile("long-course.pdf", pdf.getvalue(), content_type="application/pdf"),
+            })
+        self.assertEqual(response.status_code, 202)
+        course = Course.objects.get(pk=response.json()["course_id"])
+        self.assertEqual(course.content, self.text[:9000] + "\n" + self.text[9000:])
+        self.assertEqual(course.analysis_state, "queued")
+        service.assert_not_called()
+        with patch("studyai.course_processing.get_service") as get_service:
+            get_service.return_value.chat.side_effect = grounded_reply
+            call_command("process_ai_jobs", once=True)
+        course.refresh_from_db()
+        self.assertEqual(course.analysis_state, "ready")
+        self.assertGreater(len(course.analysis["summary"]), 0)
+        report = self.client.get(f"/api/export/?type=summary&course_id={course.id}")
+        self.assertEqual(report.status_code, 200)
+        self.assertTrue(report.content.startswith(b"%PDF"))
+
+    @patch("studyai.views.get_service")
+    def test_quiz_and_tutor_retrieve_relevant_original_passages_from_long_course(self, get_service):
+        course = self.queued_course()
+        course.analysis_state = "ready"
+        course.save(update_fields=["analysis_state"])
+        self.assertEqual(len(course.content), len(self.text))
+        get_service.return_value.chat.side_effect = [
+            {"questions": [{"question": "What keeps planets in orbit?",
+                            "options": ["Gravity", "Wind", "Rain", "Sound"],
+                            "correct_index": 0, "explanation": "Gravity does.",
+                            "source_quote": "gravity and planetary orbits"}]},
+            {"answer": "Mitochondria provide cellular energy.",
+             "source_quote": "mitochondria and cellular energy"},
+        ]
+        quiz = self.client.post("/api/quiz/generate/", json.dumps({"course_id": str(course.id)}),
+                                content_type="application/json")
+        self.assertEqual(quiz.status_code, 200)
+        tutor = self.client.post("/api/tutor/", json.dumps({
+            "course_id": str(course.id), "details": "What do mitochondria do?",
+        }), content_type="application/json")
+        self.assertEqual(tutor.status_code, 200)
+        self.assertIn(tutor.json()["source_quote"], course.content)
+        calls = get_service.return_value.chat.call_args_list
+        self.assertIn("mitochondria", calls[1].args[1])
+        self.assertTrue(all(len(call.args[1]) < MAX_COURSE_CHARS + 150 for call in calls))
