@@ -20,7 +20,7 @@ from .models import (
     ExamPlan, ExamPlanTask, OfflinePack, OfflineAttemptReceipt,
 )
 from .premium import authenticated, award, owned_course, profile_for, public_questions
-from .workflows import MAX_COURSE_CHARS, MAX_DOCUMENT_CHARS, LANGUAGES, run_task, detect_course_language
+from .workflows import MAX_COURSE_CHARS, MAX_DOCUMENT_CHARS, LANGUAGES, run_smart_plan, run_task, detect_course_language
 
 
 def _error(code, message, status):
@@ -119,30 +119,56 @@ def _known_concept_titles(course):
     return titles
 
 
-def _smart_quiz_config(course):
-    """Automatic Smart Quiz settings derived from the course itself:
-    count scales with the number of distinct known concepts (full coverage
-    of examinable topics, bounded 5-20), mixed difficulty, entire course."""
+def _known_topic_titles(course):
     titles = []
     analysis = course.analysis or {}
     if isinstance(analysis, dict):
         titles += [c.get("title") for c in analysis.get("concepts", []) if isinstance(c, dict) and c.get("title")]
+        titles += [d.get("term") for d in analysis.get("key_definitions", []) if isinstance(d, dict) and d.get("term")]
     titles += list(CourseConcept.objects.filter(course=course).order_by("title").values_list("title", flat=True))
-    titles = list(dict.fromkeys(titles))
-    count = max(5, min(20, round(1.5 * len(titles)))) if titles else 10
-    return count, "mixed", "entire_course", titles
+    return list(dict.fromkeys(titles))
+
+
+def _smart_fallback_count(course):
+    """Content-derived fallback (only if the AI plan is unusable): one
+    question per distinct examinable unit already extracted for the course
+    (concepts + definitions + revision notes), bounded by the product max."""
+    analysis = course.analysis or {}
+    if not isinstance(analysis, dict):
+        return 10
+    units = (
+        len(_known_topic_titles(course))
+        + len(analysis.get("revision_notes") or [])
+    )
+    return max(5, min(MAX_QUESTIONS, units)) if units else 10
+
+
+def _smart_plan(course, course_text, language):
+    """AI-planned Smart Quiz config; falls back to the content heuristic
+    count when the planner returns nothing usable. Quota errors propagate
+    so the caller surfaces the accurate retry time."""
+    titles = _known_topic_titles(course)
+    try:
+        plan = run_smart_plan(
+            course_text, language, service=get_service("quiz", priority=0), known_titles=titles,
+        )
+        count = plan["question_count"]
+        topics = plan.get("topics") or titles
+    except GroqError as exc:
+        if exc.code in ("rate_limited", "quota_deferred"):
+            raise
+        count, topics = _smart_fallback_count(course), titles
+    except Exception:
+        count, topics = _smart_fallback_count(course), titles
+    suffix = "Difficulty: mixed. Coverage: entire_course."
+    if topics:
+        suffix += " Focus topics: " + ", ".join(topics[:20]) + "."
+    return count, "mixed", "entire_course", topics, suffix
 
 
 def _parse_quiz_config(data, kind, course, user):
     """Validate quiz-generation options; return (count, difficulty, coverage, titles, details_suffix)."""
     from .learning import weak_concept_titles
-
-    if kind == "quiz" and data.get("smart") is True:
-        count, difficulty, coverage, titles = _smart_quiz_config(course)
-        suffix = f"Difficulty: {difficulty}. Coverage: {coverage}."
-        if titles:
-            suffix += " Focus concepts: " + ", ".join(titles) + "."
-        return count, difficulty, coverage, titles, suffix
 
     difficulty = data.get("difficulty", "mixed")
     if difficulty not in QUIZ_DIFFICULTIES:
@@ -258,10 +284,16 @@ def _execute(request, kind, course_text=None, course_title=None):
 
             shared_context = shared_learning_context(request.user, course) or None
         if kind in ("quiz", "corrective_practice"):
-            quiz_count, quiz_difficulty, quiz_coverage, quiz_titles, suffix = _parse_quiz_config(
-                data, kind, course, request.user
-            )
-            # Pre-planned coverage: selected/weak titles, else the course's own concepts.
+            if kind == "quiz" and data.get("smart") is True:
+                # AI decides count + topics from the actual course content.
+                quiz_count, quiz_difficulty, quiz_coverage, quiz_titles, suffix = _smart_plan(
+                    course, course_text, language,
+                )
+            else:
+                quiz_count, quiz_difficulty, quiz_coverage, quiz_titles, suffix = _parse_quiz_config(
+                    data, kind, course, request.user
+                )
+            # Pre-planned coverage: selected/weak/AI-planned titles, else the course's own concepts.
             quiz_plan_titles = quiz_titles or [
                 c.get("title") for c in (course.analysis or {}).get("concepts", [])
                 if isinstance(c, dict) and c.get("title")

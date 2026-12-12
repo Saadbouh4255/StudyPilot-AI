@@ -89,17 +89,42 @@ class SmartQuizTests(TestCase):
         service.chat.side_effect = fake_chat
         return service
 
-    def test_smart_quiz_auto_count_and_coverage(self):
-        # 10 known concepts -> round(1.5*10)=15 questions, mixed difficulty, entire course.
-        with patch("studyai.views.get_service", return_value=self._fake_service()):
+    def test_smart_quiz_uses_ai_planned_count_and_topics(self):
+        plan = {"question_count": 13, "topics": [f"Topic {i}" for i in range(13)]}
+        with patch("studyai.views.run_smart_plan", return_value=plan), \
+                patch("studyai.views.get_service", return_value=self._fake_service()):
             res = self.client.post("/api/quiz/generate/", data=json.dumps(
                 {"course_id": str(self.course.id), "smart": True}), content_type="application/json")
         self.assertEqual(res.status_code, 202, res.content)  # >5 -> background job
         data = res.json()
-        self.assertEqual(data["requested_count"], 15)
+        self.assertEqual(data["requested_count"], 13)
         self.assertEqual(data["difficulty"], "mixed")
         self.assertEqual(data["coverage"], "entire_course")
         self.assertTrue(data["smart"])
+
+    def test_smart_quiz_falls_back_to_content_heuristic_when_plan_unusable(self):
+        # 10 concepts + 0 definitions + 1 revision note = 11 examinable units.
+        with patch("studyai.views.run_smart_plan", side_effect=GroqError("invalid_response", "bad plan")), \
+                patch("studyai.views.get_service", return_value=self._fake_service()):
+            res = self.client.post("/api/quiz/generate/", data=json.dumps(
+                {"course_id": str(self.course.id), "smart": True}), content_type="application/json")
+        self.assertEqual(res.status_code, 202, res.content)
+        self.assertEqual(res.json()["requested_count"], 11)
+        self.assertTrue(res.json()["smart"])
+
+    def test_smart_plan_clamps_count_and_dedupes_topics(self):
+        from studyai.workflows import run_smart_plan
+
+        service = Mock()
+        service.chat.return_value = {"question_count": 999, "topics": ["Gravity", "gravity", "Orbits", "", 42]}
+        plan = run_smart_plan(SOURCE, "en", service=service, known_titles=["Gravity"])
+        self.assertEqual(plan["question_count"], 50)
+        self.assertEqual(plan["topics"], ["Gravity", "Orbits"])
+        service.chat.return_value = {"question_count": 2, "topics": []}
+        self.assertEqual(run_smart_plan(SOURCE, "en", service=service)["question_count"], 5)
+        service.chat.return_value = {"question_count": "many", "topics": []}
+        with self.assertRaises(GroqError):
+            run_smart_plan(SOURCE, "en", service=service)
 
 
 class ReanalyzeTests(TestCase):
