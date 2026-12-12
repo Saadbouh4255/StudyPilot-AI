@@ -90,6 +90,8 @@ CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in os.getenv(
 # "tesseract" on PATH. TESSDATA_PREFIX/LD_LIBRARY_PATH are inherited from the
 # process environment when a non-system Tesseract copy is used.
 TESSERACT_CMD = os.getenv("TESSERACT_CMD", "")
+# Uploaded PDFs awaiting background extraction (OCR pipeline).
+UPLOAD_DIR = os.getenv("UPLOAD_DIR", str(BASE_DIR / "uploads"))
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},

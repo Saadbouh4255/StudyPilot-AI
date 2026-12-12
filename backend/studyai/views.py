@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import json
 import math
 import os
@@ -287,6 +288,30 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
             from .learning import shared_learning_context
 
             shared_context = shared_learning_context(request.user, course) or None
+        if kind == "quiz":
+            # Never duplicate an active generation for the same course: the
+            # quiz tab auto-generates on mount, so re-entering it while a job
+            # is queued/processing must resume that job (and must not burn a
+            # smart-plan request or quota on a second job). Cancel the active
+            # job first to start a different quiz.
+            active_job = QuizGenerationJob.objects.filter(
+                owner=request.user, course=course, status__in=("queued", "processing"),
+            ).order_by("-created_at").first()
+            if active_job is not None:
+                return JsonResponse(_job_payload(active_job), status=202)
+            if data.get("smart") is True:
+                # Re-entering the quiz tab after a cancel/failure: resume the
+                # saved job (its generated questions are kept) instead of
+                # burning a smart-plan call on a duplicate generation.
+                resumable_job = QuizGenerationJob.objects.filter(
+                    owner=request.user, course=course, status__in=("cancelled", "failed"),
+                ).order_by("-created_at").first()
+                if resumable_job is not None and resumable_job.generated_count < resumable_job.requested_count:
+                    resumable_job.status = "queued"
+                    resumable_job.error = ""
+                    resumable_job.retry_at = timezone.now()
+                    resumable_job.save(update_fields=["status", "error", "retry_at", "updated_at"])
+                    return JsonResponse(_job_payload(resumable_job), status=202)
         if kind in ("quiz", "corrective_practice"):
             if kind == "quiz" and data.get("smart") is True:
                 # AI decides count + topics from the actual course content.
@@ -811,44 +836,58 @@ def _ocr_page_text(pdf_path, page_no, langs, dpi=250):
             return ""
 
 
-def _extract_pdf_sections(reader, pdf_path, ocr_langs):
+def _extract_pdf_sections(reader, pdf_path, ocr_langs, on_progress=None):
     """Extract per-page text in order. Pages whose digital text layer is
-    missing/too thin are OCR'd (only those pages); pages that remain
-    unreadable get an explicit marker instead of being silently dropped.
-    Returns (sections, unreadable_page_numbers, ocr_page_numbers)."""
+    missing/too thin are OCR'd (only those pages, in parallel); pages that
+    remain unreadable get an explicit marker instead of being silently
+    dropped. Returns (sections, unreadable_page_numbers, ocr_page_numbers).
+    ``on_progress(done, total)`` fires as each page finishes."""
     sections = []
     unreadable = []
     ocr_pages = []
     needs_ocr = []
+    total_pages = len(reader.pages)
+    done_pages = 0
     for index, page in enumerate(reader.pages):
         section = _clean_pdf_text(_extract_page_text(page))
         sections.append(section)
         if len(section.strip()) < OCR_MIN_PAGE_CHARS and ocr_langs:
             needs_ocr.append(index)
+        else:
+            done_pages += 1
+            if on_progress:
+                on_progress(done_pages, total_pages)
     if needs_ocr:
-        # OCR is subprocess-bound (releases the GIL): parallelize pages
-        # while preserving document order in the assembled text.
-        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import ThreadPoolExecutor, as_completed
 
         def _ocr(index):
             return index, _clean_pdf_text(_ocr_page_text(pdf_path, index + 1, ocr_langs))
 
         with ThreadPoolExecutor(max_workers=4) as executor:
-            for index, ocr_text in executor.map(_ocr, needs_ocr):
+            futures = [executor.submit(_ocr, index) for index in needs_ocr]
+            for future in as_completed(futures):
+                index, ocr_text = future.result()
+                done_pages += 1
+                if on_progress:
+                    on_progress(done_pages, total_pages)
                 if len(ocr_text.strip()) >= OCR_MIN_PAGE_CHARS:
                     sections[index] = ocr_text
                     ocr_pages.append(index + 1)
     for index, section in enumerate(sections):
         if index in ocr_pages:
             continue
-        if len(section.strip()) < OCR_MIN_PAGE_CHARS and not section.strip():
-            unreadable.append(index + 1)
-            sections[index] = f"[Page {index + 1} contains an image that could not be read.]"
-        elif len(section.strip()) < OCR_MIN_PAGE_CHARS and index in needs_ocr and not section.strip():
+        if not section.strip():
             unreadable.append(index + 1)
             sections[index] = f"[Page {index + 1} contains an image that could not be read.]"
     ocr_pages.sort()
     return sections, unreadable, ocr_pages
+
+
+def _page_has_images(page):
+    try:
+        return len(list(page.images)) > 0
+    except Exception:
+        return False
 
 
 @require_POST
@@ -861,6 +900,7 @@ def analyze(request):
         return _error("invalid_input", "Upload a PDF as the file field.", 400)
     if pdf.size > 20 * 1024 * 1024:
         return _error("invalid_input", "PDF exceeds 20 MB.", 400)
+    sync_text = None
     try:
         pdf.seek(0)
         data = pdf.read()
@@ -869,30 +909,79 @@ def analyze(request):
             tmp_path = tmp.name
         try:
             reader = PdfReader(tmp_path)
-            if len(reader.pages) > 500:
+            page_count = len(reader.pages)
+            if page_count > 500:
                 return _error("invalid_input", "PDF exceeds 500 pages.", 400)
             requested_lang = request.POST.get("language") or profile_for(request.user).language
-            ocr_langs = _ocr_languages(requested_lang)
-            extracted, unreadable, ocr_pages = _extract_pdf_sections(reader, tmp_path, ocr_langs)
+            # Fast digital probe first: purely digital PDFs keep the instant
+            # synchronous path; scanned/mixed PDFs go to the background
+            # worker (extraction + analysis with real progress, resumable).
+            digital, digital_unreadable, _ = _extract_pdf_sections(reader, tmp_path, None)
+            needs_ocr = bool(digital_unreadable) or any(
+                0 < len(s.strip()) < OCR_MIN_PAGE_CHARS and _page_has_images(pg)
+                for s, pg in zip(digital, reader.pages)
+            )
+            if not needs_ocr:
+                length = sum(len(s) + 1 for s in digital)
+                if length > MAX_DOCUMENT_CHARS:
+                    return _error("course_too_large", "PDF exceeds 1,000,000 extracted characters.", 413)
+                text = "\n".join(digital)
+                if not text.strip():
+                    return _error(
+                        "invalid_input",
+                        "We couldn't read any text in this PDF. If it is a scanned document, try a clearer scan.",
+                        400,
+                    )
+                sync_text = text
+            else:
+                if not _ocr_languages(requested_lang):
+                    return _error(
+                        "invalid_input",
+                        "We couldn't read any text in this PDF. If it is a scanned document, try a clearer scan.",
+                        400,
+                    )
+                from django.conf import settings as dj_settings
+
+                upload_dir = dj_settings.UPLOAD_DIR
+                os.makedirs(upload_dir, exist_ok=True)
+                file_hash = hashlib.sha256(data).hexdigest()
+                existing = Course.objects.filter(owner=request.user, source_file_hash=file_hash).first()
+                if existing:
+                    if existing.analysis_state != "ready":
+                        return JsonResponse(_course_progress(existing), status=202)
+                    return JsonResponse({**existing.analysis, "course_id": str(existing.id), "already_exists": True})
+                stored_path = os.path.join(upload_dir, f"{uuid.uuid4()}.pdf")
+                with open(stored_path, "wb") as fh:
+                    fh.write(data)
+                language = requested_lang
+                if language == "auto" or language not in LANGUAGES:
+                    language = detect_course_language("\n".join(digital), profile_for(request.user).language)
+                course = Course.objects.create(
+                    owner=request.user,
+                    title=(request.POST.get("title") or pdf.name[:-4])[:180],
+                    content="",
+                    content_hash=file_hash,
+                    language=language,
+                    analysis_state="queued",
+                    analysis_progress=0,
+                    analysis_total=page_count,
+                    analysis_chunk_chars=SECTION_CHARS,
+                    source_pdf_path=stored_path,
+                    source_file_hash=file_hash,
+                )
+                return JsonResponse(_course_progress(course), status=202)
         finally:
             try:
                 os.unlink(tmp_path)
             except OSError:
                 pass
-        length = sum(len(s) + 1 for s in extracted)
-        if length > MAX_DOCUMENT_CHARS:
-            return _error("course_too_large", "PDF exceeds 1,000,000 extracted characters.", 413)
-        text = "\n".join(extracted)
     except Exception:
+        logging.getLogger(__name__).exception("PDF extraction failed")
         return _error("invalid_input", "Unable to extract text from this PDF.", 400)
-    readable = [s for s in extracted if s.strip() and not s.strip().startswith("[Page ")]
-    if not readable:
-        return _error(
-            "invalid_input",
-            "We couldn't read any text in this PDF. If it is a scanned document, try a clearer scan.",
-            400,
-        )
-    return _execute(request, "analysis", course_text=text, course_title=request.POST.get("title") or pdf.name[:-4], force_async=bool(ocr_pages))
+    return _execute(
+        request, "analysis", course_text=sync_text,
+        course_title=request.POST.get("title") or pdf.name[:-4],
+    )
 
 
 @require_GET

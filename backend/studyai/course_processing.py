@@ -12,7 +12,7 @@ from .premium import award
 from .workflows import MAX_COURSE_CHARS, run_task
 
 # Leave room in an 8k-token/minute Groq tier for prompts and JSON output.
-SECTION_CHARS = min(6000, MAX_COURSE_CHARS)
+SECTION_CHARS = min(4000, MAX_COURSE_CHARS)
 TRANSIENT_ERRORS = {"timeout", "network_error", "provider_error", "response_truncated"}
 
 
@@ -98,6 +98,82 @@ def assemble_analysis(parts):
 SECTION_CONCURRENCY = 2
 
 
+def _extract_course_text(course):
+    """Background extraction stage for uploaded PDFs awaiting text:
+    digital extraction plus OCR for scanned pages, with per-page progress.
+    Returns True when course.content is populated and ready to analyze."""
+    import hashlib
+    import os
+
+    from pypdf import PdfReader
+
+    from .views import _extract_pdf_sections, _ocr_languages
+
+    course.analysis_state = "extracting"
+    course.analysis_error = ""
+    course.save(update_fields=["analysis_state", "analysis_error"])
+    try:
+        reader = PdfReader(course.source_pdf_path)
+        total_pages = len(reader.pages)
+
+        def _progress(done, total):
+            course.analysis_progress = done
+            course.analysis_total = total
+            course.save(update_fields=["analysis_progress", "analysis_total"])
+
+        sections, unreadable, _ocr = _extract_pdf_sections(
+            reader, course.source_pdf_path, _ocr_languages(course.language), on_progress=_progress)
+        text = "\n".join(sections)
+        readable = [s for s in sections if s.strip() and not s.strip().startswith("[Page ")]
+        if not readable:
+            raise ValueError("no readable text could be extracted")
+        content_hash = hashlib.sha256(text.strip().encode()).hexdigest()
+        existing = (
+            Course.objects.filter(owner=course.owner, content_hash=content_hash)
+            .exclude(pk=course.pk).first()
+        )
+        if existing is not None and existing.analysis_state == "ready":
+            course.analysis = existing.analysis
+            course.analysis_state = "ready"
+            course.analysis_progress = existing.analysis_total
+            course.analysis_total = existing.analysis_total
+            course.content = text
+            course.content_hash = content_hash
+            course.save(update_fields=[
+                "analysis", "analysis_state", "analysis_progress", "analysis_total", "content", "content_hash"])
+            _remove_source_file(course)
+            return False  # already analyzed elsewhere; nothing to do
+        course.content = text
+        course.content_hash = content_hash
+        course.analysis_parts = []
+        course.analysis_progress = 0
+        course.analysis_total = len(course_sections(text))
+        course.analysis_state = "processing"
+        course.save(update_fields=[
+            "content", "content_hash", "analysis_parts", "analysis_progress",
+            "analysis_total", "analysis_state",
+        ])
+        _remove_source_file(course)
+        return True
+    except Exception as exc:
+        course.analysis_state = "failed"
+        course.analysis_error = str(exc)[:250]
+        course.save(update_fields=["analysis_state", "analysis_error"])
+        return False
+
+
+def _remove_source_file(course):
+    import os
+
+    if course.source_pdf_path:
+        try:
+            os.unlink(course.source_pdf_path)
+        except OSError:
+            pass
+        course.source_pdf_path = ""
+        course.save(update_fields=["source_pdf_path"])
+
+
 def process_course(course, *, service=None):
     """Process one queued course, persisting progress after each validated batch.
 
@@ -105,9 +181,14 @@ def process_course(course, *, service=None):
     quota scheduler gates every request, so concurrency only happens when
     provider quota safely permits. Only the contiguous completed prefix is
     persisted, so interruptions resume without duplicating saved work.
+    Courses uploaded as PDFs first pass through the extraction stage
+    (digital text + OCR for scanned pages) with per-page progress.
     """
     from concurrent.futures import ThreadPoolExecutor
 
+    if not course.content and course.source_pdf_path:
+        if not _extract_course_text(course):
+            return
     parts = course_sections(course.content, size=course.analysis_chunk_chars)
     client = service or get_service("analysis")
     completed = list(course.analysis_parts or [])
@@ -273,6 +354,12 @@ def process_quiz_job(job, *, service=None):
                 concepts=_coverage_titles(course, job) or None,
             )
         except GroqError as exc:
+            # Re-check cancellation before any state save: a cancel that
+            # landed during the provider call must not be overwritten back
+            # to queued/failed by this (now stale) worker.
+            job.refresh_from_db()
+            if job.status == "cancelled":
+                return
             if exc.code in ("rate_limited", "quota_deferred"):
                 # Provider quota cycles must not consume the transient-failure
                 # budget: a long job may legitimately wait out many cooldowns.
@@ -298,7 +385,11 @@ def process_quiz_job(job, *, service=None):
                 seen.add(key)
                 job.questions.append(item)
                 added += 1
-        job.questions = job.questions[: job.requested_count]
+        fresh_questions = list(job.questions or [])
+        job.refresh_from_db()
+        if job.status == "cancelled":
+            return
+        job.questions = fresh_questions[: job.requested_count]
         job.generated_count = len(job.questions)
         if added:
             job.attempts = 0  # progress resets the transient-failure budget
@@ -314,6 +405,11 @@ def process_quiz_job(job, *, service=None):
                 return
             continue
         zero_streak = 0
+    fresh_questions = list(job.questions or [])
+    job.refresh_from_db()
+    if job.status == "cancelled":
+        return
+    job.questions = fresh_questions
     quiz = Quiz.objects.create(course=course, questions=job.questions)
     job.quiz = quiz
     job.status = "ready"

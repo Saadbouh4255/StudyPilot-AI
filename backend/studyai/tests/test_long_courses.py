@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+from datetime import timedelta
 from io import BytesIO
 from unittest.mock import Mock, patch
 
@@ -51,10 +52,12 @@ class LongCourseTests(TestCase):
         course = self.queued_course()
         selected = course_context(course, "tutor", "What are mitochondria?")
         self.assertIn("mitochondria", selected)
-        self.assertLessEqual(len(selected), 7000)
+        self.assertLessEqual(len(selected), MAX_COURSE_CHARS)
         self.assertIn(selected, self.text)
         self.assertNotEqual(selected, self.text)
-        self.assertEqual(course_context(course, "quiz"), sections[0])
+        quiz_context = course_context(course, "quiz")
+        self.assertTrue(quiz_context.startswith(sections[0]))
+        self.assertLessEqual(len(quiz_context), MAX_COURSE_CHARS)
 
     def test_worker_resumes_after_groq_rate_limit_without_reprocessing_saved_sections(self):
         course = self.queued_course()
@@ -105,6 +108,23 @@ class LongCourseTests(TestCase):
         self.client.force_login(other)
         self.assertEqual(self.client.get(f"/api/courses/{course.id}/status/").status_code, 404)
         self.assertEqual(self.client.post(f"/api/courses/{course.id}/retry/").status_code, 404)
+
+    @patch("studyai.management.commands.process_ai_jobs.process_course")
+    def test_worker_claims_quota_waiting_course_early_when_bucket_refilled(self, mock_process):
+        from django.conf import settings as dj_settings
+
+        from studyai.models import AiQuotaState
+
+        course = self.queued_course()
+        course.analysis_retry_at = timezone.now() + timedelta(hours=1)
+        course.save(update_fields=["analysis_retry_at"])
+        model = (dj_settings.GROQ_FEATURE_MODELS or {}).get("analysis") or dj_settings.GROQ_MODEL
+        AiQuotaState.objects.update_or_create(
+            scope=model, defaults={"remaining_tokens": 8000, "limit_tokens": 8000,
+                                   "reset_tokens_at": timezone.now() - timedelta(seconds=5)})
+        call_command("process_ai_jobs", once=True)
+        mock_process.assert_called_once()
+        self.assertEqual(mock_process.call_args.args[0].id, course.id)
 
     @patch("studyai.course_processing.get_service")
     def test_worker_restart_recovers_interrupted_course_without_repeating_saved_sections(self, get_service):

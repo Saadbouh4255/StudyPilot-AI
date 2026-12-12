@@ -304,6 +304,36 @@ class QuizApiTests(TestCase):
         self.assertTrue(other.login(username="bob", password="pass12345"))
         self.assertEqual(other.get(f"/api/quiz/generate/{job_id}/status/").status_code, 404)
 
+    def test_quiz_generate_returns_active_job_instead_of_duplicate(self):
+        from studyai.models import QuizGenerationJob
+
+        active = QuizGenerationJob.objects.create(
+            owner=self.user, course=self.course, requested_count=22,
+            difficulty="mixed", coverage="entire_course", language="fr", smart=True)
+        with patch("studyai.views._smart_plan", side_effect=AssertionError("smart plan must not run")):
+            res = self.post_json("/api/quiz/generate/", {
+                "course_id": str(self.course.id), "smart": True})
+        self.assertEqual(res.status_code, 202, res.content)
+        self.assertEqual(res.json()["job_id"], str(active.id))
+        self.assertEqual(QuizGenerationJob.objects.filter(owner=self.user, course=self.course).count(), 1)
+
+    def test_smart_quiz_generate_resumes_cancelled_job_instead_of_duplicate(self):
+        from studyai.models import QuizGenerationJob
+
+        cancelled = QuizGenerationJob.objects.create(
+            owner=self.user, course=self.course, requested_count=22, generated_count=5,
+            difficulty="mixed", coverage="entire_course", language="fr", smart=True,
+            status="cancelled", error="Cancelled by student. Saved questions can be resumed.")
+        with patch("studyai.views._smart_plan", side_effect=AssertionError("smart plan must not run")):
+            res = self.post_json("/api/quiz/generate/", {
+                "course_id": str(self.course.id), "smart": True})
+        self.assertEqual(res.status_code, 202, res.content)
+        self.assertEqual(res.json()["job_id"], str(cancelled.id))
+        cancelled.refresh_from_db()
+        self.assertEqual(cancelled.status, "queued")
+        self.assertEqual(cancelled.generated_count, 5)
+        self.assertEqual(QuizGenerationJob.objects.filter(owner=self.user, course=self.course).count(), 1)
+
     def test_quiz_job_rate_limits_do_not_consume_transient_retry_budget(self):
         from studyai.course_processing import process_quiz_job
         from studyai.groq import GroqError as GE
@@ -332,6 +362,24 @@ class QuizApiTests(TestCase):
         self.assertEqual(job.status, "ready")
         self.assertEqual(job.generated_count, 5)
         self.assertEqual(job.attempts, 0)
+
+    def test_quiz_job_cancel_during_provider_call_is_not_resurrected(self):
+        from studyai.course_processing import process_quiz_job
+        from studyai.groq import GroqError as GE
+        from studyai.models import QuizGenerationJob
+
+        job = QuizGenerationJob.objects.create(
+            owner=self.user, course=self.course, requested_count=5,
+            difficulty="easy", coverage="entire_course", language="en")
+
+        def cancel_then_quota(*args, **kwargs):
+            QuizGenerationJob.objects.filter(pk=job.pk).update(status="cancelled")
+            raise GE("quota_deferred", "waiting", 429, retry_after=60)
+
+        with patch("studyai.course_processing.run_task", side_effect=cancel_then_quota):
+            process_quiz_job(job, service=Mock())
+        job.refresh_from_db()
+        self.assertEqual(job.status, "cancelled")
 
     def test_quiz_job_duplicate_batch_retries_with_focus_then_succeeds(self):
         from studyai.course_processing import process_quiz_job

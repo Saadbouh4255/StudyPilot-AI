@@ -521,11 +521,15 @@ class Course(models.Model):
     analysis_state = models.CharField(max_length=12, default="ready")
     analysis_progress = models.PositiveIntegerField(default=1)
     analysis_total = models.PositiveIntegerField(default=1)
-    analysis_chunk_chars = models.PositiveSmallIntegerField(default=6000)
+    analysis_chunk_chars = models.PositiveSmallIntegerField(default=4000)
     analysis_parts = models.JSONField(default=list)
     analysis_retry_at = models.DateTimeField(default=timezone.now)
     analysis_retry_count = models.PositiveSmallIntegerField(default=0)
     analysis_error = models.CharField(max_length=250, blank=True)
+    # Background-extraction pipeline: uploaded PDF kept on disk until its
+    # text is extracted by the worker (content stays empty until then).
+    source_pdf_path = models.CharField(max_length=255, blank=True, default="")
+    source_file_hash = models.CharField(max_length=64, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

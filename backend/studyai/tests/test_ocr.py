@@ -2,7 +2,7 @@ import io
 import os
 import shutil
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -93,17 +93,26 @@ class OcrIntegrationTests(TestCase):
             return {"summary": "s", "source_quote": "Gravity",
                     "concepts": [], "revision_notes": [], "key_definitions": []}
 
-        with override_settings(TESSERACT_CMD=cmd), \
-                patch("studyai.views.run_task", side_effect=fake_run_task):
+        with override_settings(TESSERACT_CMD=cmd):
             views_module._tess_langs_cache = None
             response = self.client.post("/api/courses/analyze/", {
                 "file": SimpleUploadedFile("scanned.pdf", self._scanned_pdf_bytes(), content_type="application/pdf"),
                 "title": "Scanned gravity", "language": "en",
             })
-        # OCR uploads are queued for background analysis (202) with the
-        # OCR-recovered text stored as course content.
+        # OCR uploads return immediately (202 queued); extraction happens in
+        # the background worker, which then analyzes the recovered text.
         self.assertEqual(response.status_code, 202, response.content)
+        from studyai.course_processing import process_course
         from studyai.models import Course
 
         course = Course.objects.get(id=response.json()["course_id"])
+        self.assertEqual(course.content, "")
+        self.assertTrue(course.source_pdf_path)
+        with override_settings(TESSERACT_CMD=cmd), \
+                patch("studyai.course_processing.run_task", side_effect=fake_run_task):
+            views_module._tess_langs_cache = None
+            process_course(course, service=Mock())
+        course.refresh_from_db()
+        self.assertEqual(course.analysis_state, "ready", course.analysis_error)
         self.assertIn("Gravity", course.content)
+        self.assertIn("Gravity", captured.get("text", ""))

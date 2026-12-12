@@ -15,14 +15,45 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--once", action="store_true", help="Process one available job and exit.")
 
+    def _quota_available(self, feature):
+        """True when the shared scheduler shows the feature's primary model
+        scope refilled enough for a typical request — lets jobs resume
+        earlier than a conservative provider reset estimate."""
+        from django.conf import settings
+
+        from studyai.ai_scheduler import get_scheduler
+
+        models = getattr(settings, "GROQ_FEATURE_MODELS", {}) or {}
+        model = models.get(feature) or getattr(settings, "GROQ_MODEL", "")
+        scheduler = get_scheduler()
+        try:
+            scheduler._refill_db(model)
+        except Exception:
+            pass
+        snap = scheduler.snapshot(model=model)
+        remaining = snap.get("remaining_tokens")
+        if remaining is None:
+            # Unknown/expired snapshot: let the attempt proceed; the
+            # scheduler gate and provider response will refresh state.
+            return True
+        reserve = int(getattr(settings, "AI_INTERACTIVE_TOKEN_RESERVE", 2500) or 0)
+        return remaining >= reserve + 3000
+
     def handle(self, *args, **options):
         # Only one worker should run against this SQLite database.
-        Course.objects.filter(analysis_state="processing").update(analysis_state="queued")
+        Course.objects.filter(analysis_state__in=["processing", "extracting"]).update(analysis_state="queued")
         QuizGenerationJob.objects.filter(status="processing").update(status="queued")
         while True:
             candidate = Course.objects.filter(
                 analysis_state="queued", analysis_retry_at__lte=timezone.now(),
             ).order_by("created_at").first()
+            if candidate is None:
+                # Early resume: a future retry_at may be stale when the
+                # shared quota snapshot shows the bucket already refilled.
+                for waiting in Course.objects.filter(analysis_state="queued").order_by("created_at")[:5]:
+                    if self._quota_available("analysis"):
+                        candidate = waiting
+                        break
             if candidate:
                 claimed = Course.objects.filter(pk=candidate.pk, analysis_state="queued").update(
                     analysis_state="processing", analysis_error="",
@@ -40,6 +71,11 @@ class Command(BaseCommand):
             ).filter(
                 models_retry_ready(),
             ).order_by("created_at").first()
+            if job is None:
+                for waiting_job in QuizGenerationJob.objects.filter(status="queued").order_by("created_at")[:5]:
+                    if self._quota_available("quiz"):
+                        job = waiting_job
+                        break
             if job:
                 claimed = QuizGenerationJob.objects.filter(pk=job.pk, status="queued").update(status="processing")
                 if claimed:

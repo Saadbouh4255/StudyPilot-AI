@@ -161,6 +161,79 @@ class ExamRescueFillTests(TestCase):
         self.assertEqual(sum(t["duration_minutes"] for t in validated["tasks"]), 120)
 
 
+class PassageCitationTests(TestCase):
+    def test_passage_index_splits_lines_and_resolves_verbatim(self):
+        from studyai.workflows import _passage_index
+
+        text = "Gravity keeps planets in orbit.\nMass attracts mass.\n\nOrbits are paths shaped by gravity."
+        passages = _passage_index(text)
+        self.assertEqual(list(passages), ["S1", "S2"])
+        for passage_text in passages.values():
+            self.assertIn(passage_text, text)
+
+    def test_run_task_resolves_source_refs_to_verbatim_passage(self):
+        from studyai.workflows import _passage_index
+
+        passages = _passage_index(SOURCE)
+        service = Mock()
+        first_id = next(iter(passages))
+        service.chat.return_value = {
+            "summary": "Gravity summary.", "source_refs": [first_id],
+            "concepts": [{"title": "Gravity", "detail": "Gravity attracts masses.", "source_refs": [first_id]}],
+            "revision_notes": [{"title": "N", "detail": "Mass attracts.", "source_refs": [first_id]}],
+            "key_definitions": [{"term": "Gravity", "definition": "Attraction between masses.", "source_refs": [first_id]}],
+        }
+        result = run_task("analysis", SOURCE, "en", service=service)
+        self.assertEqual(result["source_quote"], passages[first_id])
+        self.assertEqual(result["concepts"][0]["source_quote"], passages[first_id])
+
+    def test_unknown_or_unsupported_ref_rejected(self):
+        from studyai.workflows import _validate
+
+        bad_ref = {"answer": "Gravity stuff.", "source_refs": ["S99"]}
+        with self.assertRaises(GroqError):
+            _validate(bad_ref, "tutor", SOURCE, {"S1": "Gravity keeps planets in orbit."})
+        unrelated = {"answer": "Quantum chromodynamics confines quarks inside hadrons.", "source_refs": ["S1"]}
+        with self.assertRaises(GroqError):
+            _validate(unrelated, "tutor", SOURCE, {"S1": "Gravity keeps planets in orbit."})
+
+
+class PassageToleranceTests(TestCase):
+    def test_single_unsupported_definition_dropped_others_kept(self):
+        from studyai.workflows import _passage_index, _validate
+
+        source = "Gravity keeps planets in orbit.\n\nMass attracts mass across distance."
+        passages = _passage_index(source)
+        result = {
+            "summary": "Gravity summary.", "source_refs": ["S1"],
+            "concepts": [{"title": "Gravity", "detail": "Gravity attracts masses.", "source_refs": ["S1"]}],
+            "revision_notes": [{"title": "N", "detail": "Mass attracts.", "source_refs": ["S2"]}],
+            "key_definitions": [
+                {"term": "Gravity", "definition": "Attraction between masses.", "source_refs": ["S1"]},
+                {"term": "Quantum", "definition": "Unrelated quantum chromodynamics.", "source_refs": ["S1"]},
+            ],
+        }
+        validated = _validate(result, "analysis", source, passages)
+        self.assertEqual(len(validated["key_definitions"]), 1)
+        self.assertEqual(validated["key_definitions"][0]["term"], "Gravity")
+
+    def test_majority_unsupported_still_rejected(self):
+        from studyai.workflows import _passage_index, _validate
+
+        passages = _passage_index(SOURCE)
+        result = {
+            "summary": "Gravity summary.", "source_refs": ["S1"],
+            "concepts": [{"title": "Gravity", "detail": "Gravity attracts masses.", "source_refs": ["S1"]}],
+            "revision_notes": [{"title": "N", "detail": "Mass attracts.", "source_refs": ["S1"]}],
+            "key_definitions": [
+                {"term": "Quantum", "definition": "Quantum chromodynamics confines quarks.", "source_refs": ["S1"]},
+                {"term": "Entanglement", "definition": "Quantum entanglement correlates particles.", "source_refs": ["S1"]},
+            ],
+        }
+        with self.assertRaises(GroqError):
+            _validate(result, "analysis", SOURCE, passages)
+
+
 class ReanalyzeTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="alice", password="pass12345")

@@ -131,6 +131,34 @@ class ModelChainTests(TestCase):
         # Primary rejected at three doubling budgets before falling back.
         self.assertEqual(session.primary_real_calls, 3)
 
+    def test_run_task_falls_back_to_next_model_on_persistent_ungrounded(self):
+        from unittest.mock import patch as mock_patch
+
+        from studyai.workflows import run_task
+
+        quote = "Gravity keeps planets in orbit."
+        bad = Mock()
+        bad.chat.return_value = {
+            "summary": "Bad quotes.", "source_quote": "invented reference",
+            "concepts": [{"title": "G", "detail": "D.", "source_quote": "invented reference"}],
+            "revision_notes": [{"title": "N", "detail": "D.", "source_quote": "invented reference"}],
+            "key_definitions": [{"term": "G", "definition": "D.", "source_quote": quote}],
+        }
+        good = Mock()
+        good.chat.return_value = {
+            "summary": "Good.", "source_quote": quote,
+            "concepts": [{"title": "G", "detail": "D.", "source_quote": quote}],
+            "revision_notes": [{"title": "N", "detail": "D.", "source_quote": quote}],
+            "key_definitions": [{"term": "Gravity", "definition": "Attraction between masses.", "source_quote": quote}],
+        }
+        bad._model_chain.return_value = ["bad-model", "good-model"]
+        bad.with_model.return_value = good
+        with mock_patch("studyai.workflows.get_service", return_value=bad):
+            result = run_task("analysis", "Gravity keeps planets in orbit. Mass attracts mass.", "en")
+        self.assertEqual(result["summary"], "Good.")
+        self.assertEqual(bad.chat.call_count, 2)
+        self.assertEqual(good.chat.call_count, 1)
+
     def test_completion_retries_with_doubled_budget_on_rejection(self):
         session = BudgetRetrySession()
         svc = GroqService(key="k", model="good-model", feature="tutor", session=session, sleep=lambda _: None)

@@ -251,7 +251,7 @@ class WorkflowTests(SimpleTestCase):
         result = run_task("tutor", SOURCE, details="What does Earth orbit?", service=service)
         self.assertEqual(result["source_quote"], QUOTE)
         self.assertEqual(service.chat.call_count, 2)
-        self.assertIn("previous answer contained a citation", service.chat.call_args.args[0])
+        self.assertIn("previous answer cited a passage", service.chat.call_args.args[0])
 
     def test_numeric_citation_must_not_change_quantity_or_match_inside_number(self):
         service = Mock()

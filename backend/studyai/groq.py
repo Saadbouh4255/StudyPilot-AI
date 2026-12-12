@@ -111,6 +111,17 @@ class GroqService:
         return [m for _, m in sorted(enumerate(self._model_chain()),
                                      key=lambda pair: (self._state(pair[1])["cooldown_until"] > now, pair[0]))]
 
+    def with_model(self, model):
+        """A sibling service for another model in the chain, sharing key,
+        feature, priority, transport, and per-model verification state."""
+        other = GroqService(
+            key=self.key, model=model, base_url=self.base_url,
+            session=self.session, sleep=self.sleep,
+            feature=self.feature, priority=self.priority,
+        )
+        other._model_states = self._model_states
+        return other
+
     @property
     def demo_mode(self):
         return not bool(self.key)
