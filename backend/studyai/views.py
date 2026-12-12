@@ -38,6 +38,28 @@ def _course_progress(course):
 
 
 @require_GET
+def models_list(request):
+    """OpenAI-compatible model listing for external endpoint checkers.
+
+    Some local tools probe ``GET /v1/models`` on this port every ~30s. Listing
+    the configured model(s) here (no provider call) answers them correctly;
+    real provider failures still surface via Groq verification in the API.
+    """
+    from django.conf import settings as dj_settings
+
+    model_ids = []
+    for value in [getattr(dj_settings, "GROQ_MODEL", "")] + list(
+        (getattr(dj_settings, "GROQ_FEATURE_MODELS", {}) or {}).values()
+    ):
+        if value and value not in model_ids:
+            model_ids.append(value)
+    return JsonResponse({
+        "object": "list",
+        "data": [{"id": m, "object": "model", "created": 0, "owned_by": "studypilot"} for m in model_ids],
+    })
+
+
+@require_GET
 def health(request):
     try:
         with connection.cursor() as cursor:

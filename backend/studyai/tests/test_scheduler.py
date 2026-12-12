@@ -120,7 +120,7 @@ class SchedulerIntegrationTests(TestCase):
         with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0):
             with self.assertRaises(Exception) as ctx:
                 service.chat("sys", "user", structured=False)
-        self.assertEqual(ctx.exception.code, "rate_limited")
+        self.assertEqual(ctx.exception.code, "quota_deferred")
         self.assertEqual(ctx.exception.rate_limit_kind, "tokens")
         session.request.assert_not_called()
 

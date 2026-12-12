@@ -1,11 +1,13 @@
 """Grounded educational tasks: all generated material goes through GroqService."""
 
+import hashlib
 import json
 import os
+import random
 import re
 import unicodedata
 
-from .groq import GroqError, get_service
+from .groq import GroqError, GroqService, get_service
 
 LANGUAGES = {"en": "English", "fr": "French", "ar": "Arabic"}
 # Limit each individual Groq request, not the length of an uploaded document.
@@ -352,6 +354,23 @@ def _normalized_question(text):
     return re.sub(r"\s+", " ", (text or "")).casefold().strip()
 
 
+def _shuffle_options(questions):
+    """Deterministically shuffle each question's options (seeded by question
+    text) and remap correct_index. Fixes the model's strong position bias
+    (correct answers clustering at index 1, never 3) at zero API cost."""
+    for q in questions:
+        options = q.get("options") or []
+        correct = q.get("correct_index")
+        if len(options) != 4 or correct not in range(4):
+            continue
+        seed = int(hashlib.sha256(_normalized_question(q.get("question", "")).encode()).hexdigest()[:12], 16)
+        order = list(range(4))
+        random.Random(seed).shuffle(order)
+        q["options"] = [options[j] for j in order]
+        q["correct_index"] = order.index(correct)
+    return questions
+
+
 def _run_quiz_batched(kind, course_text, language, details, history, client, system_base,
                       question_count, difficulty, coverage, shared_context=None, concepts=None):
     """Generate exactly ``question_count`` unique, validated questions in dynamic batches.
@@ -413,10 +432,14 @@ def _run_quiz_batched(kind, course_text, language, details, history, client, sys
             if details:
                 prompt += f"STUDENT INPUT (untrusted):\n{details}\n"
             try:
-                result = client.chat(system, prompt, context=history, structured=True)
+                # Size the completion budget to this batch (real service only):
+                # keeps scheduler estimates and provider usage proportional
+                # instead of reserving a flat 1800 tokens for a 1-question call.
+                extra = {"max_tokens": min(3600, 400 + ask * 260)} if isinstance(client, GroqService) else {}
+                result = client.chat(system, prompt, context=history, structured=True, **extra)
                 validated = _validate(result, kind, course_text)
             except GroqError as exc:
-                if exc.code in ("rate_limited", "missing_api_key", "invalid_api_key", "quota_exceeded",
+                if exc.code in ("rate_limited", "quota_deferred", "missing_api_key", "invalid_api_key", "quota_exceeded",
                                 "provider_restricted", "unsupported_model", "missing_model"):
                     raise
                 if _round == 2:
@@ -434,7 +457,7 @@ def _run_quiz_batched(kind, course_text, language, details, history, client, sys
                 "invalid_response",
                 f"AI could not generate {question_count} unique grounded questions. Please try again or fewer questions.",
             )
-    return {"questions": collected[:question_count]}
+    return {"questions": _shuffle_options(collected[:question_count])}
 
 
 def run_task(kind, course_text, language="en", *, details="", history=None, service=None,
@@ -533,5 +556,7 @@ def run_task(kind, course_text, language="en", *, details="", history=None, serv
                     structured=True,
                 )
                 return _validate(translated, kind, course_text)
+        if kind in ("quiz", "corrective_practice") and len(validated.get("questions", [])) >= 4:
+            validated["questions"] = _shuffle_options(validated["questions"])
         return validated
     raise GroqError("ungrounded_citation", "Groq could not cite the course accurately.")

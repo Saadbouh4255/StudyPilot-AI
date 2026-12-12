@@ -533,8 +533,14 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
     const data = await run('/quiz/corrective/', { course_id: course.id, question_count: 4, difficulty: 'mixed', coverage: 'weak_points', details: `Corrective practice: create questions that address the same concept as this missed question, without repeating it verbatim. Missed question: ${question.question} Correct answer: ${question.options?.[question.correct_index] || ''}` })
     if (data) { await applyGenerated(data); notify('Corrective practice quiz ready — focused on the concept you missed.') }
   }
+  const autoGenerateTried = useRef(false)
   useEffect(() => {
-    if (!generated && !stored) generate()
+    // Guard against StrictMode double-invocation in dev firing two
+    // generations (duplicate quota consumption) for the same mount.
+    if (!generated && !stored && !autoGenerateTried.current) {
+      autoGenerateTried.current = true
+      generate()
+    }
   }, [generated, stored])
   const submit = async (event) => {
     event.preventDefault()

@@ -3,6 +3,8 @@ from django.urls import path
 from studyai import premium, reports, views
 
 urlpatterns = [
+    path("v1/models", views.models_list),
+    path("v1/models/", views.models_list),
     path("health", views.health),
     path("health/", views.health),
     path("api/status/", views.status),

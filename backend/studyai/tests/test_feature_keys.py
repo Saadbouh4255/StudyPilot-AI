@@ -98,6 +98,19 @@ class QuizBatchTests(SimpleTestCase):
         self.assertIn("SPECIFIC CONCEPTS", all_systems)
         self.assertIn("Coverage plan for this batch", all_systems)
 
+    def test_option_shuffle_remaps_correct_and_spreads_positions(self):
+        from studyai.workflows import _shuffle_options
+
+        questions = [make_question(i) for i in range(20)]  # all correct at varying pre-shuffle slots
+        for q in questions:
+            q["correct_index"] = 1  # model bias: always slot 1
+        expected_correct_texts = [q["options"][1] for q in questions]
+        shuffled = _shuffle_options([dict(q, options=list(q["options"])) for q in questions])
+        for q, expected in zip(shuffled, expected_correct_texts):
+            self.assertEqual(q["options"][q["correct_index"]], expected)
+        positions = {q["correct_index"] for q in shuffled}
+        self.assertEqual(positions, {0, 1, 2, 3})
+
     def test_dynamic_batch_size_uses_model_capacity_and_context(self):
         from studyai.workflows import dynamic_quiz_batch_size
 
@@ -109,6 +122,37 @@ class QuizBatchTests(SimpleTestCase):
         self.assertEqual(dynamic_quiz_batch_size(20, 8192, 500), 6)
         self.assertEqual(dynamic_quiz_batch_size(3, 8192, 6000), 3)
         self.assertEqual(dynamic_quiz_batch_size(0, 8192, 6000), 0)
+
+    def test_rate_limit_kind_uses_lowest_remaining_ratio(self):
+        service = GroqService(key="k", model="m")
+
+        class Resp:
+            headers = {
+                "x-ratelimit-limit-tokens": "8000", "x-ratelimit-remaining-tokens": "7000",
+                "x-ratelimit-reset-tokens": "5s",
+                "x-ratelimit-limit-requests": "1000", "x-ratelimit-remaining-requests": "0",
+                "x-ratelimit-reset-requests": "3600s",
+            }
+
+        self.assertEqual(service._rate_limit_kind(Resp()), "requests")
+        self.assertEqual(service._retry_after(Resp()), 3600)
+
+    def test_provider_message_wait_and_kind_take_priority_over_headers(self):
+        service = GroqService(key="k", model="m")
+
+        class Resp:
+            headers = {
+                "x-ratelimit-limit-tokens": "8000", "x-ratelimit-remaining-tokens": "7000",
+                "x-ratelimit-reset-tokens": "5s",
+                "x-ratelimit-limit-requests": "1000", "x-ratelimit-remaining-requests": "0",
+                "x-ratelimit-reset-requests": "3600s",
+            }
+
+            def json(self):
+                return {"error": {"message": "Rate limit reached for model 'm' on tokens per minute (TPM): Limit 8000, Used 7900, please try again in 12s"}}
+
+        self.assertEqual(service._rate_limit_kind(Resp()), "tokens")
+        self.assertEqual(service._retry_after(Resp()), 12)
 
     def test_rate_limit_kind_and_duration_parsing(self):
         from studyai.groq import _parse_duration
@@ -210,7 +254,10 @@ class QuizApiTests(TestCase):
         self.assertEqual(len(data["questions"]), 5)
         self.assertTrue(data["quiz_id"])
         self.assertEqual(mock_get.call_args.args[0], "quiz")
-        answers = [i % 4 for i in range(5)]
+        from studyai.models import Quiz as QuizModel
+
+        stored = QuizModel.objects.get(id=data["quiz_id"])
+        answers = [q["correct_index"] for q in stored.questions]
         graded = self.post_json("/api/quiz/submit/", {"quiz_id": data["quiz_id"], "answers": answers})
         self.assertEqual(graded.status_code, 200, graded.content)
         self.assertEqual(graded.json()["correct"], 5)

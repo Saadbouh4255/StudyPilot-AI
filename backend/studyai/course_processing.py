@@ -91,7 +91,7 @@ def process_course(course, *, service=None):
         try:
             result = run_task("analysis", parts[index], course.language, service=client)
         except GroqError as exc:
-            if exc.code == "rate_limited":
+            if exc.code in ("rate_limited", "quota_deferred"):
                 delay = exc.retry_after or 30
                 course.analysis_state = "queued"
                 course.analysis_retry_at = timezone.now() + timedelta(seconds=delay)
@@ -129,8 +129,8 @@ def _quiz_job_details(job, focus_concept=None):
             "aspects of this concept that none of the already generated questions cover."
         )
     if job.questions:
-        listed = "; ".join(f'"{q.get("question", "")[:80]}"' for q in job.questions[-50:])
-        parts.append(f"Do not repeat these already generated questions: {listed[:2000]}")
+        listed = "; ".join(f'"{q.get("question", "")[:60]}"' for q in job.questions[-50:])
+        parts.append(f"Do not repeat these already generated questions: {listed[:1200]}")
     return "\n".join(p for p in parts if p).strip()[:3900]
 
 
@@ -228,7 +228,7 @@ def process_quiz_job(job, *, service=None):
                 concepts=_coverage_titles(course, job) or None,
             )
         except GroqError as exc:
-            if exc.code == "rate_limited":
+            if exc.code in ("rate_limited", "quota_deferred"):
                 # Provider quota cycles must not consume the transient-failure
                 # budget: a long job may legitimately wait out many cooldowns.
                 delay = exc.retry_after or 30

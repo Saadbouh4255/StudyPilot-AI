@@ -45,6 +45,16 @@ class ApiTests(TestCase):
         self.assertEqual(Course.objects.count(), 0)
         self.assertEqual(self.post_json("/api/quiz/generate/", {"course_text": "Fake"}).status_code, 400)
 
+    def test_models_list_endpoint_for_external_checkers(self):
+        # External OpenAI-compatible checkers probe /v1/models on this port;
+        # it must answer 200 with the configured model(s), without a provider call.
+        result = self.client.get("/v1/models")
+        self.assertEqual(result.status_code, 200)
+        data = result.json()
+        self.assertEqual(data["object"], "list")
+        self.assertTrue(data["data"])
+        self.assertTrue(all(item["object"] == "model" and item["id"] for item in data["data"]))
+
     def test_bad_inputs(self):
         self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
         self.assertEqual(self.client.get("/health/").status_code, 200)

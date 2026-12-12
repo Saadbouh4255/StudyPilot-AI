@@ -95,11 +95,44 @@ class GroqService:
         if not self.model:
             raise GroqError("missing_model", "AI is unavailable: configure a Groq model on the server.", 503)
 
+    def _provider_message(self, response):
+        try:
+            data = response.json()
+            message = data.get("error", {}).get("message", "")
+            return message if isinstance(message, str) else ""
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            return ""
+
     def _rate_limit_kind(self, response):
-        headers = {k.lower(): v for k, v in (response.headers or {}).items()}
-        if "x-ratelimit-reset-tokens" in headers or "x-ratelimit-remaining-tokens" in headers:
+        """Exhausted bucket: provider message names it authoritatively;
+        otherwise lowest remaining/limit ratio (both buckets are always
+        present in headers, so presence alone proves nothing)."""
+        message = self._provider_message(response).casefold()
+        if "token" in message:
             return "tokens"
-        if "x-ratelimit-reset-requests" in headers or "x-ratelimit-remaining-requests" in headers:
+        if "request" in message:
+            return "requests"
+        headers = {k.lower(): v for k, v in (response.headers or {}).items()}
+
+        def _ratio(remaining_name, limit_name):
+            try:
+                remaining = float(headers[remaining_name])
+                limit = float(headers[limit_name])
+                return remaining / limit if limit else None
+            except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                return None
+
+        token_ratio = _ratio("x-ratelimit-remaining-tokens", "x-ratelimit-limit-tokens")
+        request_ratio = _ratio("x-ratelimit-remaining-requests", "x-ratelimit-limit-requests")
+        if token_ratio is not None and request_ratio is not None:
+            return "tokens" if token_ratio <= request_ratio else "requests"
+        if token_ratio is not None:
+            return "tokens"
+        if request_ratio is not None:
+            return "requests"
+        if "x-ratelimit-reset-tokens" in headers:
+            return "tokens"
+        if "x-ratelimit-reset-requests" in headers:
             return "requests"
         return None
 
@@ -116,24 +149,26 @@ class GroqService:
                     delay = 0
             if math.isfinite(delay) and delay > 0:
                 return min(math.ceil(delay), 86400)
-        # Precise provider guidance: when the token/request bucket refills.
-        for name in ("x-ratelimit-reset-tokens", "x-ratelimit-reset-requests"):
+        # The provider's 429 message states the exact wait for the binding
+        # limit (which may be a per-model sublimit absent from headers);
+        # prefer it over header resets of unrelated longer windows.
+        message = self._provider_message(response)
+        match = re.search(
+            r"(?:try again in|retry after)\s+((?:\d+(?:\.\d+)?\s*(?:ms|[smhd])\s*)+)",
+            message, re.IGNORECASE,
+        )
+        if match:
+            delay = _parse_duration(match.group(1))
+            if delay:
+                return delay
+        # Fallback: reset of the exhausted bucket (lowest remaining ratio).
+        kind = self._rate_limit_kind(response)
+        ordered = ("x-ratelimit-reset-tokens", "x-ratelimit-reset-requests") if kind != "requests" else (
+            "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens")
+        for name in ordered:
             delay = _parse_duration(headers.get(name))
             if delay:
                 return delay
-        # Groq can return a cooldown only in its 429 error message. Extract
-        # the duration without exposing the rest of the provider response.
-        try:
-            data = response.json()
-            message = data.get("error", {}).get("message", "")
-            match = re.search(
-                r"(?:try again in|retry after)\s+((?:\d+(?:\.\d+)?\s*(?:ms|[smhd])\s*)+)",
-                message, re.IGNORECASE,
-            )
-            if match:
-                return _parse_duration(match.group(1))
-        except (ValueError, TypeError, AttributeError, OverflowError):
-            pass
         return None
 
     def _rate_error(self, delay, kind=None):
@@ -163,9 +198,12 @@ class GroqService:
                 self.feature, est_tokens=self._estimated_tokens(payload), priority=self.priority, model=self.model,
             )
         except DeferredRequest as deferred:
+            # Internal scheduler deferral (reserve protection) — distinct code
+            # from a provider 429 so logs/UI can tell the two apart. Workers
+            # treat it exactly like a provider rate-limit pause.
             raise GroqError(
-                "rate_limited",
-                f"Groq is rate limited. Please retry in about {deferred.retry_after} seconds.",
+                "quota_deferred",
+                f"Waiting for Groq quota (scheduler reserve); retry in about {deferred.retry_after} seconds.",
                 429, retry_after=deferred.retry_after, rate_limit_kind=deferred.kind,
             ) from None
         remaining = math.ceil(self._rate_limited_until - time.monotonic())
@@ -296,7 +334,7 @@ class GroqService:
             return content
         raise GroqError("response_truncated", "The AI response was too long. Try a shorter course or question.")
 
-    def chat(self, system, user, *, context=None, structured=True):
+    def chat(self, system, user, *, context=None, structured=True, max_tokens=None):
         self.verify_model(structured=structured)
         messages = [{"role": "system", "content": system}]
         for entry in context or []:
@@ -305,7 +343,7 @@ class GroqService:
                 raise ValueError("Invalid conversation context")
             messages.append({"role": entry["role"], "content": entry["content"]})
         messages.append({"role": "user", "content": user})
-        content = self._completion(messages, json_mode=structured)
+        content = self._completion(messages, json_mode=structured, max_tokens=max_tokens or 1800)
         if not structured:
             return content
         try:
