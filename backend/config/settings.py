@@ -86,6 +86,10 @@ GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
 CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in os.getenv(
     "DJANGO_CSRF_TRUSTED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174"
 ).split(",") if origin.strip()]
+# Local OCR for scanned/image PDFs (free, on-device). Empty = auto-detect
+# "tesseract" on PATH. TESSDATA_PREFIX/LD_LIBRARY_PATH are inherited from the
+# process environment when a non-system Tesseract copy is used.
+TESSERACT_CMD = os.getenv("TESSERACT_CMD", "")
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},

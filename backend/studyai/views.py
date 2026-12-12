@@ -1,6 +1,10 @@
 import hashlib
 import json
 import math
+import os
+import shutil
+import subprocess
+import tempfile
 import uuid
 
 from django.http import JsonResponse
@@ -219,7 +223,7 @@ def _job_payload(job):
     return payload
 
 
-def _execute(request, kind, course_text=None, course_title=None):
+def _execute(request, kind, course_text=None, course_title=None, force_async=False):
     if request.content_type != "application/json" and course_text is None:
         return _error("invalid_input", "Send a JSON body.", 400)
     try:
@@ -263,7 +267,7 @@ def _execute(request, kind, course_text=None, course_title=None):
             raise ValueError("language must be en, fr, ar, or auto")
         if language == "auto":
             language = detect_course_language(course_text, profile_for(request.user).language)
-        if kind == "analysis" and len(course_text) > MAX_COURSE_CHARS:
+        if kind == "analysis" and (force_async or len(course_text) > MAX_COURSE_CHARS):
             try:
                 course = Course.objects.create(
                     owner=request.user, title=course_title.strip(), content=course_text,
@@ -751,6 +755,102 @@ def _extract_page_text(page):
     return "\n".join(lines_of(left) + lines_of(right))
 
 
+OCR_MIN_PAGE_CHARS = 40
+_tess_langs_cache = None
+
+
+def _tesseract_cmd():
+    from django.conf import settings as dj_settings
+
+    return getattr(dj_settings, "TESSERACT_CMD", "") or shutil.which("tesseract") or "/usr/bin/tesseract"
+
+
+def _available_tess_langs():
+    global _tess_langs_cache
+    if _tess_langs_cache is not None:
+        return _tess_langs_cache
+    try:
+        out = subprocess.run([_tesseract_cmd(), "--list-langs"], capture_output=True, text=True, timeout=20)
+        langs = {ln.strip() for ln in out.stdout.splitlines()[1:] if ln.strip()}
+    except Exception:
+        langs = set()
+    _tess_langs_cache = langs
+    return langs
+
+
+def _ocr_languages(requested):
+    mapping = {"fr": ["fra"], "en": ["eng"], "ar": ["ara"], "auto": ["fra", "eng", "ara"]}
+    wanted = mapping.get(requested if requested in mapping else "auto", ["fra", "eng", "ara"])
+    available = _available_tess_langs()
+    if not available:
+        return None  # no working Tesseract binary/data: skip OCR entirely
+    chosen = [ln for ln in wanted if ln in available]
+    return "+".join(chosen) if chosen else None
+
+
+def _ocr_page_text(pdf_path, page_no, langs, dpi=250):
+    """OCR one rendered page with the local Tesseract binary (free, offline)."""
+    pdftoppm = shutil.which("pdftoppm") or "/usr/bin/pdftoppm"
+    with tempfile.TemporaryDirectory() as tmp:
+        prefix = os.path.join(tmp, "page")
+        try:
+            subprocess.run(
+                [pdftoppm, "-singlefile", "-png", "-gray", "-r", str(dpi),
+                 "-f", str(page_no), "-l", str(page_no), pdf_path, prefix],
+                check=True, capture_output=True, timeout=120,
+            )
+            image_path = prefix + ".png"
+            if not os.path.exists(image_path):
+                return ""
+            out = subprocess.run(
+                [_tesseract_cmd(), image_path, "stdout", "-l", langs, "--psm", "3"],
+                capture_output=True, text=True, timeout=180,
+            )
+            return out.stdout or ""
+        except Exception:
+            return ""
+
+
+def _extract_pdf_sections(reader, pdf_path, ocr_langs):
+    """Extract per-page text in order. Pages whose digital text layer is
+    missing/too thin are OCR'd (only those pages); pages that remain
+    unreadable get an explicit marker instead of being silently dropped.
+    Returns (sections, unreadable_page_numbers, ocr_page_numbers)."""
+    sections = []
+    unreadable = []
+    ocr_pages = []
+    needs_ocr = []
+    for index, page in enumerate(reader.pages):
+        section = _clean_pdf_text(_extract_page_text(page))
+        sections.append(section)
+        if len(section.strip()) < OCR_MIN_PAGE_CHARS and ocr_langs:
+            needs_ocr.append(index)
+    if needs_ocr:
+        # OCR is subprocess-bound (releases the GIL): parallelize pages
+        # while preserving document order in the assembled text.
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _ocr(index):
+            return index, _clean_pdf_text(_ocr_page_text(pdf_path, index + 1, ocr_langs))
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            for index, ocr_text in executor.map(_ocr, needs_ocr):
+                if len(ocr_text.strip()) >= OCR_MIN_PAGE_CHARS:
+                    sections[index] = ocr_text
+                    ocr_pages.append(index + 1)
+    for index, section in enumerate(sections):
+        if index in ocr_pages:
+            continue
+        if len(section.strip()) < OCR_MIN_PAGE_CHARS and not section.strip():
+            unreadable.append(index + 1)
+            sections[index] = f"[Page {index + 1} contains an image that could not be read.]"
+        elif len(section.strip()) < OCR_MIN_PAGE_CHARS and index in needs_ocr and not section.strip():
+            unreadable.append(index + 1)
+            sections[index] = f"[Page {index + 1} contains an image that could not be read.]"
+    ocr_pages.sort()
+    return sections, unreadable, ocr_pages
+
+
 @require_POST
 @authenticated
 def analyze(request):
@@ -762,23 +862,37 @@ def analyze(request):
     if pdf.size > 20 * 1024 * 1024:
         return _error("invalid_input", "PDF exceeds 20 MB.", 400)
     try:
-        reader = PdfReader(pdf)
-        if len(reader.pages) > 500:
-            return _error("invalid_input", "PDF exceeds 500 pages.", 400)
-        extracted = []
-        length = 0
-        for page in reader.pages:
-            section = _clean_pdf_text(_extract_page_text(page))
-            extracted.append(section)
-            length += len(section) + 1
-            if length > MAX_DOCUMENT_CHARS:
-                return _error("course_too_large", "PDF exceeds 1,000,000 extracted characters.", 413)
+        pdf.seek(0)
+        data = pdf.read()
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+            tmp.write(data)
+            tmp_path = tmp.name
+        try:
+            reader = PdfReader(tmp_path)
+            if len(reader.pages) > 500:
+                return _error("invalid_input", "PDF exceeds 500 pages.", 400)
+            requested_lang = request.POST.get("language") or profile_for(request.user).language
+            ocr_langs = _ocr_languages(requested_lang)
+            extracted, unreadable, ocr_pages = _extract_pdf_sections(reader, tmp_path, ocr_langs)
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        length = sum(len(s) + 1 for s in extracted)
+        if length > MAX_DOCUMENT_CHARS:
+            return _error("course_too_large", "PDF exceeds 1,000,000 extracted characters.", 413)
         text = "\n".join(extracted)
     except Exception:
         return _error("invalid_input", "Unable to extract text from this PDF.", 400)
-    if not text.strip():
-        return _error("invalid_input", "This PDF has no extractable text.", 400)
-    return _execute(request, "analysis", course_text=text, course_title=request.POST.get("title") or pdf.name[:-4])
+    readable = [s for s in extracted if s.strip() and not s.strip().startswith("[Page ")]
+    if not readable:
+        return _error(
+            "invalid_input",
+            "We couldn't read any text in this PDF. If it is a scanned document, try a clearer scan.",
+            400,
+        )
+    return _execute(request, "analysis", course_text=text, course_title=request.POST.get("title") or pdf.name[:-4], force_async=bool(ocr_pages))
 
 
 @require_GET

@@ -8,6 +8,19 @@ requête du navigateur n'est envoyée directement à Groq.
 
 Prérequis : Python 3.12+, Node.js 20+ et une clé Groq valide.
 
+**OCR local (PDF scannés/images, gratuit)** : les pages sans couche texte
+sont reconnues automatiquement avec Tesseract (limité aux pages qui en ont
+besoin, en parallèle), en français, anglais et arabe selon la langue du
+cours. Installation système :
+
+```bash
+sudo apt-get install -y tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng tesseract-ocr-ara poppler-utils
+```
+
+Emplacements non standards : `TESSERACT_CMD` (chemin du binaire) et
+`TESSDATA_PREFIX` (dossier des données). Les pages illisibles sont
+signalées explicitement dans le texte du cours — jamais inventées.
+
 Depuis la racine du dépôt, `./start.sh` démarre tout (worker backend,
 Django sur le port 8000 et Vite sur le port 5173) et installe
 automatiquement les dépendances manquantes sur un checkout propre
