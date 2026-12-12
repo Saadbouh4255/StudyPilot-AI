@@ -54,6 +54,22 @@ class SchedulerTests(TestCase):
             self.scheduler.before_request("quiz", est_tokens=1000)
             self.assertEqual(self.scheduler.snapshot()["remaining_tokens"], 7000)
 
+    def test_stale_quota_snapshot_expires_instead_of_deadlocking(self):
+        # A snapshot with no reset deadline that hasn't been refreshed must
+        # not gate background work forever: the next call goes through and
+        # its response refreshes the tracked state.
+        with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0):
+            self.scheduler.record_headers({"x-ratelimit-limit-tokens": "8000",
+                                           "x-ratelimit-remaining-tokens": "100"})
+            AiQuotaState.objects.filter(scope="default").update(
+                updated_at=timezone.now() - timedelta(seconds=300))
+            self.scheduler.before_request("quiz", est_tokens=4000)  # allowed despite stale 100
+
+    def test_estimated_tokens_cap_output_component(self):
+        service = GroqService(key="k", model="m")
+        est = service._estimated_tokens({"max_tokens": 3072, "messages": [{"content": "x" * 3500}]})
+        self.assertEqual(est, 2000 + 1000)
+
     def test_starvation_guard_lets_long_deferred_background_proceed(self):
         with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0,
                                AI_BACKGROUND_MAX_WAIT_SECONDS=1):

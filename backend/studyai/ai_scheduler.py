@@ -147,6 +147,15 @@ class QuotaScheduler:
         if row.reset_requests_at and row.reset_requests_at <= now and row.limit_requests is not None:
             updates["remaining_requests"] = row.limit_requests
             updates["reset_requests_at"] = None
+        # Stale-snapshot expiry: if the provider gave no reset deadline and
+        # nothing has been recorded for a while, the tracked remaining values
+        # are fiction. Clear them to "unknown" so the next call is allowed
+        # through and its response refreshes the snapshot — otherwise the
+        # gate deadlocks against its own stale numbers forever.
+        if not updates and row.reset_tokens_at is None and row.updated_at and (now - row.updated_at).total_seconds() > 120:
+            updates["remaining_tokens"] = None
+        if not updates and row.reset_requests_at is None and row.updated_at and (now - row.updated_at).total_seconds() > 120:
+            updates["remaining_requests"] = None
         if updates:
             updates["updated_at"] = now
 

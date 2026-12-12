@@ -217,7 +217,10 @@ class GroqService:
     def _estimated_tokens(self, payload):
         if not payload or not isinstance(payload, dict):
             return 50
-        total = int(payload.get("max_tokens") or 0)
+        # Cap the output component: providers count ACTUAL completion tokens,
+        # and a large budget cap (e.g. 3072 for analysis) would otherwise make
+        # the scheduler gate far stricter than the provider itself.
+        total = min(int(payload.get("max_tokens") or 0), 2000)
         for message in payload.get("messages") or []:
             if isinstance(message, dict):
                 total += int(len(str(message.get("content") or "")) / 3.5)
