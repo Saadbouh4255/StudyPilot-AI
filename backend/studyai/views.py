@@ -738,6 +738,79 @@ def tutor(request):
 
 @require_POST
 @authenticated
+def tutor_stream(request):
+    """Streamed tutor: SSE deltas of the answer text, then a validated done
+    event (or an error event; partial text should be discarded on error)."""
+    from django.http import StreamingHttpResponse
+
+    from .workflows import run_tutor_stream
+
+    if request.content_type != "application/json":
+        return _error("invalid_input", "Send a JSON body.", 400)
+    try:
+        data = json.loads(request.body)
+        if not isinstance(data, dict):
+            raise ValueError("The request must be an object")
+        course = owned_course(request.user, uuid.UUID(data["course_id"]))
+    except (KeyError, ValueError, TypeError):
+        return _error("invalid_input", "Provide a valid course_id from course analysis.", 400)
+    if course is None:
+        return _error("invalid_input", "Provide a valid course_id from course analysis.", 400)
+    if course.analysis_state != "ready":
+        return _error("course_not_ready", "This course is still being analyzed. Check its progress.", 409)
+    details = data.get("details", "")
+    if not isinstance(details, str) or not details.strip():
+        return _error("invalid_input", "details are required for this task", 400)
+    language = data.get("language", profile_for(request.user).language)
+    if language != "auto" and language not in LANGUAGES:
+        return _error("invalid_input", "language must be en, fr, ar, or auto", 400)
+    course_text = course_context(course, "tutor", details)
+    from .learning import shared_learning_context
+
+    shared = shared_learning_context(request.user, course) or None
+    history = data.get("history")
+
+    def events():
+        stream = run_tutor_stream(
+            course_text, language, details=details, history=history,
+            service=get_service("tutor"), shared_context=shared,
+        )
+        validated = None
+        try:
+            while True:
+                try:
+                    delta = next(stream)
+                except StopIteration as done:
+                    validated = done.value
+                    break
+                yield f"data: {json.dumps({'type': 'delta', 'text': delta}, ensure_ascii=False)}\n\n"
+        except GroqError as exc:
+            yield ("data: " + json.dumps({
+                "type": "error", "code": exc.code, "message": str(exc),
+                "retry_after": exc.retry_after,
+            }, ensure_ascii=False) + "\n\n")
+            return
+        except (ValueError, TypeError) as exc:
+            yield ("data: " + json.dumps({
+                "type": "error", "code": "invalid_input", "message": str(exc),
+            }, ensure_ascii=False) + "\n\n")
+            return
+        TutorMessage.objects.create(
+            course=course, user=request.user, question=details,
+            answer=validated["answer"], source_quote=validated["source_quote"])
+        yield ("data: " + json.dumps({
+            "type": "done", "answer": validated["answer"],
+            "source_quote": validated["source_quote"],
+        }, ensure_ascii=False) + "\n\n")
+
+    response = StreamingHttpResponse(events(), content_type="text/event-stream")
+    response["Cache-Control"] = "no-cache"
+    response["X-Accel-Buffering"] = "no"
+    return response
+
+
+@require_POST
+@authenticated
 def follow_ups(request):
     return _execute(request, "follow_ups")
 

@@ -354,6 +354,94 @@ class GroqService:
             raise GroqError("invalid_json", "The AI provider returned invalid JSON.")
         return result
 
+    def chat_stream(self, system, user, *, context=None, structured=True, max_tokens=None):
+        """Yield completion text deltas as they arrive (SSE streaming).
+
+        Same quota gating, cooldowns, and error mapping as _request/chat;
+        the caller reassembles the full text. Raises GroqError on failure
+        (including mid-stream truncation, after any yielded pieces).
+        """
+        self.verify_model(structured=structured)
+        messages = [{"role": "system", "content": system}]
+        for entry in context or []:
+            if (not isinstance(entry, dict) or entry.get("role") not in ("user", "assistant")
+                    or not isinstance(entry.get("content"), str)):
+                raise ValueError("Invalid conversation context")
+            messages.append({"role": entry["role"], "content": entry["content"]})
+        messages.append({"role": "user", "content": user})
+        payload = {"model": self.model, "messages": messages, "temperature": 0.2,
+                   "max_tokens": min(max_tokens or 1800, self._max_completion_tokens), "stream": True}
+        if structured:
+            payload["response_format"] = {"type": "json_object"}
+        try:
+            get_scheduler().before_request(
+                self.feature, est_tokens=self._estimated_tokens(payload), priority=self.priority, model=self.model,
+            )
+        except DeferredRequest as deferred:
+            raise GroqError(
+                "quota_deferred",
+                f"Waiting for Groq quota (scheduler reserve); retry in about {deferred.retry_after} seconds.",
+                429, retry_after=deferred.retry_after, rate_limit_kind=deferred.kind,
+            ) from None
+        remaining = math.ceil(self._rate_limited_until - time.monotonic())
+        if remaining > 0:
+            raise GroqError(
+                "rate_limited", f"Groq is rate limited. Please retry in about {remaining} seconds.",
+                429, retry_after=remaining, rate_limit_kind=getattr(self, "_last_rate_limit_kind", None),
+            )
+        slot = _slot_for(self.feature)
+        slot.acquire()
+        try:
+            try:
+                response = self.session.post(
+                    f"{self.base_url}/chat/completions",
+                    headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"},
+                    json=payload, timeout=(5, 120), stream=True,
+                )
+            except requests.Timeout:
+                raise GroqError("timeout", "The AI provider timed out. Please try again.", 504) from None
+            except requests.RequestException:
+                raise GroqError("network_error", "The AI provider could not be reached. Please try again.", 503) from None
+            get_scheduler().record_headers(getattr(response, "headers", {}), model=self.model)
+            if response.status_code == 429:
+                raise self._rate_error(self._retry_after(response) or 10, self._rate_limit_kind(response))
+            if not response.ok:
+                codes = {
+                    400: ("provider_rejected", "The AI provider rejected this request.", 502),
+                    401: ("invalid_api_key", "Groq authentication failed. Contact the administrator.", 503),
+                    402: ("quota_exceeded", "Groq quota is unavailable. Contact the administrator.", 503),
+                    403: ("provider_restricted", "Groq access is restricted. Contact the administrator.", 503),
+                    404: ("unsupported_model", "The configured Groq model is unavailable.", 503),
+                }
+                code, message, status = codes.get(
+                    response.status_code, ("provider_error", "The AI provider is unavailable. Please try again.", 503))
+                raise GroqError(code, message, status)
+            finish_reason = None
+            for line in response.iter_lines():
+                if not line:
+                    continue
+                text = line.decode("utf-8", "ignore") if isinstance(line, bytes) else str(line)
+                if not text.startswith("data:"):
+                    continue
+                data = text[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                    choice = chunk["choices"][0]
+                    finish_reason = choice.get("finish_reason") or finish_reason
+                    piece = choice["delta"].get("content") or ""
+                except (ValueError, KeyError, IndexError, TypeError):
+                    continue
+                if piece:
+                    yield piece
+            if finish_reason == "length":
+                raise GroqError(
+                    "response_truncated",
+                    "The AI response was too long for the configured Groq model. Try a shorter course or question.")
+        finally:
+            slot.release()
+
 
 @lru_cache(maxsize=None)
 def _service_for(feature, priority):

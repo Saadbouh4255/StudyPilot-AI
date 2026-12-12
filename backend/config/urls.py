@@ -20,6 +20,7 @@ urlpatterns = [
     path("api/weaknesses/", views.weaknesses),
     path("api/study-plan/", views.study_plan),
     path("api/tutor/", views.tutor),
+    path("api/tutor/stream/", views.tutor_stream),
     path("api/follow-ups/", views.follow_ups),
     path("api/recommendations/", views.recommendations),
     path("api/auth/csrf/", premium.csrf),

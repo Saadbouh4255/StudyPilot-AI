@@ -74,12 +74,24 @@ def assemble_analysis(parts):
             seen.add(key)
             out.append(item)
         return out
+    def dedupe_terms(items):
+        seen, out = set(), []
+        for item in items:
+            key = unicodedata.normalize("NFKC", str(item.get("term", ""))).casefold().strip()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            out.append(item)
+        return out
+
     return {
         "summary": "\n\n".join(f"Section {item['number']}: {item['summary']}" for item in sections),
         "source_quote": sections[0]["source_quote"],
         "sections": sections,
         "concepts": dedupe([item for part in parts for item in part["concepts"]]),
         "revision_notes": dedupe([item for part in parts for item in part["revision_notes"]]),
+        "key_definitions": dedupe_terms(
+            [item for part in parts for item in (part.get("key_definitions") or [])]),
     }
 
 

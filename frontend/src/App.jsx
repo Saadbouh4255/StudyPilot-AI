@@ -670,6 +670,64 @@ function TutorPanel({ course, history, run, busy, refresh, stats, lang = 'en' })
   const [vAnswers, setVAnswers] = useState({})
   const [vResult, setVResult] = useState(null)
   const messages = history.filter((message) => message.course_id === course.id).slice(0, 8).reverse()
+  const [streaming, setStreaming] = useState(false)
+  const streamTutor = async (questionText, historyPayload) => {
+    // Genuine token streaming via SSE. Returns true on validated completion,
+    // false on a handled stream error (partial discarded), null to fall back
+    // to the regular endpoint (e.g. no streaming support / mocked fetch).
+    let res
+    try {
+      const token = decodeURIComponent(
+        document.cookie.split('; ').find((c) => c.startsWith('csrftoken='))?.slice(10) || '',
+      )
+      res = await fetch('/api/tutor/stream/', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': token },
+        body: JSON.stringify({ course_id: course.id, details: questionText, history: historyPayload }),
+      })
+    } catch { return null }
+    if (!res?.ok || !res.body?.getReader) return null
+    const previous = response
+    setStreaming(true)
+    setResponse({ answer: '', source_quote: '' })
+    try {
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() || ''
+        for (const line of lines) {
+          if (!line.startsWith('data:')) continue
+          let event
+          try { event = JSON.parse(line.slice(5).trim()) } catch { continue }
+          if (event.type === 'delta') {
+            setResponse((prev) => ({ answer: (prev?.answer || '') + event.text, source_quote: prev?.source_quote || '' }))
+          } else if (event.type === 'done') {
+            setResponse({ answer: event.answer, source_quote: event.source_quote })
+            setStreaming(false)
+            await refresh()
+            return true
+          } else if (event.type === 'error') {
+            setResponse(previous)
+            setStreaming(false)
+            notify(event.message || 'Tutor request failed. Please try again.')
+            return false
+          }
+        }
+      }
+    } catch {
+      setResponse(previous)
+      setStreaming(false)
+      return null
+    }
+    setResponse(previous)
+    setStreaming(false)
+    return null
+  }
   const submit = async (event) => {
     event.preventDefault()
     if (mode === 'teach_back') {
@@ -677,12 +735,16 @@ function TutorPanel({ course, history, run, busy, refresh, stats, lang = 'en' })
       if (data) { setResponse(data); setTeachBackSession(data.session_id || teachBackSession); setQuestion(''); await refresh() }
       return
     }
-    const data = await run('/tutor/', {
-      course_id: course.id, details: question, history: messages.flatMap((item) => [
-        { role: 'user', content: item.question }, { role: 'assistant', content: item.answer },
-      ]).slice(-12),
-    })
-    if (data) { setResponse(data); setQuestion(''); await refresh() }
+    const historyPayload = messages.flatMap((item) => [
+      { role: 'user', content: item.question }, { role: 'assistant', content: item.answer },
+    ]).slice(-12)
+    const questionText = question
+    setQuestion('')
+    const streamed = await streamTutor(questionText, historyPayload)
+    if (streamed === true) return
+    if (streamed === false) { setQuestion(questionText); return }
+    const data = await run('/tutor/', { course_id: course.id, details: questionText, history: historyPayload })
+    if (data) { setResponse(data); await refresh() } else setQuestion(questionText)
   }
   const suggest = async () => {
     const data = await run('/follow-ups/', {
@@ -738,7 +800,7 @@ function TutorPanel({ course, history, run, busy, refresh, stats, lang = 'en' })
       <label className="sr-only" htmlFor="tutor-question">Ask your tutor</label>
       <input id="tutor-question" value={question} maxLength={4000} required onChange={(e) => setQuestion(e.target.value)}
         placeholder="Ask a question about this course..." />
-      <button className="button primary" type="submit" aria-label="Send question"><Send size={18} /></button>
+      <button className="button primary" type="submit" aria-label="Send question" disabled={streaming || busy}><Send size={18} /></button>
     </form>
     <button className="button outline small top-gap" onClick={suggest}>
       <Sparkles size={16} /> Suggest follow-up questions
@@ -874,7 +936,12 @@ function CourseDetail({ course, back, run, busy, refresh, history, notify, expor
     {tab === 'notes' && <section className="surface inner-card"><div className="card-heading"><div><span className="eyebrow">YOUR STUDY COMPANION</span><h3>Revision notes</h3></div>
       <button className="button outline small" onClick={() => exportPdf('notes', course.id)}><Download size={16} /> Download PDF</button></div>
       {analysis.revision_notes?.map((note, index) => <article className="note-row" key={index}>
-        <span className="note-bullet">{index + 1}</span><div><h4>{note.title}</h4><p>{note.detail}</p><small>From your course: “{note.source_quote}”</small></div></article>)}</section>}
+        <span className="note-bullet">{index + 1}</span><div><h4>{note.title}</h4><p>{note.detail}</p><small>From your course: “{note.source_quote}”</small></div></article>)}
+      {analysis.key_definitions?.length > 0 && <>
+        <div className="card-heading top-gap"><div><span className="eyebrow">SAY IT IN ONE BREATH</span><h3>Key definitions</h3></div></div>
+        {analysis.key_definitions.map((def, index) => <article className="note-row" key={index}>
+          <span className="note-bullet">{index + 1}</span><div><h4>{def.term}</h4><p>{def.definition}</p><small>From your course: “{def.source_quote}”</small></div></article>)}
+      </>}</section>}
     {tab === 'quiz' && <QuizPanel course={course} run={run} busy={busy} refresh={refresh} notify={notify} user={user} />}
     {tab === 'tutor' && <TutorPanel course={course} history={history} run={run} busy={busy} refresh={refresh} stats={stats} lang={user?.language || 'en'} />}
     {tab === 'dna' && <section className="surface inner-card">
@@ -1201,6 +1268,7 @@ function ExportPage({ courses, exportPdf, busy, user, notify }) {
         <p className="muted">Saved: {offlinePackData.saved_at ? new Date(offlinePackData.saved_at).toLocaleString() : 'Unknown'} · Pending attempts: {pendingCount}</p>
         {offlinePackData.course.analysis?.summary && <p><strong>Summary:</strong> {offlinePackData.course.analysis.summary}</p>}
         {offlinePackData.course.analysis?.revision_notes?.length > 0 && <div><strong>Revision notes</strong><ul>{offlinePackData.course.analysis.revision_notes.map((n,i)=><li key={i}><strong>{n.title}:</strong> {n.detail}</li>)}</ul></div>}
+        {offlinePackData.course.analysis?.key_definitions?.length > 0 && <div><strong>Key definitions</strong><ul>{offlinePackData.course.analysis.key_definitions.map((d,i)=><li key={i}><strong>{d.term}:</strong> {d.definition}</li>)}</ul></div>}
         {offlinePackData.course.analysis?.concepts?.length > 0 && <div><strong>Knowledge DNA concepts</strong><ul>{offlinePackData.course.analysis.concepts.map((c,i)=><li key={i}><strong>{c.title}:</strong> {c.detail}</li>)}</ul></div>}
         {offlinePackData.course.quizzes?.length > 0 && <div className="top-gap">
           <strong>Offline quizzes</strong>
