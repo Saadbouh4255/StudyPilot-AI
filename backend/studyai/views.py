@@ -14,7 +14,7 @@ from .groq import GroqError, get_service
 from .course_processing import SECTION_CHARS, course_context, course_sections
 from django.db import transaction
 from .models import (
-    Course, Quiz, QuizAttempt, TutorMessage,
+    Course, Quiz, QuizAttempt, QuizGenerationJob, TutorMessage,
     CourseConcept, ConceptRelation, LearningEvidence, ConceptMastery,
     MistakeCase, MistakeObservation, TeachBackSession, TeachBackTurn,
     ExamPlan, ExamPlanTask, OfflinePack, OfflineAttemptReceipt,
@@ -50,20 +50,99 @@ def health(request):
 
 @require_GET
 def status(request):
-    service = get_service()
-    if service.demo_mode:
+    # Report per-feature configuration (booleans only — never key values).
+    from django.conf import settings as dj_settings
+
+    from .groq import FEATURE_ENV_VARS
+
+    features = {}
+    for feature in FEATURE_ENV_VARS:
+        try:
+            features[feature] = not get_service(feature).demo_mode
+        except Exception:
+            features[feature] = False
+    model_configured = bool(str(getattr(dj_settings, "GROQ_MODEL", "") or "").strip())
+    configured_count = sum(1 for v in features.values() if v)
+    if configured_count == 0:
         mode = "demonstration"
         message = "Demonstration mode: Groq credentials are missing; AI features are unavailable."
-    elif not service.model:
+    elif not model_configured:
         mode = "configuration_error"
         message = "AI is unavailable: configure a Groq model on the server."
+    elif configured_count < len(features):
+        mode = "partial"
+        message = "Some AI features are configured; unconfigured features return a clear server error."
     else:
         mode = "live"
         message = "Groq is configured; AI requests will be checked with Groq."
     return JsonResponse({
         "mode": mode,
         "message": message,
+        "features": features,
     })
+
+
+QUIZ_DIFFICULTIES = {"easy", "medium", "hard", "mixed"}
+QUIZ_COVERAGES = {"entire_course", "concepts", "weak_points"}
+MAX_QUESTIONS = 50
+SYNC_QUIZ_LIMIT = 5  # larger requests run as background jobs with visible progress
+
+
+def _known_concept_titles(course):
+    titles = set(CourseConcept.objects.filter(course=course).values_list("title", flat=True))
+    analysis = course.analysis or {}
+    for item in analysis.get("concepts", []) if isinstance(analysis, dict) else []:
+        if isinstance(item, dict) and item.get("title"):
+            titles.add(item["title"])
+    return titles
+
+
+def _parse_quiz_config(data, kind, course, user):
+    """Validate quiz-generation options; return (count, difficulty, coverage, titles, details_suffix)."""
+    from .learning import weak_concept_titles
+
+    difficulty = data.get("difficulty", "mixed")
+    if difficulty not in QUIZ_DIFFICULTIES:
+        raise ValueError("difficulty must be easy, medium, hard, or mixed")
+    coverage = data.get("coverage", "weak_points" if kind == "corrective_practice" else "entire_course")
+    if coverage not in QUIZ_COVERAGES:
+        raise ValueError("coverage must be entire_course, concepts, or weak_points")
+    if "question_count" in data and data.get("question_count") is not None:
+        count = data["question_count"]
+        if isinstance(count, bool) or not isinstance(count, int) or count < 1 or count > MAX_QUESTIONS:
+            raise ValueError(f"question_count must be between 1 and {MAX_QUESTIONS}")
+    else:
+        count = 4 if kind == "corrective_practice" else None
+    titles = []
+    if coverage == "concepts":
+        requested = data.get("concepts")
+        if not isinstance(requested, list) or not requested or len(requested) > 20 \
+                or any(not isinstance(t, str) or not t.strip() or len(t) > 200 for t in requested):
+            raise ValueError("concepts must be a list of 1-20 concept titles")
+        known = _known_concept_titles(course)
+        titles = [t.strip() for t in requested if t.strip() in known]
+        if not titles:
+            raise ValueError("None of the selected concepts exist in this course")
+    elif coverage == "weak_points":
+        titles = weak_concept_titles(user, course)
+    suffix_parts = [f"Difficulty: {difficulty}.", f"Coverage: {coverage}."]
+    if titles:
+        suffix_parts.append("Focus concepts: " + ", ".join(titles) + ".")
+    return count, difficulty, coverage, titles, " ".join(suffix_parts)
+
+
+def _job_payload(job):
+    payload = {
+        "job_id": str(job.id), "status": job.status,
+        "requested_count": job.requested_count, "generated_count": job.generated_count,
+        "difficulty": job.difficulty, "coverage": job.coverage,
+        "progress": round((job.generated_count / job.requested_count) * 100) if job.requested_count else 0,
+        "error": job.error or None,
+    }
+    if job.status == "ready" and job.quiz_id:
+        payload["quiz_id"] = str(job.quiz_id)
+        payload["questions"] = public_questions(list(job.quiz.questions))
+    return payload
 
 
 def _execute(request, kind, course_text=None, course_title=None):
@@ -121,9 +200,31 @@ def _execute(request, kind, course_text=None, course_title=None):
             except IntegrityError:
                 course = Course.objects.get(owner=request.user, content_hash=content_hash)
             return JsonResponse(_course_progress(course), status=202)
+        shared_context = None
+        quiz_count = None
+        quiz_difficulty = "mixed"
+        quiz_coverage = "entire_course"
+        if kind != "analysis":
+            from .learning import shared_learning_context
+
+            shared_context = shared_learning_context(request.user, course) or None
+        if kind in ("quiz", "corrective_practice"):
+            quiz_count, quiz_difficulty, quiz_coverage, quiz_titles, suffix = _parse_quiz_config(
+                data, kind, course, request.user
+            )
+            details = (f"{details}\n{suffix}".strip() if details else suffix)[:3900]
+            if kind == "quiz" and quiz_count and quiz_count > SYNC_QUIZ_LIMIT:
+                job = QuizGenerationJob.objects.create(
+                    owner=request.user, course=course, requested_count=quiz_count,
+                    difficulty=quiz_difficulty, coverage=quiz_coverage, concepts=quiz_titles,
+                    details=details, language=language,
+                )
+                return JsonResponse(_job_payload(job), status=202)
         result = run_task(
             kind, course_text, language,
-            details=details, history=data.get("history"), service=get_service(),
+            details=details, history=data.get("history"), service=get_service(kind),
+            shared_context=shared_context, question_count=quiz_count,
+            difficulty=quiz_difficulty, coverage=quiz_coverage,
         )
         if kind == "analysis":
             try:
@@ -260,7 +361,7 @@ def _execute(request, kind, course_text=None, course_title=None):
             result["material_types"] = pack.selected_material_types
             result["revoked"] = pack.revoked
             result["expires_at"] = pack.expires_at.isoformat() if pack.expires_at else None
-        elif kind == "quiz":
+        elif kind in ("quiz", "corrective_practice"):
             result["quiz_id"] = str(Quiz.objects.create(course=course, questions=result["questions"]).id)
             result["questions"] = public_questions(result["questions"])
         elif kind == "tutor":
@@ -517,6 +618,32 @@ def retry_course(request, course_id):
 @authenticated
 def quiz(request):
     return _execute(request, "quiz")
+
+
+@require_POST
+@authenticated
+def corrective_practice(request):
+    return _execute(request, "corrective_practice")
+
+
+@require_GET
+@authenticated
+def quiz_job_status(request, job_id):
+    job = (
+        QuizGenerationJob.objects.filter(id=job_id)
+        .filter(Q_owner_or_course_owner(request.user))
+        .select_related("quiz")
+        .first()
+    )
+    if job is None:
+        return _error("not_found", "Quiz generation job not found.", 404)
+    return JsonResponse(_job_payload(job))
+
+
+def Q_owner_or_course_owner(user):
+    from django.db.models import Q
+
+    return Q(owner=user) | Q(course__owner=user)
 
 
 @require_POST

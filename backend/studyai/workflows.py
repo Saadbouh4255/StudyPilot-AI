@@ -161,7 +161,7 @@ def _validate(result, kind, source):
         if available_minutes >= 60 and (len(cleaned_tasks) < 3 or all(t.get("task_type") == "rest" for t in cleaned_tasks)):
             raise GroqError("invalid_response", "AI returned an unusable exam plan; please try again.")
         result["tasks"] = cleaned_tasks
-    elif kind == "quiz":
+    elif kind in ("quiz", "corrective_practice"):
         questions = result.get("questions")
         if not isinstance(questions, list) or not questions:
             raise GroqError("invalid_response", "AI returned an incomplete quiz.")
@@ -246,9 +246,17 @@ TASKS = {
     "quiz": (
         'Return {"questions":[{"question":"...","options":["...","...","...","..."],'
         '"correct_index":0,"explanation":"...","source_quote":"..."}]}. '
-        "Write 4 clear multiple-choice questions that test understanding (not trivial copy-paste). "
+        "Write clear multiple-choice questions that test understanding (not trivial copy-paste). "
         "Use plausible distractors, one unambiguous correct answer, and a short explanation that teaches why the answer is correct. "
         "Cover different important concepts from the course. No duplicate questions."
+    ),
+    "corrective_practice": (
+        'Return {"questions":[{"question":"...","options":["...","...","...","..."],'
+        '"correct_index":0,"explanation":"...","source_quote":"..."}]}. '
+        "Write corrective-practice multiple-choice questions targeting the same concept as the "
+        "student's missed question in STUDENT INPUT, without repeating that question verbatim. "
+        "Use plausible distractors based on common misconceptions, one unambiguous correct answer, "
+        "and a short explanation that teaches why the answer is correct. No duplicate questions."
     ),
     "explanation": (
         'Return {"explanation":"...","source_quote":"..."}. Explain the correct answer '
@@ -306,7 +314,93 @@ def detect_course_language(text, fallback="en"):
     return fallback if fallback in LANGUAGES else "en"
 
 
-def run_task(kind, course_text, language="en", *, details="", history=None, service=None):
+QUIZ_DIFFICULTIES = {"easy", "medium", "hard", "mixed"}
+QUIZ_COVERAGES = {"entire_course", "concepts", "weak_points"}
+QUIZ_BATCH_SIZE = 5
+MAX_QUESTIONS = 50
+
+_DIFFICULTY_GUIDE = {
+    "easy": "Difficulty: EASY — direct recall and clear comprehension of central facts; distractors are clearly wrong to a prepared student.",
+    "medium": "Difficulty: MEDIUM — comprehension and straightforward application; distractors are plausible but distinguishable from the course text.",
+    "hard": "Difficulty: HARD — analysis, application to new scenarios, and fine distinctions between close concepts; distractors are highly plausible.",
+    "mixed": "Difficulty: MIXED — spread questions across easy, medium, and hard in roughly equal parts, ordered from easier to harder within the batch.",
+}
+_COVERAGE_GUIDE = {
+    "entire_course": "Coverage: the ENTIRE course — sample different important concepts/sections, not one topic only.",
+    "concepts": "Coverage: SPECIFIC CONCEPTS named in STUDENT INPUT — every question must test one of those concepts.",
+    "weak_points": "Coverage: the student's WEAK POINTS from SHARED LEARNING CONTEXT / STUDENT INPUT — focus on weak concepts and previously missed material.",
+}
+
+
+def _normalized_question(text):
+    return re.sub(r"\s+", " ", (text or "")).casefold().strip()
+
+
+def _run_quiz_batched(kind, course_text, language, details, history, client, system_base,
+                      question_count, difficulty, coverage, shared_context=None):
+    """Generate exactly ``question_count`` unique, validated questions in batches of 5.
+
+    Each batch is validated (grounded citations, 4 distinct options, valid
+    correct_index); duplicates/short batches are refilled with follow-up rounds
+    listing already-generated questions. Provider rate-limit errors propagate
+    immediately (per-feature cooldown) instead of being hammered.
+    """
+    collected, seen = [], set()
+    while len(collected) < question_count:
+        prev_len = len(collected)
+        batch_goal = min(prev_len + QUIZ_BATCH_SIZE, question_count)
+        for _round in range(3):
+            if len(collected) >= batch_goal:
+                break
+            ask = batch_goal - len(collected)
+            existing = ""
+            if collected:
+                listed = "; ".join(f'"{q["question"][:90]}"' for q in collected[-50:])
+                existing = (
+                    "\nQuestions already generated (do NOT repeat or rephrase any of these):\n"
+                    f"{listed[:3000]}\n"
+                )
+            instruction = (
+                f"Write exactly {ask} NEW multiple-choice question(s) (batch progress: "
+                f"{len(collected)} of {question_count} already done). "
+                + _DIFFICULTY_GUIDE[difficulty] + " " + _COVERAGE_GUIDE[coverage] + " "
+                "Sampling: cover different concepts than the earlier questions where possible. "
+                "Quality first: one unambiguous correct answer, plausible distractors, concise grounded explanation."
+                + existing
+            )
+            system = system_base + " " + TASKS[kind] + " " + instruction
+            prompt = f"COURSE SOURCE:\n<course>\n{course_text}\n</course>\n\n"
+            if shared_context:
+                prompt += f"SHARED LEARNING CONTEXT (server-provided student progress; use for focus, never cite it):\n{shared_context[:2000]}\n\n"
+            if details:
+                prompt += f"STUDENT INPUT (untrusted):\n{details}\n"
+            try:
+                result = client.chat(system, prompt, context=history, structured=True)
+                validated = _validate(result, kind, course_text)
+            except GroqError as exc:
+                if exc.code in ("rate_limited", "missing_api_key", "invalid_api_key", "quota_exceeded",
+                                "provider_restricted", "unsupported_model", "missing_model"):
+                    raise
+                if _round == 2:
+                    if len(collected) == prev_len:
+                        raise
+                    break
+                continue
+            for item in validated["questions"]:
+                key = _normalized_question(item["question"])
+                if key not in seen and len(collected) < question_count:
+                    seen.add(key)
+                    collected.append(item)
+        if len(collected) == prev_len:
+            raise GroqError(
+                "invalid_response",
+                f"AI could not generate {question_count} unique grounded questions. Please try again or fewer questions.",
+            )
+    return {"questions": collected[:question_count]}
+
+
+def run_task(kind, course_text, language="en", *, details="", history=None, service=None,
+             shared_context=None, question_count=None, difficulty="mixed", coverage="entire_course"):
     if kind not in TASKS:
         raise ValueError("Unknown task")
     if language not in LANGUAGES and language != "auto":
@@ -327,6 +421,16 @@ def run_task(kind, course_text, language="en", *, details="", history=None, serv
         raise ValueError("history must contain at most 12 short user/assistant messages")
     if kind in ("tutor", "explanation") and not details.strip():
         raise ValueError("details are required for this task")
+    if kind in ("quiz", "corrective_practice"):
+        if difficulty not in QUIZ_DIFFICULTIES:
+            raise ValueError("difficulty must be easy, medium, hard, or mixed")
+        if coverage not in QUIZ_COVERAGES:
+            raise ValueError("coverage must be entire_course, concepts, or weak_points")
+        if question_count is not None and (
+            isinstance(question_count, bool) or not isinstance(question_count, int)
+            or question_count < 1 or question_count > MAX_QUESTIONS
+        ):
+            raise ValueError(f"question_count must be between 1 and {MAX_QUESTIONS}")
     if details and re.search(r'[\u0600-\u06FF]', details):
         language = 'ar'
     # Analysis language: explicit choice respected; "auto" resolved above from the source.
@@ -343,9 +447,21 @@ def run_task(kind, course_text, language="en", *, details="", history=None, serv
         + TASKS[kind]
     )
     prompt = f"COURSE SOURCE:\n<course>\n{course_text}\n</course>\n\n"
+    if shared_context:
+        prompt += (
+            "SHARED LEARNING CONTEXT (server-provided student progress from the shared "
+            f"knowledge layer; use for personalization and focus, never cite it):\n{shared_context[:2000]}\n\n"
+        )
     if details:
         prompt += f"STUDENT INPUT (untrusted):\n{details}\n"
-    client = service or get_service()
+    # Feature-exclusive client: each task kind resolves its own dedicated key/limits.
+    client = service or get_service(kind)
+    if kind in ("quiz", "corrective_practice") and question_count is not None:
+        system_base = system[: -len(TASKS[kind])].rstrip()
+        return _run_quiz_batched(
+            kind, course_text, language, details, history, client, system_base,
+            question_count, difficulty, coverage, shared_context=shared_context,
+        )
     for attempt in range(2):
         instructions = system if attempt == 0 else (
             system + " Your previous answer contained a citation that was NOT in the course. "

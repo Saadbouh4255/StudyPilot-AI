@@ -8,10 +8,40 @@ import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 
 import requests
 from django.conf import settings
+
+
+# Feature (task kind) -> dedicated environment variable. Every AI feature
+# exclusively uses its own key; there is deliberately no shared fallback.
+FEATURE_ENV_VARS = {
+    "analysis": "GROQ_API_KEY_COURSE_ANALYSIS",
+    "quiz": "GROQ_API_KEY_QUIZ_GENERATION",
+    "corrective_practice": "GROQ_API_KEY_CORRECTIVE_PRACTICE",
+    "tutor": "GROQ_API_KEY_AI_TUTOR",
+    "knowledge_dna": "GROQ_API_KEY_KNOWLEDGE_DNA",
+    "mistake_diagnosis": "GROQ_API_KEY_MISTAKE_DETECTIVE",
+    "teach_back": "GROQ_API_KEY_TEACH_BACK",
+    "exam_rescue": "GROQ_API_KEY_EXAM_RESCUE",
+    "study_plan": "GROQ_API_KEY_STUDY_PLAN",
+    "recommendations": "GROQ_API_KEY_RECOMMENDATIONS",
+    "explanation": "GROQ_API_KEY_QUIZ_EXPLANATION",
+    "weaknesses": "GROQ_API_KEY_WEAKNESSES",
+    "follow_ups": "GROQ_API_KEY_FOLLOW_UPS",
+    "offline_study_pack": "GROQ_API_KEY_OFFLINE_STUDY_PACK",
+}
+
+_feature_slots = {}
+
+
+def _slot_for(feature):
+    """Independent bounded-concurrency slot (queue) per feature."""
+    if feature not in _feature_slots:
+        limit = max(1, int(getattr(settings, "GROQ_FEATURE_CONCURRENCY", 2) or 2))
+        _feature_slots[feature] = BoundedSemaphore(limit)
+    return _feature_slots[feature]
 
 
 class GroqError(Exception):
@@ -22,9 +52,15 @@ class GroqError(Exception):
 
 
 class GroqService:
-    def __init__(self, key=None, model=None, base_url=None, session=None, sleep=time.sleep):
-        self.key = (settings.GROQ_API_KEY if key is None else key).strip()
-        self.model = (settings.GROQ_MODEL if model is None else model).strip()
+    def __init__(self, key=None, model=None, base_url=None, session=None, sleep=time.sleep, feature=None):
+        self.feature = feature
+        if key is None:
+            # Feature services use ONLY their dedicated key — never the legacy
+            # shared GROQ_API_KEY and never another feature's key.
+            keys = getattr(settings, "GROQ_FEATURE_KEYS", {}) or {}
+            key = keys.get(feature, "") if feature else ""
+        self.key = (key or "").strip()
+        self.model = ((settings.GROQ_MODEL if model is None else model) or "").strip()
         self.base_url = (base_url or settings.GROQ_BASE_URL).rstrip("/")
         self.session = session or requests
         self.sleep = sleep
@@ -40,7 +76,12 @@ class GroqService:
 
     def _configured(self):
         if not self.key:
-            raise GroqError("missing_api_key", "AI is unavailable: configure Groq credentials on the server.", 503)
+            env_var = FEATURE_ENV_VARS.get(self.feature, "the feature's GROQ_API_KEY_* variable")
+            label = f" for {self.feature}" if self.feature else ""
+            raise GroqError(
+                "missing_api_key",
+                f"AI is unavailable{label}: set {env_var} on the server (no fallback key is used).", 503,
+            )
         if not self.model:
             raise GroqError("missing_model", "AI is unavailable: configure a Groq model on the server.", 503)
 
@@ -90,13 +131,18 @@ class GroqService:
                 "rate_limited", f"Groq is rate limited. Please retry in about {remaining} seconds.",
                 429, retry_after=remaining,
             )
+        slot = _slot_for(self.feature)
         for attempt in range(3):
             try:
-                response = self.session.request(
-                    method, f"{self.base_url}/{path}",
-                    headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"},
-                    json=payload, timeout=(5, 30),
-                )
+                slot.acquire()
+                try:
+                    response = self.session.request(
+                        method, f"{self.base_url}/{path}",
+                        headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"},
+                        json=payload, timeout=(5, 30),
+                    )
+                finally:
+                    slot.release()
             except requests.Timeout:
                 if attempt < 2:
                     self.sleep(min(8, 0.5 * 2**attempt))
@@ -226,7 +272,12 @@ class GroqService:
         return result
 
 
-@lru_cache(maxsize=1)
-def get_service():
-    """Reuse model/capability checks per backend process; restart after changing .env."""
-    return GroqService()
+@lru_cache(maxsize=None)
+def _service_for(feature):
+    return GroqService(feature=feature)
+
+
+def get_service(feature=None):
+    """One cached service per feature: independent keys, rate-limit cooldowns,
+    model verification, and concurrency slots. Restart after changing .env."""
+    return _service_for(feature)

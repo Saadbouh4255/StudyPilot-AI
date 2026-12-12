@@ -7,7 +7,7 @@ from datetime import timedelta
 from django.utils import timezone
 
 from .groq import GroqError, get_service
-from .models import Course
+from .models import Course, Quiz, QuizGenerationJob
 from .premium import award
 from .workflows import MAX_COURSE_CHARS, run_task
 
@@ -39,7 +39,7 @@ def course_context(course, kind, details=""):
     if len(course.content) <= MAX_COURSE_CHARS:
         return course.content
     parts = course_sections(course.content)
-    if kind == "quiz":
+    if kind == "quiz" and not details.strip():
         index = course.quizzes.count() % len(parts)
     else:
         terms = set(re.findall(r"\w{3,}", details.casefold()))
@@ -79,7 +79,7 @@ def assemble_analysis(parts):
 def process_course(course, *, service=None):
     """Process one queued course, persisting progress after each validated section."""
     parts = course_sections(course.content, size=course.analysis_chunk_chars)
-    client = service or get_service()
+    client = service or get_service("analysis")
     for index in range(len(course.analysis_parts), len(parts)):
         try:
             result = run_task("analysis", parts[index], course.language, service=client)
@@ -110,3 +110,94 @@ def process_course(course, *, service=None):
     course.analysis_error = ""
     course.save(update_fields=["analysis", "analysis_state", "analysis_error"])
     award(course.owner, f"course:{course.id}", 20)
+
+
+def _quiz_job_details(job):
+    parts = [job.details or ""]
+    if job.concepts:
+        parts.append("Focus concepts: " + ", ".join(job.concepts))
+    if job.questions:
+        listed = "; ".join(f'"{q.get("question", "")[:80]}"' for q in job.questions[-50:])
+        parts.append(f"Do not repeat these already generated questions: {listed[:2000]}")
+    return "\n".join(p for p in parts if p).strip()[:3900]
+
+
+def _normalized(text):
+    import re as _re
+    return _re.sub(r"\s+", " ", (text or "")).casefold().strip()
+
+
+def process_quiz_job(job, *, service=None):
+    """Generate a quiz job batch-by-batch, persisting progress after each batch.
+
+    Uses ONLY the quiz-generation feature key (via run_task("quiz", ...)).
+    Rate limits reschedule ONLY this job (per-feature cooldown); other
+    features (tutor, analysis, ...) are unaffected. Resumable: questions
+    already saved on the job are kept and never regenerated.
+    """
+    from .learning import shared_learning_context
+
+    client = service or get_service("quiz")
+    job.questions = list(job.questions or [])
+    course = job.course
+    seed = " ".join(job.concepts or []) + " " + (job.details or "")
+    course_text = course_context(course, "quiz", seed)
+    shared = shared_learning_context(job.owner, course) or None
+    seen = {_normalized(q.get("question")) for q in (job.questions or [])}
+    job.status = "processing"
+    job.error = ""
+    job.save(update_fields=["status", "error", "updated_at"])
+    rounds = 0
+    while len(job.questions or []) < job.requested_count:
+        rounds += 1
+        if rounds > 12:
+            job.status = "failed"
+            job.error = "Could not generate enough unique grounded questions; please try again."
+            job.save(update_fields=["status", "error", "updated_at"])
+            return
+        batch = min(5, job.requested_count - len(job.questions or []))
+        try:
+            result = run_task(
+                "quiz", course_text, job.language or course.language or "en",
+                details=_quiz_job_details(job), service=client,
+                shared_context=shared, question_count=batch,
+                difficulty=job.difficulty or "mixed", coverage=job.coverage or "entire_course",
+            )
+        except GroqError as exc:
+            if exc.code == "rate_limited":
+                delay = exc.retry_after or 30
+                job.attempts += 1
+                job.status = "queued"
+                job.retry_at = timezone.now() + timedelta(seconds=delay)
+                job.error = f"Waiting for quiz-generation quota; retry in about {delay} seconds."
+            elif exc.code in TRANSIENT_ERRORS and job.attempts < 3:
+                job.attempts += 1
+                job.status = "queued"
+                job.retry_at = timezone.now() + timedelta(seconds=30 * job.attempts)
+                job.error = "Temporary interruption; generation will resume from saved questions."
+            else:
+                job.status = "failed"
+                job.error = str(exc)[:250]
+            job.save(update_fields=["status", "error", "retry_at", "attempts", "updated_at"])
+            return
+        added = 0
+        for item in result.get("questions", []):
+            key = _normalized(item.get("question"))
+            if key not in seen:
+                seen.add(key)
+                job.questions.append(item)
+                added += 1
+        job.questions = job.questions[: job.requested_count]
+        job.generated_count = len(job.questions)
+        job.save(update_fields=["questions", "generated_count", "updated_at"])
+        if added == 0:
+            job.status = "failed"
+            job.error = "Generation stalled: the provider returned only duplicate questions."
+            job.save(update_fields=["status", "error", "updated_at"])
+            return
+    quiz = Quiz.objects.create(course=course, questions=job.questions)
+    job.quiz = quiz
+    job.status = "ready"
+    job.generated_count = len(job.questions)
+    job.error = ""
+    job.save(update_fields=["quiz", "status", "generated_count", "error", "updated_at"])

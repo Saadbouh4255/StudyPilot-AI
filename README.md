@@ -27,11 +27,33 @@ Modifiez **`backend/.env`** (déjà présent et ignoré par Git), ou copiez
 `backend/.env.example` vers `backend/.env` si nécessaire :
 
 ```dotenv
-GROQ_API_KEY=votre-cle-privee
 GROQ_MODEL=identifiant-d-un-modele-disponible-avec-mode-json
 GROQ_BASE_URL=https://api.groq.com/openai/v1
 GROQ_MAX_COURSE_CHARS=10000
+# Dedicated key per AI feature (backend only; empty = feature unavailable,
+# no fallback to another feature's key or to a shared key):
+GROQ_API_KEY_COURSE_ANALYSIS=
+GROQ_API_KEY_QUIZ_GENERATION=
+GROQ_API_KEY_CORRECTIVE_PRACTICE=
+GROQ_API_KEY_AI_TUTOR=
+GROQ_API_KEY_KNOWLEDGE_DNA=
+GROQ_API_KEY_MISTAKE_DETECTIVE=
+GROQ_API_KEY_TEACH_BACK=
+GROQ_API_KEY_EXAM_RESCUE=
+GROQ_API_KEY_STUDY_PLAN=
+GROQ_API_KEY_RECOMMENDATIONS=
+GROQ_API_KEY_QUIZ_EXPLANATION=
+GROQ_API_KEY_WEAKNESSES=
+GROQ_API_KEY_FOLLOW_UPS=
+GROQ_API_KEY_OFFLINE_STUDY_PACK=
 ```
+
+> Chaque fonctionnalité IA utilise **exclusivement** sa propre clé : files
+> d'attente, cooldowns de rate-limit et concurrence sont indépendants par
+> fonctionnalité, sans contournement des limites Groq au niveau organisation.
+> Les connaissances restent partagées : le contexte d'apprentissage stocké en
+> base (contenu extrait, sections, concepts, maîtrise, erreurs, résultats)
+> est réutilisé par toutes les fonctionnalités, chacune avec sa propre clé.
 
 Choisissez un modèle de chat **actif dans votre catalogue Groq** et compatible
 avec `response_format: {"type":"json_object"}`. Le modèle se configure **une
@@ -101,8 +123,13 @@ renvoient une erreur claire : aucune fausse réponse n'est créée.
    - Tuteur IA pour poser des questions sur le matériel
 
 6. **Générer un quiz** - L'IA crée des questions à choix multiples basées
-   sur le contenu du cours. Les réponses sont notées côté serveur ; le
-   score XP est attribué une seule fois par quiz.
+   sur le contenu du cours. Nombre configurable (5, 10, 20, 30, 50 ou
+   personnalisé de 1 à 50), difficulté (facile/moyen/difficile/mixte) et
+   couverture (cours entier, concepts choisis, points faibles). Les lots
+   de 5 questions sont générés en arrière-plan au-delà de 5 questions,
+   avec progression visible ; les questions sont uniques, leurs réponses
+   sont notées côté serveur et le score XP est attribué une seule fois
+   par quiz.
 
 7. **Utiliser le tuteur** - Poser des questions sur le cours ; les réponses
    incluent de vrais extraits du matériel avec citations authentiques.
@@ -176,7 +203,7 @@ npm run build   # ✓ Build réussi
 
 # Backend
 cd backend
-.venv/bin/python manage.py test    # ✓ 57/57 tests passent
+.venv/bin/python manage.py test    # ✓ 71/71 tests passent (dont clés par fonctionnalité, génération de quiz par lots et contexte partagé)
 .venv/bin/python manage.py check   # ✓ Aucune erreur
 DJANGO_DEBUG=false DJANGO_SECRET_KEY='<secret-long>' DJANGO_ALLOWED_HOSTS=localhost DJANGO_SESSION_COOKIE_SECURE=true DJANGO_CSRF_COOKIE_SECURE=true DJANGO_SECURE_SSL_REDIRECT=true DJANGO_SECURE_HSTS_SECONDS=3600 DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS=true DJANGO_SECURE_HSTS_PRELOAD=true .venv/bin/python manage.py check --deploy  # ✓ Vérifications déploiement (avec variables prod)
 ```

@@ -565,6 +565,38 @@ class QuizAttempt(models.Model):
         constraints = [models.UniqueConstraint(fields=["quiz", "user"], name="one_attempt_per_student_quiz")]
 
 
+class QuizGenerationJob(models.Model):
+    """Background, batched quiz generation with visible progress.
+
+    Generated questions are appended batch by batch (persisted after each
+    validated batch) so progress is resumable and other features keep running.
+    On completion exactly ``requested_count`` unique questions become a Quiz.
+    """
+
+    STATUSES = (
+        ("queued", "Queued"), ("processing", "Processing"),
+        ("ready", "Ready"), ("failed", "Failed"),
+    )
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="quiz_generation_jobs")
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="quiz_generation_jobs")
+    status = models.CharField(max_length=16, choices=STATUSES, default="queued")
+    requested_count = models.PositiveSmallIntegerField()
+    generated_count = models.PositiveSmallIntegerField(default=0)
+    difficulty = models.CharField(max_length=16, default="mixed")
+    coverage = models.CharField(max_length=24, default="entire_course")
+    concepts = models.JSONField(default=list, blank=True)
+    details = models.TextField(blank=True, default="")
+    language = models.CharField(max_length=8, default="en")
+    questions = models.JSONField(default=list, blank=True)
+    quiz = models.OneToOneField(Quiz, on_delete=models.SET_NULL, null=True, blank=True, related_name="generation_job")
+    error = models.TextField(blank=True, default="")
+    retry_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
 class TutorMessage(models.Model):
     course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="messages")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)

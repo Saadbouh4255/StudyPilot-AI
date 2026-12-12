@@ -5,8 +5,8 @@ import time
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from studyai.course_processing import process_course
-from studyai.models import Course
+from studyai.course_processing import process_course, process_quiz_job
+from studyai.models import Course, QuizGenerationJob
 
 
 class Command(BaseCommand):
@@ -18,6 +18,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         # Only one worker should run against this SQLite database.
         Course.objects.filter(analysis_state="processing").update(analysis_state="queued")
+        QuizGenerationJob.objects.filter(status="processing").update(status="queued")
         while True:
             candidate = Course.objects.filter(
                 analysis_state="queued", analysis_retry_at__lte=timezone.now(),
@@ -31,7 +32,28 @@ class Command(BaseCommand):
                     process_course(candidate)
                 if options["once"]:
                     return
+                continue
+            # Quiz generation runs on its own feature key/cooldown (quiz service),
+            # independently of course analysis above.
+            job = QuizGenerationJob.objects.filter(
+                status="queued",
+            ).filter(
+                models_retry_ready(),
+            ).order_by("created_at").first()
+            if job:
+                claimed = QuizGenerationJob.objects.filter(pk=job.pk, status="queued").update(status="processing")
+                if claimed:
+                    job.refresh_from_db()
+                    process_quiz_job(job)
+                if options["once"]:
+                    return
             else:
                 if options["once"]:
                     return
                 time.sleep(3)
+
+
+def models_retry_ready():
+    from django.db.models import Q
+
+    return Q(retry_at__isnull=True) | Q(retry_at__lte=timezone.now())

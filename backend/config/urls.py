@@ -10,6 +10,8 @@ urlpatterns = [
     path("api/courses/<uuid:course_id>/status/", views.course_progress),
     path("api/courses/<uuid:course_id>/retry/", views.retry_course),
     path("api/quiz/generate/", views.quiz),
+    path("api/quiz/generate/<uuid:job_id>/status/", views.quiz_job_status),
+    path("api/quiz/corrective/", views.corrective_practice),
     path("api/quiz/explain/", views.explain),
     path("api/weaknesses/", views.weaknesses),
     path("api/study-plan/", views.study_plan),

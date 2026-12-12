@@ -461,15 +461,51 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
   const active = generated || stored
   const questions = result?.questions || active?.questions || []
   const answeredCount = questions.filter((_, i) => answers[i] !== undefined).length
+  const [countPreset, setCountPreset] = useState('10')
+  const [customCount, setCustomCount] = useState('10')
+  const [difficulty, setDifficulty] = useState('mixed')
+  const [coverage, setCoverage] = useState('entire_course')
+  const [selectedConcepts, setSelectedConcepts] = useState([])
+  const [jobProgress, setJobProgress] = useState(null)
+  const conceptTitles = [...new Set([
+    ...(course.analysis?.concepts || []).map((c) => c.title).filter(Boolean),
+    ...(course.concepts || []).map((c) => (typeof c === 'string' ? c : c.title)).filter(Boolean),
+  ])]
+  const requestedCount = countPreset === 'custom'
+    ? Math.min(50, Math.max(1, Number.parseInt(customCount, 10) || 0))
+    : Number.parseInt(countPreset, 10)
   const applyGenerated = async (data) => {
     if (data) { setGenerated(data); setQuizId(data.quiz_id); setResult(null); setAnswers({}); setMistakes({}); await refresh() }
   }
+  const pollJob = async (jobId, total) => {
+    for (let attempt = 0; attempt < 300; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+      let status
+      try { status = await api(`/quiz/generate/${jobId}/status/`) } catch { continue }
+      setJobProgress({ generated: status.generated_count || 0, total: status.requested_count || total, status: status.status })
+      if (status.status === 'ready') { setJobProgress(null); return status }
+      if (status.status === 'failed') { setJobProgress(null); notify(status.error || 'Quiz generation failed. Please try again.'); return null }
+    }
+    setJobProgress(null); notify('Quiz generation is taking longer than expected — check back shortly.')
+    return null
+  }
   const generate = async () => {
-    const data = await run('/quiz/generate/', { course_id: course.id })
+    if (countPreset === 'custom' && (!Number.parseInt(customCount, 10) || requestedCount < 1)) { notify('Enter a custom question count between 1 and 50.'); return }
+    if (coverage === 'concepts' && !selectedConcepts.length) { notify('Select at least one concept, or choose a different coverage.'); return }
+    const data = await run('/quiz/generate/', {
+      course_id: course.id, question_count: requestedCount, difficulty, coverage,
+      ...(coverage === 'concepts' ? { concepts: selectedConcepts } : {}),
+    })
+    if (data?.job_id) {
+      setJobProgress({ generated: data.generated_count || 0, total: data.requested_count || requestedCount, status: data.status || 'queued' })
+      const ready = await pollJob(data.job_id, requestedCount)
+      if (ready) await applyGenerated(ready)
+      return
+    }
     await applyGenerated(data)
   }
   const generateCorrective = async (question) => {
-    const data = await run('/quiz/generate/', { course_id: course.id, details: `Corrective practice: create questions that address the same concept as this missed question, without repeating it verbatim. Missed question: ${question.question} Correct answer: ${question.options?.[question.correct_index] || ''}` })
+    const data = await run('/quiz/corrective/', { course_id: course.id, question_count: 4, difficulty: 'mixed', coverage: 'weak_points', details: `Corrective practice: create questions that address the same concept as this missed question, without repeating it verbatim. Missed question: ${question.question} Correct answer: ${question.options?.[question.correct_index] || ''}` })
     if (data) { await applyGenerated(data); notify('Corrective practice quiz ready — focused on the concept you missed.') }
   }
   useEffect(() => {
@@ -502,7 +538,35 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
     <section className="surface inner-card">
     <div className="card-heading"><div><span className="eyebrow">PRACTICE MAKES PROGRESS</span><h3>Test your knowledge</h3></div><FileQuestion size={23} className="accent-icon" /></div>
     <p className="muted">Questions are generated from this course, never from thin air.</p>
-    <button className="button outline" type="button" onClick={generate} disabled={busy}><Plus size={17} /> Generate a new quiz</button>
+    <div className="field"><label htmlFor="quiz-count">Number of questions</label>
+      <select id="quiz-count" value={countPreset} onChange={(e) => setCountPreset(e.target.value)}>
+        {[5, 10, 20, 30, 50].map((n) => <option key={n} value={n}>{n} questions</option>)}
+        <option value="custom">Custom number…</option>
+      </select></div>
+    {countPreset === 'custom' && <div className="field"><label htmlFor="quiz-custom-count">Custom question count (1–50)</label>
+      <input id="quiz-custom-count" type="number" min="1" max="50" value={customCount} onChange={(e) => setCustomCount(e.target.value)} /></div>}
+    <div className="field"><label htmlFor="quiz-difficulty">Difficulty</label>
+      <select id="quiz-difficulty" value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
+        <option value="easy">Easy</option><option value="medium">Medium</option>
+        <option value="hard">Hard</option><option value="mixed">Mixed</option>
+      </select></div>
+    <div className="field"><label htmlFor="quiz-coverage">Coverage</label>
+      <select id="quiz-coverage" value={coverage} onChange={(e) => setCoverage(e.target.value)}>
+        <option value="entire_course">Entire course</option>
+        <option value="concepts">Specific concepts</option>
+        <option value="weak_points">My weak points</option>
+      </select></div>
+    {coverage === 'concepts' && <div className="field"><span>Concepts to cover</span>
+      {conceptTitles.length ? conceptTitles.map((title) => (
+        <label key={title} className="option"><input type="checkbox" checked={selectedConcepts.includes(title)}
+          onChange={(e) => setSelectedConcepts((old) => e.target.checked ? [...old, title] : old.filter((t) => t !== title))} />
+          <span className="option-text">{title}</span></label>
+      )) : <p className="muted">No concepts are available yet — generate Knowledge DNA first, or choose another coverage.</p>}</div>}
+    {jobProgress && <div className="field" aria-live="polite">
+      <span>Generating {jobProgress.total} questions… {jobProgress.generated} of {jobProgress.total} ready. Other features stay available while this runs in the background.</span>
+      <span className="rail-bar quiz-progress-bar" role="progressbar" aria-label="Quiz generation progress" aria-valuemin={0} aria-valuemax={jobProgress.total} aria-valuenow={jobProgress.generated}>
+        <span style={{ width: `${jobProgress.total ? Math.round((jobProgress.generated / jobProgress.total) * 100) : 0}%` }} /></span></div>}
+    <button className="button outline" type="button" onClick={generate} disabled={busy || !!jobProgress}><Plus size={17} /> Generate a new quiz</button>
     {course.quizzes.length > 1 && <div className="field top-gap"><label htmlFor="quiz-select">Previous quizzes</label>
       <select id="quiz-select" value={quizId || stored?.id || ''} onChange={(e) => {
         setQuizId(e.target.value); setGenerated(null); setResult(null); setAnswers({})

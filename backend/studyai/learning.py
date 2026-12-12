@@ -179,6 +179,73 @@ def record_quiz_evidence(*, user, quiz, attempt, answers: list[int], questions: 
     return {"created_evidence": created_count, "affected_concepts": len(seen)}
 
 
+def weak_concept_titles(user, course) -> list[str]:
+    """Titles of the student's weakest concepts in this course (shared knowledge layer)."""
+    rows = (
+        ConceptMastery.objects.filter(user=user, concept__course=course)
+        .select_related("concept")
+        .order_by("category", "observed_correct", "evidence_count")
+    )
+    # Weakest evidence first: needs_practice, then limited with some evidence.
+    rank = {"needs_practice": 0, "limited": 1, "developing": 2}
+    weak = [r for r in rows if r.category in ("needs_practice", "limited") and r.evidence_count > 0]
+    weak.sort(key=lambda r: (rank.get(r.category, 3), r.observed_correct, r.evidence_count))
+    titles, seen = [], set()
+    for row in weak:
+        if row.concept.title not in seen:
+            seen.add(row.concept.title)
+            titles.append(row.concept.title)
+    return titles[:20]
+
+
+def shared_learning_context(user, course) -> str:
+    """Compact, server-built summary of everything already known about this
+    student in this course (concepts, mastery, recent quiz scores, mistakes).
+
+    Every AI feature receives this shared context (via its own dedicated key)
+    so outputs build on prior work instead of re-deriving it. Returns "" when
+    nothing is known yet. Never contains credentials or other users' data:
+    every query is scoped to ``user`` and ``course`` (course already owner-checked).
+    """
+    from .models import MistakeCase, QuizAttempt
+
+    lines = []
+    mastery_rows = mastery_for_course(user, course)
+    known = [r for r in mastery_rows if r["mastery"]["evidence_count"] > 0 or r["mastery"]["category"] != "unassessed"]
+    if mastery_rows:
+        parts = []
+        for row in mastery_rows[:14]:
+            m = row["mastery"]
+            parts.append(
+                f"{row['title']} (mastery: {m['category']}, evidence: {m['evidence_count']}, "
+                f"correct: {m['observed_correct']})"
+            )
+        lines.append("Course concepts and mastery: " + "; ".join(parts))
+    weak = weak_concept_titles(user, course)
+    if weak:
+        lines.append("Weak points to focus on: " + ", ".join(weak))
+    attempts = (
+        QuizAttempt.objects.filter(user=user, quiz__course=course)
+        .order_by("-completed_at")[:3]
+    )
+    scores = [f"{a.correct}/{a.total}" for a in attempts if a.total]
+    if scores:
+        lines.append("Recent quiz scores (latest first): " + ", ".join(scores))
+    from django.db.models import Q
+
+    mistakes = (
+        MistakeCase.objects.filter(user=user)
+        .filter(Q(concept__course=course) | Q(originating_attempt__quiz__course=course))
+        .order_by("-observed_at")[:3]
+    )
+    hyps = [(m.hypothesis or "").strip()[:140] for m in mistakes if (m.hypothesis or "").strip()]
+    if hyps:
+        lines.append("Recent diagnosed misconceptions (hypotheses): " + " | ".join(hyps))
+    if not lines:
+        return ""
+    return "\n".join(lines)[:1800]
+
+
 def mastery_for_course(user, course) -> list[dict]:
     rows = []
     for concept in CourseConcept.objects.filter(course=course).order_by("title"):

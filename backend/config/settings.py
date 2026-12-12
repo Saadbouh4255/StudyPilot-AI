@@ -21,7 +21,27 @@ MIDDLEWARE = [
 ROOT_URLCONF = "config.urls"
 DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}}
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")  # legacy shared key; feature services never fall back to it
+# Dedicated Groq key per AI functionality (feature/task kind -> env value).
+# Each feature exclusively uses its own key; empty means that feature is unavailable.
+GROQ_FEATURE_KEYS = {
+    "analysis": os.getenv("GROQ_API_KEY_COURSE_ANALYSIS", ""),
+    "quiz": os.getenv("GROQ_API_KEY_QUIZ_GENERATION", ""),
+    "corrective_practice": os.getenv("GROQ_API_KEY_CORRECTIVE_PRACTICE", ""),
+    "tutor": os.getenv("GROQ_API_KEY_AI_TUTOR", ""),
+    "knowledge_dna": os.getenv("GROQ_API_KEY_KNOWLEDGE_DNA", ""),
+    "mistake_diagnosis": os.getenv("GROQ_API_KEY_MISTAKE_DETECTIVE", ""),
+    "teach_back": os.getenv("GROQ_API_KEY_TEACH_BACK", ""),
+    "exam_rescue": os.getenv("GROQ_API_KEY_EXAM_RESCUE", ""),
+    "study_plan": os.getenv("GROQ_API_KEY_STUDY_PLAN", ""),
+    "recommendations": os.getenv("GROQ_API_KEY_RECOMMENDATIONS", ""),
+    "explanation": os.getenv("GROQ_API_KEY_QUIZ_EXPLANATION", ""),
+    "weaknesses": os.getenv("GROQ_API_KEY_WEAKNESSES", ""),
+    "follow_ups": os.getenv("GROQ_API_KEY_FOLLOW_UPS", ""),
+    "offline_study_pack": os.getenv("GROQ_API_KEY_OFFLINE_STUDY_PACK", ""),
+}
+# Max concurrent provider requests per feature (independent queues per feature).
+GROQ_FEATURE_CONCURRENCY = max(1, int(os.getenv("GROQ_FEATURE_CONCURRENCY", "2")))
 GROQ_MODEL = os.getenv("GROQ_MODEL", "")
 GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
 CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in os.getenv(
