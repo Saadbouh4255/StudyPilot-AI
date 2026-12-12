@@ -88,7 +88,7 @@ describe('StudyPilot interface', () => {
       mode: 'demonstration', message: 'Demonstration mode: Groq credentials are missing.',
     }) })
     render(<App />)
-    expect(await screen.findByText('Demonstration mode: Groq credentials are missing.')).toHaveAttribute('role', 'status')
+    expect(await screen.findByText(/Preview mode/)).toHaveAttribute('role', 'status')
   })
 
   it('submits quiz answers before revealing the explanation and score', async () => {
@@ -213,7 +213,7 @@ describe('StudyPilot interface', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Paste text' }))
     fireEvent.change(screen.getByLabelText('Course content'), { target: { value: 'A course about gravity.' } })
     fireEvent.click(screen.getByRole('button', { name: /Analyze course/i }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('47 seconds')
+    expect(await screen.findByRole('alert')).toHaveTextContent(/helping a lot of students right now/i)
     expect(screen.queryByRole('heading', { name: 'A course about gravity.' })).not.toBeInTheDocument()
   })
 
@@ -225,7 +225,7 @@ describe('StudyPilot interface', () => {
     const input = screen.getByLabelText('Course content')
     fireEvent.change(input, { target: { value: 'A'.repeat(10001) } })
     expect(input).toHaveValue('A'.repeat(10001))
-    expect(screen.getByText(/processed section by section without truncation/i)).toBeInTheDocument()
+    expect(screen.getByText(/prepared in full — nothing is cut off/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Analyze course/i })).toBeEnabled()
   })
 
@@ -249,7 +249,7 @@ describe('StudyPilot interface', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Paste text' }))
     fireEvent.change(screen.getByLabelText('Course content'), { target: { value: 'A'.repeat(12000) } })
     fireEvent.click(screen.getByRole('button', { name: /Analyze course/i }))
-    expect(await screen.findByText('1 / 4 sections analyzed')).toBeInTheDocument()
+    expect(await screen.findByText(/25%/)).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'Course analysis progress' })).toHaveAttribute('aria-valuenow', '1')
     expect(screen.queryByText(/You earned 20 XP/i)).not.toBeInTheDocument()
   })
@@ -271,9 +271,9 @@ describe('StudyPilot interface', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
     fireEvent.click(screen.getByRole('button', { name: /Long document/i }))
-    expect(screen.getByText('2 / 4 sections analyzed')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Retry from saved progress/i }))
-    expect(await screen.findByText(/Resuming analysis from the last saved section/i)).toBeInTheDocument()
+    expect(screen.getByText(/couldn't prepare this course yet/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Continue preparing/i }))
+    expect(await screen.findByText(/Picking up where we left off/i)).toBeInTheDocument()
     expect(api).toHaveBeenCalledWith('/courses/long-1/retry/', { method: 'POST' })
   })
 })

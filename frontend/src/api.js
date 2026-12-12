@@ -21,10 +21,10 @@ export async function api(path, { method = 'GET', body, ...options } = {}) {
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
-    const msg = data.error?.message || `Request failed (${response.status}).`
-    const retry = data.error?.retry_after
-    if (response.status === 429 && retry && !/retry in/i.test(msg)) throw new Error(`${msg} Please retry in about ${Math.ceil(retry)}s.`)
-    throw new Error(msg)
+    const msg = data.error?.message || 'Something went wrong. Please try again.'
+    const err = new Error(msg)
+    if (data.error?.retry_after != null) err.retryAfter = data.error.retry_after
+    throw err
   }
   return data
 }

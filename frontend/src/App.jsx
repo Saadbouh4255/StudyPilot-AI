@@ -20,6 +20,127 @@ const words = {
     plan: 'خطة الدراسة', exports: 'مركز التصدير', preferences: 'التفضيلات', welcome: 'مرحبًا بعودتك', signout: 'تسجيل الخروج',
     dna: 'خريطة المعرفة', mistakes: 'محقق الأخطاء', teachback: 'علّم الذكاء الاصطناعي', examrescue: 'إنقاذ الامتحان', offlinepack: 'حزمة دون اتصال', tools: 'الأدوات' },
 }
+// Student-facing copy for loading / waiting / error states, fully localized.
+// Technical details (provider names, quotas, retries, endpoints) stay in
+// backend logs only; studentText() maps any raw server message to friendly copy.
+const STR = {
+  en: {
+    busyAssistant: 'Our study assistant is helping a lot of students right now. Please give it a moment and try again — your work is safe.',
+    genericError: "Something didn't go as planned. Please try again in a moment.",
+    connectionError: "We couldn't reach the server. Please check your connection and try again.",
+    unavailable: 'This study tool is temporarily unavailable. Please try again later.',
+    previewBanner: "Preview mode — AI study tools aren't available right now, but you can explore the interface.",
+    chooseCount: 'Please choose between 1 and 50 questions.',
+    chooseConcept: 'Please select at least one concept from your course.',
+    analysisReading: 'Reading your course…',
+    analysisFinding: 'Finding the key ideas…',
+    analysisPreparing: 'Preparing your revision materials…',
+    analysisReady: 'Your course is ready soon…',
+    analysisWaiting: 'This page updates automatically — you can leave and come back anytime.',
+    analysisFailedTitle: "We couldn't prepare this course yet",
+    analysisFailedBody: "Your course is saved. Please try again — we'll pick up where we left off.",
+    retryPrepare: 'Continue preparing',
+    preparingCourse: 'Preparing your course',
+    needsAttention: 'Needs a little attention',
+    quizPreparing: 'Preparing your questions in the background…',
+    quizWaiting: 'This can take a little while for large quizzes. You can keep studying in other sections meanwhile.',
+    quizFailed: "We couldn't finish preparing those questions. Your saved progress is kept — you can resume below.",
+    quizCount: 'Number of questions', difficulty: 'Difficulty', coverage: 'Coverage',
+    entireCourse: 'Entire course', specificConcepts: 'Specific concepts', weakPoints: 'My weak points',
+    easy: 'Easy', medium: 'Medium', hard: 'Hard', mixed: 'Mixed',
+    generateQuiz: 'Generate a new quiz', cancelGeneration: 'Cancel generation', resumeGeneration: 'Resume generation',
+    resumeSaved: 'Generation stopped. Your saved questions are kept.',
+    dnaLoading: 'Mapping your concepts…',
+    tutorThinking: 'Your tutor is thinking…',
+    tutorPlaceholder: 'Ask a question about this course...', tutorAskLabel: 'Ask your tutor',
+    savedOnDevice: 'saved on this device',
+  },
+  fr: {
+    busyAssistant: "Notre assistant d'étude est très sollicité en ce moment. Veuillez patienter un instant puis réessayer — votre travail est en sécurité.",
+    genericError: "Quelque chose n'a pas fonctionné comme prévu. Veuillez réessayer dans un instant.",
+    connectionError: 'Impossible de joindre le serveur. Vérifiez votre connexion puis réessayez.',
+    unavailable: "Cet outil d'étude est temporairement indisponible. Veuillez réessayer plus tard.",
+    previewBanner: "Mode aperçu — les outils d'étude IA ne sont pas disponibles pour le moment, mais vous pouvez explorer l'interface.",
+    chooseCount: 'Veuillez choisir entre 1 et 50 questions.',
+    chooseConcept: 'Veuillez sélectionner au moins un concept de votre cours.',
+    analysisReading: 'Lecture de votre cours…',
+    analysisFinding: 'Recherche des idées clés…',
+    analysisPreparing: 'Préparation de vos supports de révision…',
+    analysisReady: 'Votre cours sera bientôt prêt…',
+    analysisWaiting: 'Cette page se met à jour automatiquement — vous pouvez la quitter et revenir à tout moment.',
+    analysisFailedTitle: "Nous n'avons pas encore pu préparer ce cours",
+    analysisFailedBody: 'Votre cours est enregistré. Veuillez réessayer — nous continuerons là où nous étions.',
+    retryPrepare: 'Continuer la préparation',
+    preparingCourse: 'Préparation de votre cours',
+    needsAttention: 'Demande un peu d\u2019attention',
+    quizPreparing: 'Préparation de vos questions en arrière-plan…',
+    quizWaiting: 'Cela peut prendre un moment pour les grands quiz. Vous pouvez continuer à étudier dans d\u2019autres sections.',
+    quizFailed: "Nous n'avons pas pu terminer la préparation de ces questions. Votre progression est conservée — vous pouvez reprendre ci-dessous.",
+    quizCount: 'Nombre de questions', difficulty: 'Difficulté', coverage: 'Couverture',
+    entireCourse: 'Cours entier', specificConcepts: 'Concepts spécifiques', weakPoints: 'Mes points faibles',
+    easy: 'Facile', medium: 'Moyen', hard: 'Difficile', mixed: 'Mixte',
+    generateQuiz: 'Générer un nouveau quiz', cancelGeneration: 'Annuler la génération', resumeGeneration: 'Reprendre la génération',
+    resumeSaved: 'La génération s\u2019est arrêtée. Vos questions enregistrées sont conservées.',
+    dnaLoading: 'Cartographie de vos concepts…',
+    tutorThinking: 'Votre tuteur réfléchit…',
+    tutorPlaceholder: 'Posez une question sur ce cours...', tutorAskLabel: 'Demandez à votre tuteur',
+    savedOnDevice: 'enregistré sur cet appareil',
+  },
+  ar: {
+    busyAssistant: 'مساعد الدراسة منشغل مع طلاب كثيرين الآن. يرجى الانتظار قليلاً ثم المحاولة مجدداً — عملك محفوظ بأمان.',
+    genericError: 'حدث خطأ غير متوقع. يرجى المحاولة مجدداً بعد قليل.',
+    connectionError: 'تعذر الاتصال بالخادم. يرجى التحقق من اتصالك ثم المحاولة مجدداً.',
+    unavailable: 'أداة الدراسة هذه غير متاحة مؤقتاً. يرجى المحاولة لاحقاً.',
+    previewBanner: 'وضع المعاينة — أدوات الدراسة بالذكاء الاصطناعي غير متاحة حالياً، لكن يمكنك استكشاف الواجهة.',
+    chooseCount: 'يرجى اختيار ما بين سؤال واحد و٥٠ سؤالاً.',
+    chooseConcept: 'يرجى اختيار مفهوم واحد على الأقل من مقررك.',
+    analysisReading: 'جارٍ قراءة المقرر…',
+    analysisFinding: 'جارٍ إيجاد الأفكار الرئيسية…',
+    analysisPreparing: 'جارٍ تجهيز مواد المراجعة…',
+    analysisReady: 'مقررك سيكون جاهزاً قريباً…',
+    analysisWaiting: 'تتحدث هذه الصفحة تلقائياً — يمكنك المغادرة والعودة في أي وقت.',
+    analysisFailedTitle: 'لم نتمكن بعد من تجهيز هذا المقرر',
+    analysisFailedBody: 'مقررك محفوظ. يرجى المحاولة مجدداً — سنكمل من حيث توقفنا.',
+    retryPrepare: 'متابعة التجهيز',
+    preparingCourse: 'جارٍ تجهيز مقررك',
+    needsAttention: 'يحتاج إلى انتباه بسيط',
+    quizPreparing: 'جارٍ تجهيز أسئلتك في الخلفية…',
+    quizWaiting: 'قد يستغرق ذلك وقتاً قصيراً للاختبارات الكبيرة. يمكنك مواصلة الدراسة في أقسام أخرى.',
+    quizFailed: 'تعذر إكمال تجهيز الأسئلة. تقدمك محفوظ — يمكنك المتابعة أدناه.',
+    quizCount: 'عدد الأسئلة', difficulty: 'الصعوبة', coverage: 'التغطية',
+    entireCourse: 'المقرر كاملاً', specificConcepts: 'مفاهيم محددة', weakPoints: 'نقاط ضعفي',
+    easy: 'سهل', medium: 'متوسط', hard: 'صعب', mixed: 'مختلط',
+    generateQuiz: 'إنشاء اختبار جديد', cancelGeneration: 'إلغاء الإنشاء', resumeGeneration: 'استئناف الإنشاء',
+    resumeSaved: 'توقف الإنشاء. أسئلتك المحفوظة محفوظة.',
+    dnaLoading: 'جارٍ رسم خريطة المفاهيم…',
+    tutorThinking: 'المدرّس يفكر…',
+    tutorPlaceholder: 'اسأل سؤالاً حول هذا المقرر...', tutorAskLabel: 'اسأل مدرّسك',
+    savedOnDevice: 'محفوظ على هذا الجهاز',
+  },
+}
+const uiText = (lang) => STR[lang] || STR.en
+
+// Map any raw (possibly technical) server message to friendly student copy.
+function studentText(raw, lang = 'en') {
+  if (!raw || typeof raw !== 'string') return raw
+  const s = uiText(lang)
+  if (/question_count|between 1 and 50/i.test(raw)) return s.chooseCount
+  if (/concepts must|valid course_id|selected concepts/i.test(raw)) return s.chooseConcept
+  if (/rate.?limit|quota|429|too many requests|busy/i.test(raw)) return s.busyAssistant
+  if (/timeout|timed out|network|reach the server|could not be reached|failed to fetch|connection/i.test(raw)) return s.connectionError
+  if (/groq|api key|credential|authentication failed|unsupported.*model|model.*unavailable|configure.*server|provider|missing_api_key|demo|demonstration/i.test(raw)) return s.unavailable
+  if (/\b\d{3}\b|https?:|endpoint|\btokens?\b|chunk|worker|process_ai_jobs|scheduler/i.test(raw)) return s.genericError
+  return raw
+}
+
+function AiDots({ label }) {
+  return <span className="ai-dots" role="status" aria-label={label || 'Loading'}><span /><span /><span /></span>
+}
+
+function SkeletonLines({ count = 3 }) {
+  return <div className="skeleton-wrap" aria-hidden="true">{Array.from({ length: count }, (_, i) => <div className="skeleton-line" key={i} style={{ width: `${92 - i * 14}%` }} />)}</div>
+}
+
 const subjects = ['Mathematics', 'Science', 'History', 'Languages', 'Technology', 'Business', 'Arts', 'Other']
 const navigation = [
   { id: 'dashboard', icon: LayoutDashboard, label: 'dashboard' },
@@ -429,7 +550,7 @@ function CourseList({ courses, open, onUpload, busy, autofocus }) {
             aria-describedby="course-text-limit" value={text} onChange={(e) => setText(e.target.value)}
             placeholder="Paste your course notes or lecture content here..." />
             <small id="course-text-limit" className={text.length > 1000000 ? 'text-warning' : 'muted'}>
-              {text.length.toLocaleString()} characters. Long courses are processed section by section without truncation.
+              {text.length.toLocaleString()} characters. Long courses are prepared in full — nothing is cut off.
             </small></>}
         <button className="button primary" disabled={mode === 'text' && text.length > 1000000} type="submit">
           Analyze course <Sparkles size={17} /></button>
@@ -441,7 +562,9 @@ function CourseList({ courses, open, onUpload, busy, autofocus }) {
         <span className="library-icon"><FileText size={25} /></span>
         <span className="library-body"><strong>{course.title}</strong><small>{
           course.status && course.status !== 'ready'
-            ? `${course.status === 'failed' ? 'Needs attention' : 'Analyzing'} · ${course.progress}/${course.total} sections`
+            ? course.status === 'failed'
+              ? uiText(document.documentElement.lang || 'en').needsAttention
+              : `${uiText(document.documentElement.lang || 'en').preparingCourse} · ${Math.round((course.progress || 0) / Math.max(course.total || 1, 1) * 100)}%`
             : `${course.analysis?.summary?.slice(0, 150) || 'Explore your course'}...`
         }</small>
           <span className="library-meta">{course.quizzes.length} {course.quizzes.length === 1 ? 'quiz' : 'quizzes'} · {new Date(course.created_at).toLocaleDateString()}</span></span>
@@ -472,6 +595,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
     ...(course.analysis?.concepts || []).map((c) => c.title).filter(Boolean),
     ...(course.concepts || []).map((c) => (typeof c === 'string' ? c : c.title)).filter(Boolean),
   ])]
+  const s = uiText(user?.language || 'en')
   const requestedCount = countPreset === 'custom'
     ? Math.min(50, Math.max(1, Number.parseInt(customCount, 10) || 0))
     : Number.parseInt(countPreset, 10)
@@ -492,7 +616,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
       if (status.status === 'failed' || status.status === 'cancelled') {
         setJobProgress(null)
         if (status.resumable) setResumableJob({ id: jobId, generated: status.generated_count || 0, total: status.requested_count || total })
-        if (status.status === 'failed') notify(status.error || 'Quiz generation failed. Please try again.')
+        if (status.status === 'failed') notify(s.quizFailed)
         return null
       }
     }
@@ -514,8 +638,8 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
     }
   }
   const generate = async () => {
-    if (countPreset === 'custom' && (!Number.parseInt(customCount, 10) || requestedCount < 1)) { notify('Enter a custom question count between 1 and 50.'); return }
-    if (coverage === 'concepts' && !selectedConcepts.length) { notify('Select at least one concept, or choose a different coverage.'); return }
+    if (countPreset === 'custom' && (!Number.parseInt(customCount, 10) || requestedCount < 1)) { notify(s.chooseCount); return }
+    if (coverage === 'concepts' && !selectedConcepts.length) { notify(s.chooseConcept); return }
     const data = await run('/quiz/generate/', {
       course_id: course.id, question_count: requestedCount, difficulty, coverage,
       ...(coverage === 'concepts' ? { concepts: selectedConcepts } : {}),
@@ -569,23 +693,23 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
     <section className="surface inner-card">
     <div className="card-heading"><div><span className="eyebrow">PRACTICE MAKES PROGRESS</span><h3>Test your knowledge</h3></div><FileQuestion size={23} className="accent-icon" /></div>
     <p className="muted">Questions are generated from this course, never from thin air.</p>
-    <div className="field"><label htmlFor="quiz-count">Number of questions</label>
+    <div className="field"><label htmlFor="quiz-count">{s.quizCount}</label>
       <select id="quiz-count" value={countPreset} onChange={(e) => setCountPreset(e.target.value)}>
         {[5, 10, 20, 30, 50].map((n) => <option key={n} value={n}>{n} questions</option>)}
         <option value="custom">Custom number…</option>
       </select></div>
-    {countPreset === 'custom' && <div className="field"><label htmlFor="quiz-custom-count">Custom question count (1–50)</label>
+    {countPreset === 'custom' && <div className="field"><label htmlFor="quiz-custom-count">{s.quizCount} (1–50)</label>
       <input id="quiz-custom-count" type="number" min="1" max="50" value={customCount} onChange={(e) => setCustomCount(e.target.value)} /></div>}
-    <div className="field"><label htmlFor="quiz-difficulty">Difficulty</label>
+    <div className="field"><label htmlFor="quiz-difficulty">{s.difficulty}</label>
       <select id="quiz-difficulty" value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
-        <option value="easy">Easy</option><option value="medium">Medium</option>
-        <option value="hard">Hard</option><option value="mixed">Mixed</option>
+        <option value="easy">{s.easy}</option><option value="medium">{s.medium}</option>
+        <option value="hard">{s.hard}</option><option value="mixed">{s.mixed}</option>
       </select></div>
-    <div className="field"><label htmlFor="quiz-coverage">Coverage</label>
+    <div className="field"><label htmlFor="quiz-coverage">{s.coverage}</label>
       <select id="quiz-coverage" value={coverage} onChange={(e) => setCoverage(e.target.value)}>
-        <option value="entire_course">Entire course</option>
-        <option value="concepts">Specific concepts</option>
-        <option value="weak_points">My weak points</option>
+        <option value="entire_course">{s.entireCourse}</option>
+        <option value="concepts">{s.specificConcepts}</option>
+        <option value="weak_points">{s.weakPoints}</option>
       </select></div>
     {coverage === 'concepts' && <div className="field"><span>Concepts to cover</span>
       {conceptTitles.length ? conceptTitles.map((title) => (
@@ -594,18 +718,17 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
           <span className="option-text">{title}</span></label>
       )) : <p className="muted">No concepts are available yet — generate Knowledge DNA first, or choose another coverage.</p>}</div>}
     {jobProgress && <div className="field" aria-live="polite">
-      <span>Generating {jobProgress.total} questions… {jobProgress.generated} of {jobProgress.total} ready. Other features stay available while this runs in the background.</span>
-      {jobProgress.status === 'queued' && jobProgress.nextAttemptIn > 0 && <span>Waiting for Groq quota — next attempt in about {jobProgress.nextAttemptIn}s.{jobProgress.error ? ` (${jobProgress.error})` : ''}</span>}
-      {jobProgress.status === 'queued' && !jobProgress.nextAttemptIn && <span>Queued — generation starts shortly.</span>}
+      <span>{s.quizPreparing} <AiDots /></span>
+      <span>{jobProgress.generated} of {jobProgress.total} ready. {s.quizWaiting}</span>
       <span className="rail-bar quiz-progress-bar" role="progressbar" aria-label="Quiz generation progress" aria-valuemin={0} aria-valuemax={jobProgress.total} aria-valuenow={jobProgress.generated}>
         <span style={{ width: `${jobProgress.total ? Math.round((jobProgress.generated / jobProgress.total) * 100) : 0}%` }} /></span>
-      {jobProgress.cancellable && <button type="button" className="button outline small" onClick={cancelJob}>Cancel generation</button>}
+      {jobProgress.cancellable && <button type="button" className="button outline small" onClick={cancelJob}>{s.cancelGeneration}</button>}
     </div>}
     {resumableJob && !jobProgress && <div className="field">
-      <span>Generation stopped at {resumableJob.generated} of {resumableJob.total} questions. Saved questions are kept.</span>
-      <button type="button" className="button primary small" onClick={resumeJob} disabled={busy}>Resume generation</button>
+      <span>{s.resumeSaved} ({resumableJob.generated} of {resumableJob.total})</span>
+      <button type="button" className="button primary small" onClick={resumeJob} disabled={busy}>{s.resumeGeneration}</button>
     </div>}
-    <button className="button outline" type="button" onClick={generate} disabled={busy || !!jobProgress}><Plus size={17} /> Generate a new quiz</button>
+    <button className="button outline" type="button" onClick={generate} disabled={busy || !!jobProgress}><Plus size={17} /> {s.generateQuiz}</button>
     {course.quizzes.length > 1 && <div className="field top-gap"><label htmlFor="quiz-select">Previous quizzes</label>
       <select id="quiz-select" value={quizId || stored?.id || ''} onChange={(e) => {
         setQuizId(e.target.value); setGenerated(null); setResult(null); setAnswers({})
@@ -794,12 +917,12 @@ function TutorPanel({ course, history, run, busy, refresh, stats, lang = 'en' })
         <div className="chat-bubble ai-bubble"><span className="ai-avatar"><Sparkles size={17} /></span><div className="chat-content"><RichText text={item.answer} />{item.source_quote ? <span className="source-pill"><BookOpen size={13} /> Source: “{item.source_quote}”</span> : null}</div></div>
       </div>)}
       {response && !messages.some((item) => item.answer === response.answer) && <div className="chat-bubble ai-bubble">
-        <span className="ai-avatar"><Sparkles size={17} /></span><div className="chat-content"><RichText text={response.answer} />{response.feedback ? <p><strong>Feedback (provisional):</strong> {response.feedback}</p> : null}{response.follow_up_question ? <p><strong>Follow-up:</strong> {response.follow_up_question}</p> : null}{response.source_quote ? <span className="source-pill"><BookOpen size={13} /> Source: “{response.source_quote}”</span> : null}</div></div>}
+        <span className="ai-avatar"><Sparkles size={17} /></span><div className="chat-content">{streaming && !response.answer && <span className="tutor-thinking"><AiDots /> {uiText(lang).tutorThinking}</span>}<RichText text={response.answer} />{response.feedback ? <p><strong>Feedback (provisional):</strong> {response.feedback}</p> : null}{response.follow_up_question ? <p><strong>Follow-up:</strong> {response.follow_up_question}</p> : null}{response.source_quote ? <span className="source-pill"><BookOpen size={13} /> Source: “{response.source_quote}”</span> : null}</div></div>}
     </div>
     <form className="chat-form" onSubmit={submit}>
-      <label className="sr-only" htmlFor="tutor-question">Ask your tutor</label>
+      <label className="sr-only" htmlFor="tutor-question">{uiText(lang).tutorAskLabel}</label>
       <input id="tutor-question" value={question} maxLength={4000} required onChange={(e) => setQuestion(e.target.value)}
-        placeholder="Ask a question about this course..." />
+        placeholder={uiText(lang).tutorPlaceholder} />
       <button className="button primary" type="submit" aria-label="Send question" disabled={streaming || busy}><Send size={18} /></button>
     </form>
     <button className="button outline small top-gap" onClick={suggest}>
@@ -875,24 +998,24 @@ function CourseDetail({ course, back, run, busy, refresh, history, notify, expor
   const analysis = course.analysis || {}
   if (course.status && course.status !== 'ready') {
     const progress = Math.round((course.progress || 0) / Math.max(course.total || 1, 1) * 100)
+    const s = uiText(user?.language || 'en')
+    const stage = progress < 34 ? s.analysisReading : progress < 67 ? s.analysisFinding : progress < 100 ? s.analysisPreparing : s.analysisReady
     return <>
       <button className="back-link" onClick={back}><ArrowLeft size={17} /> Back to courses</button>
-      <div className="page-heading"><div><span className="eyebrow">LONG DOCUMENT ANALYSIS</span><h1>{course.title}</h1>
-        <p>The full course is saved. Groq is reading it section by section.</p></div></div>
+      <div className="page-heading"><div><span className="eyebrow">YOUR COURSE</span><h1>{course.title}</h1>
+        <p>{s.analysisWaiting}</p></div></div>
       <section className="surface inner-card" role="status" aria-live="polite">
         <div className="card-heading"><div><span className="eyebrow">YOUR COURSE IS SAFE</span>
-          <h3>{course.status === 'failed' ? 'Analysis paused'
-            : course.status === 'queued' && course.message?.includes('Groq quota') ? 'Waiting for Groq quota'
-              : course.status === 'queued' ? 'Waiting for the analysis worker' : 'Analysis in progress'}</h3></div>
-          <Sparkles size={23} className="accent-icon" /></div>
+          <h3>{course.status === 'failed' ? s.analysisFailedTitle : stage}</h3></div>
+          {course.status !== 'failed' && <AiDots />}</div>
         <div className="progress-track" role="progressbar" aria-label="Course analysis progress"
           aria-valuenow={course.progress || 0} aria-valuemin={0} aria-valuemax={course.total || 1}>
           <div style={{ width: `${progress}%` }} /></div>
-        <p><strong>{course.progress || 0} / {course.total || 1} sections analyzed</strong></p>
-        <p className="muted">{course.message || 'Large PDFs take time on limited Groq plans. This page updates automatically; you may come back later.'}</p>
         {course.status === 'failed'
-          ? <button className="button primary" onClick={() => retry(course.id)}>Retry from saved progress <ArrowRight size={16} /></button>
-          : <p className="muted">If the counter does not move, start the backend worker with <code>python manage.py process_ai_jobs</code>.</p>}
+          ? <><p className="muted">{s.analysisFailedBody}</p>
+            <button className="button primary" onClick={() => retry(course.id)}>{s.retryPrepare} <ArrowRight size={16} /></button></>
+          : <><p><strong>{progress}%</strong> · {stage}</p>
+            <p className="muted">{s.analysisWaiting}</p></>}
       </section>
     </>
   }
@@ -948,7 +1071,7 @@ function CourseDetail({ course, back, run, busy, refresh, history, notify, expor
       <div className="card-heading"><div><span className="eyebrow">KNOWLEDGE DNA</span><h3>Concept map</h3></div>
         <button className="button outline small" onClick={generateDna} disabled={busy || dnaLoading}><Sparkles size={16} /> {dna?.concepts?.length ? 'Refresh Knowledge DNA' : 'Generate Knowledge DNA'}</button></div>
       <p className="muted">Concepts and prerequisites are grounded in this course. Mastery is based on recorded evidence only.</p>
-      {dnaLoading && <p className="muted" role="status">Loading Knowledge DNA...</p>}
+      {dnaLoading && <div role="status"><p className="muted">{uiText(user?.language || 'en').dnaLoading}</p><SkeletonLines count={4} /></div>}
       {!dnaLoading && !dna?.concepts?.length && <div className="empty-small"><Brain size={27} /><p>No Knowledge DNA yet. Generate it to see concepts, prerequisites, and evidence-based mastery.</p></div>}
       {!!dna?.concepts?.length && <><svg className="dna-big-graph" viewBox="0 0 400 212" role="img" aria-label="Knowledge DNA concept graph">
         {dnaNodes.flatMap(({ c, x, y }) => (c.relations || []).map((r, ri) => { const t = dnaNodes.find((n) => n.c.title === r.to_title); return t ? <line key={`${c.title}-${ri}`} x1={x} y1={y} x2={t.x} y2={t.y} stroke="#7dd3fc" strokeWidth="2" opacity="0.7" /> : null }))}
@@ -1203,7 +1326,7 @@ function ExportPage({ courses, exportPdf, busy, user, notify }) {
   const [offlineAnswers, setOfflineAnswers] = useState({})
   const [pendingCount, setPendingCount] = useState(0)
   const [storageInfo, setStorageInfo] = useState('')
-  useEffect(() => { navigator.storage?.estimate?.().then((e) => { if (e?.usage != null) setStorageInfo(`≈${(e.usage / 1048576).toFixed(1)} MB used by this browser origin${e.quota ? ` of ≈${(e.quota / 1048576).toFixed(0)} MB quota` : ''}.`) }).catch(() => {}) }, [])
+  useEffect(() => { navigator.storage?.estimate?.().then((e) => { if (e?.usage != null) setStorageInfo(`≈${(e.usage / 1048576).toFixed(1)} MB ${uiText(user?.language || 'en').savedOnDevice}.`) }).catch(() => {}) }, [])
   const refreshPendingCount = async () => { try { setPendingCount(await countPendingAttempts(accountKey)) } catch { setPendingCount(0) } }
   const loadOfflinePack = async () => {
     try {
@@ -1262,7 +1385,7 @@ function ExportPage({ courses, exportPdf, busy, user, notify }) {
         <button className="button outline" type="button" onClick={clearOfflinePack}>Remove offline pack</button>
         <button className="button outline" type="button" onClick={() => { lockPack(accountKey); setUnlocked(false); setOfflinePackData(null); setOfflineStatus('Offline pack locked.'); }}>Lock</button>
       </div>
-      {offlineStatus && <p className="muted top-gap" role="status">{offlineStatus}</p>}
+      {offlineStatus && <p className="muted top-gap" role="status">{studentText(offlineStatus, user?.language || 'en')}</p>}
       {offlinePackData?.course && <div className="inner-card top-gap">
         <h4>Downloaded: {offlinePackData.course.title}</h4>
         <p className="muted">Saved: {offlinePackData.saved_at ? new Date(offlinePackData.saved_at).toLocaleString() : 'Unknown'} · Pending attempts: {pendingCount}</p>
@@ -1522,7 +1645,7 @@ export default function App() {
   const retry = (id) => task(async () => {
     await api(`/courses/${id}/retry/`, { method: 'POST' })
     await refresh()
-    setNotice('Resuming analysis from the last saved section.')
+    setNotice('Picking up where we left off.')
   })
   const signout = () => task(async () => {
     const name = user?.username
@@ -1545,8 +1668,8 @@ export default function App() {
     setUser(null); setCourses([]); setDashboard(null); setSelectedCourse(null); setView('dashboard')
   })
   if (user === undefined) return <div className="loading-screen" role="status"><Brand /><span className="spinner" /> Loading your space...</div>
-  if (!user) return <><a className="skip-link" href="#main">Skip to main content</a><AuthScreen onAuth={auth} busy={busy} /><Notice message={notice} clear={() => setNotice('')} /></>
-  if (!user.onboarded) return <><a className="skip-link" href="#main">Skip to main content</a><Onboarding user={user} save={saveOnboarding} busy={busy} /><Notice message={notice} clear={() => setNotice('')} /></>
+  if (!user) return <><a className="skip-link" href="#main">Skip to main content</a><AuthScreen onAuth={auth} busy={busy} /><Notice message={studentText(notice, lang)} clear={() => setNotice('')} /></>
+  if (!user.onboarded) return <><a className="skip-link" href="#main">Skip to main content</a><Onboarding user={user} save={saveOnboarding} busy={busy} /><Notice message={studentText(notice, lang)} clear={() => setNotice('')} /></>
   const currentCourse = courses.find((course) => course.id === selectedCourse)
   const readyCourses = courses.filter((course) => !course.status || course.status === 'ready')
   return <div className="app-shell">
@@ -1588,7 +1711,7 @@ export default function App() {
           <span className="topbar-level"><Sparkles size={16} /> Lvl {dashboard?.stats?.level || 1}</span>
           <span className="avatar" aria-label={`Signed in as ${user.username}`}>{user.username.slice(0, 1).toUpperCase()}</span></div>
       </header>
-      {status?.mode !== 'live' && <div className="mode-banner" role="status">{status?.message || 'Groq is not connected yet.'}</div>}
+      {status?.mode === 'demonstration' && <div className="mode-banner" role="status">{uiText(lang).previewBanner}</div>}
       <main id="main" tabIndex="-1" className={`main-content ${view === 'dashboard' ? 'dash-bleed' : ''}`}>
         {view === 'dashboard' && <Dashboard data={dashboard ? { ...dashboard, profile: { ...(dashboard.profile || {}), ...user } } : { profile: user, stats: {} }} onNavigate={navigate} onCourse={openCourse} onLanguageChange={(language) => savePreferences({ goals: user.goals, subjects: user.subjects, study_minutes: user.study_minutes, language })} />}
         {view === 'courses' && (currentCourse
@@ -1614,6 +1737,7 @@ export default function App() {
       <button type="button" className={`mnav ${view === 'progress' ? 'active' : ''}`} aria-current={view === 'progress' ? 'page' : undefined} onClick={() => navigate('progress')}><span className="mnav-icon"><Trophy size={20} /></span><span>{t.progress}</span></button>
       <button type="button" className={`mnav ${view === 'preferences' ? 'active' : ''}`} aria-current={view === 'preferences' ? 'page' : undefined} onClick={() => navigate('preferences')}><span className="mnav-icon"><Settings2 size={20} /></span><span>{t.preferences}</span></button>
     </nav>}
-    <Notice message={notice} clear={() => setNotice('')} />
+    {busy && <div className="busy-bar" role="status" aria-label="Loading" />}
+    <Notice message={studentText(notice, lang)} clear={() => setNotice('')} />
   </div>
 }

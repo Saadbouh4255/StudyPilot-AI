@@ -110,7 +110,11 @@ export default function WorkspaceShell({
             </button></>}
         </div>
       </header>
-      {status && status.mode !== 'live' && <div className="mode-banner" role="status">{status.message || 'Groq is not connected yet.'}</div>}
+      {status?.mode === 'demonstration' && <div className="mode-banner" role="status">{{
+        en: "Preview mode — AI study tools aren't available right now, but you can explore the interface.",
+        fr: "Mode aperçu — les outils d'étude IA ne sont pas disponibles pour le moment, mais vous pouvez explorer l'interface.",
+        ar: 'وضع المعاينة — أدوات الدراسة بالذكاء الاصطناعي غير متاحة حالياً، لكن يمكنك استكشاف الواجهة.',
+      }[user.language] || "Preview mode — AI study tools aren't available right now, but you can explore the interface."}</div>}
       <main id="main" tabIndex="-1" className={view === 'dashboard' ? 'workspace-content workspace-content--dashboard' : 'main-content'}>
         {children}
       </main>

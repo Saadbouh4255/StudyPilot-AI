@@ -1914,3 +1914,29 @@ html[lang="ar"] .eyebrow,html[lang="ar"] .sidebar-label,html[lang="ar"] .breadcr
 .math .katex{font-size:1.08em}
 .math-block{margin:.8em 0;overflow-x:auto;padding:8px 4px;text-align:center}
 .math-block .katex{font-size:1.12em}
+
+/* --- Friendly loading states (student-facing polish) --- */
+.busy-bar{
+  position:fixed; top:0; left:0; right:0; height:3px; z-index:1200; overflow:hidden;
+  background:linear-gradient(90deg,transparent,#2563eb,#22d3ee,transparent);
+  background-size:38% 100%; background-repeat:no-repeat;
+  animation:busy-slide 1.4s ease-in-out infinite;
+}
+@keyframes busy-slide{ 0%{background-position:-40% 0} 100%{background-position:110% 0} }
+.ai-dots{ display:inline-flex; gap:5px; align-items:center; vertical-align:middle; margin-inline-start:8px }
+.ai-dots span{ width:8px; height:8px; border-radius:50%; background:#2563eb; opacity:.35; animation:ai-dot-pulse 1.2s ease-in-out infinite }
+.ai-dots span:nth-child(2){ animation-delay:.18s }
+.ai-dots span:nth-child(3){ animation-delay:.36s }
+@keyframes ai-dot-pulse{ 0%,80%,100%{opacity:.25; transform:scale(.85)} 40%{opacity:1; transform:scale(1.15)} }
+.skeleton-wrap{ display:grid; gap:12px; padding:8px 0 4px }
+.skeleton-line{
+  height:16px; border-radius:8px;
+  background:linear-gradient(90deg,#edf1f8 25%,#f7faff 50%,#edf1f8 75%);
+  background-size:200% 100%; animation:skeleton-shimmer 1.5s ease-in-out infinite;
+}
+@keyframes skeleton-shimmer{ 0%{background-position:200% 0} 100%{background-position:-100% 0} }
+.tutor-thinking{ display:inline-flex; align-items:center; gap:2px; color:#5b6b82; font-weight:600 }
+.tutor-thinking .ai-dots{ margin-inline-start:2px }
+@media (prefers-reduced-motion: reduce){
+  .busy-bar,.ai-dots span,.skeleton-line{ animation:none !important }
+}
