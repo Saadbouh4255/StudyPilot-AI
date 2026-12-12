@@ -209,7 +209,7 @@ class QuizApiTests(TestCase):
         data = res.json()
         self.assertEqual(len(data["questions"]), 5)
         self.assertTrue(data["quiz_id"])
-        mock_get.assert_called_once_with("quiz")
+        self.assertEqual(mock_get.call_args.args[0], "quiz")
         answers = [i % 4 for i in range(5)]
         graded = self.post_json("/api/quiz/submit/", {"quiz_id": data["quiz_id"], "answers": answers})
         self.assertEqual(graded.status_code, 200, graded.content)
@@ -369,7 +369,7 @@ class QuizApiTests(TestCase):
                 "details": "Missed question: What keeps planets in orbit? Correct answer: Gravity"})
         self.assertEqual(res.status_code, 200, res.content)
         self.assertEqual(len(res.json()["questions"]), 4)
-        mock_get.assert_called_once_with("corrective_practice")
+        self.assertEqual(mock_get.call_args.args[0], "corrective_practice")
 
     def test_shared_context_reaches_tutor_and_weak_point_quiz(self):
         self.seed_concept()

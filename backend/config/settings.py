@@ -43,6 +43,30 @@ GROQ_FEATURE_KEYS = {
 # Max concurrent provider requests per feature (independent queues per feature).
 GROQ_FEATURE_CONCURRENCY = max(1, int(os.getenv("GROQ_FEATURE_CONCURRENCY", "2")))
 GROQ_MODEL = os.getenv("GROQ_MODEL", "")
+# Optional per-feature model override (empty = shared GROQ_MODEL above).
+# Keys above remain exclusive per feature; only the model may fall back.
+GROQ_FEATURE_MODELS = {
+    "analysis": os.getenv("GROQ_MODEL_COURSE_ANALYSIS", ""),
+    "quiz": os.getenv("GROQ_MODEL_QUIZ_GENERATION", ""),
+    "corrective_practice": os.getenv("GROQ_MODEL_CORRECTIVE_PRACTICE", ""),
+    "tutor": os.getenv("GROQ_MODEL_AI_TUTOR", ""),
+    "knowledge_dna": os.getenv("GROQ_MODEL_KNOWLEDGE_DNA", ""),
+    "mistake_diagnosis": os.getenv("GROQ_MODEL_MISTAKE_DETECTIVE", ""),
+    "teach_back": os.getenv("GROQ_MODEL_TEACH_BACK", ""),
+    "exam_rescue": os.getenv("GROQ_MODEL_EXAM_RESCUE", ""),
+    "study_plan": os.getenv("GROQ_MODEL_STUDY_PLAN", ""),
+    "recommendations": os.getenv("GROQ_MODEL_RECOMMENDATIONS", ""),
+    "explanation": os.getenv("GROQ_MODEL_QUIZ_EXPLANATION", ""),
+    "weaknesses": os.getenv("GROQ_MODEL_WEAKNESSES", ""),
+    "follow_ups": os.getenv("GROQ_MODEL_FOLLOW_UPS", ""),
+    "offline_study_pack": os.getenv("GROQ_MODEL_OFFLINE_STUDY_PACK", ""),
+}
+# Central quota scheduler: tokens kept in reserve for interactive features,
+# how long a background request may wait inline before deferring to its
+# worker's pause/resume cycle, and the anti-starvation limit.
+AI_INTERACTIVE_TOKEN_RESERVE = max(0, int(os.getenv("AI_INTERACTIVE_TOKEN_RESERVE", "2500")))
+AI_SCHEDULER_WAIT_SECONDS = max(0, int(os.getenv("AI_SCHEDULER_WAIT_SECONDS", "30")))
+AI_BACKGROUND_MAX_WAIT_SECONDS = max(0, int(os.getenv("AI_BACKGROUND_MAX_WAIT_SECONDS", "600")))
 GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
 CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in os.getenv(
     "DJANGO_CSRF_TRUSTED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174"

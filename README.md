@@ -51,6 +51,15 @@ GROQ_API_KEY_OFFLINE_STUDY_PACK=
 > Chaque fonctionnalité IA utilise **exclusivement** sa propre clé : files
 > d'attente, cooldowns de rate-limit et concurrence sont indépendants par
 > fonctionnalité, sans contournement des limites Groq au niveau organisation.
+> Un ordonnanceur central suit les buckets partagés de l'organisation
+> (en-têtes `x-ratelimit-*`) : les requêtes interactives (tuteur, teach-back,
+> explications) sont prioritaires, une réserve de tokens
+> (`AI_INTERACTIVE_TOKEN_RESERVE`, défaut 2500) protège les tâches de fond
+> (analyse PDF, gros quiz), qui se mettent en pause et reprennent
+> automatiquement selon les délais réels du fournisseur
+> (`AI_SCHEDULER_WAIT_SECONDS`, `AI_BACKGROUND_MAX_WAIT_SECONDS`).
+> Le modèle peut être surchargé par fonctionnalité via
+> `GROQ_MODEL_<FONCTIONNALITE>` (vide = `GROQ_MODEL` partagé).
 > Les connaissances restent partagées : le contexte d'apprentissage stocké en
 > base (contenu extrait, sections, concepts, maîtrise, erreurs, résultats)
 > est réutilisé par toutes les fonctionnalités, chacune avec sa propre clé.
@@ -203,7 +212,7 @@ npm run build   # ✓ Build réussi
 
 # Backend
 cd backend
-.venv/bin/python manage.py test    # ✓ 78/78 tests passent (dont clés par fonctionnalité, quiz par lots dynamiques, annulation/reprise et contexte partagé)
+.venv/bin/python manage.py test    # ✓ 87/87 tests passent (dont clés par fonctionnalité, ordonnanceur de quotas, quiz dynamiques, annulation/reprise et contexte partagé)
 .venv/bin/python manage.py check   # ✓ Aucune erreur
 DJANGO_DEBUG=false DJANGO_SECRET_KEY='<secret-long>' DJANGO_ALLOWED_HOSTS=localhost DJANGO_SESSION_COOKIE_SECURE=true DJANGO_CSRF_COOKIE_SECURE=true DJANGO_SECURE_SSL_REDIRECT=true DJANGO_SECURE_HSTS_SECONDS=3600 DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS=true DJANGO_SECURE_HSTS_PRELOAD=true .venv/bin/python manage.py check --deploy  # ✓ Vérifications déploiement (avec variables prod)
 ```

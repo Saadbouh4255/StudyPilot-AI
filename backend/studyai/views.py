@@ -233,7 +233,10 @@ def _execute(request, kind, course_text=None, course_title=None):
                 return JsonResponse(_job_payload(job), status=202)
         result = run_task(
             kind, course_text, language,
-            details=details, history=data.get("history"), service=get_service(kind),
+            details=details, history=data.get("history"),
+            # Small synchronous quizzes are user-waiting (interactive priority);
+            # large ones take the background-job path above and never reach here.
+            service=get_service(kind, priority=0 if kind == "quiz" and (quiz_count is None or quiz_count <= SYNC_QUIZ_LIMIT) else None),
             shared_context=shared_context, question_count=quiz_count,
             difficulty=quiz_difficulty, coverage=quiz_coverage,
             concepts=quiz_plan_titles or None,

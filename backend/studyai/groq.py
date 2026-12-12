@@ -13,6 +13,9 @@ from threading import BoundedSemaphore, Lock
 import requests
 from django.conf import settings
 
+from .ai_scheduler import FEATURE_PRIORITY, DeferredRequest, get_scheduler
+from .ai_scheduler import parse_duration as _parse_duration
+
 
 # Feature (task kind) -> dedicated environment variable. Every AI feature
 # exclusively uses its own key; there is deliberately no shared fallback.
@@ -44,23 +47,6 @@ def _slot_for(feature):
     return _feature_slots[feature]
 
 
-def _parse_duration(value):
-    """Parse Groq duration strings like '24m46s', '142ms', '2h13m55.2s' to seconds."""
-    if value is None:
-        return None
-    text = str(value).strip()
-    try:
-        delay = float(text)
-        return min(max(math.ceil(delay), 0), 86400) if math.isfinite(delay) else None
-    except ValueError:
-        pass
-    units = re.findall(r"(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)", text, re.IGNORECASE)
-    if not units:
-        return None
-    total = sum(float(n) * {"ms": .001, "s": 1, "m": 60, "h": 3600, "d": 86400}[u.lower()] for n, u in units)
-    return min(max(math.ceil(total), 1), 86400)
-
-
 class GroqError(Exception):
     def __init__(self, code, message, status=502, retry_after=None, rate_limit_kind=None):
         super().__init__(message)
@@ -70,15 +56,20 @@ class GroqError(Exception):
 
 
 class GroqService:
-    def __init__(self, key=None, model=None, base_url=None, session=None, sleep=time.sleep, feature=None):
+    def __init__(self, key=None, model=None, base_url=None, session=None, sleep=time.sleep, feature=None, priority=None):
         self.feature = feature
+        self.priority = FEATURE_PRIORITY.get(feature, 1) if priority is None else priority
         if key is None:
             # Feature services use ONLY their dedicated key — never the legacy
             # shared GROQ_API_KEY and never another feature's key.
             keys = getattr(settings, "GROQ_FEATURE_KEYS", {}) or {}
             key = keys.get(feature, "") if feature else ""
         self.key = (key or "").strip()
-        self.model = ((settings.GROQ_MODEL if model is None else model) or "").strip()
+        if model is None:
+            # Per-feature model override, falling back to the shared model only.
+            models = getattr(settings, "GROQ_FEATURE_MODELS", {}) or {}
+            model = (models.get(feature, "") if feature else "") or settings.GROQ_MODEL
+        self.model = (model or "").strip()
         self.base_url = (base_url or settings.GROQ_BASE_URL).rstrip("/")
         self.session = session or requests
         self.sleep = sleep
@@ -154,8 +145,29 @@ class GroqService:
             429, retry_after=delay, rate_limit_kind=kind,
         )
 
+    def _estimated_tokens(self, payload):
+        if not payload or not isinstance(payload, dict):
+            return 50
+        total = int(payload.get("max_tokens") or 0)
+        for message in payload.get("messages") or []:
+            if isinstance(message, dict):
+                total += int(len(str(message.get("content") or "")) / 3.5)
+        return max(50, total)
+
     def _request(self, method, path, *, payload=None):
         self._configured()
+        # Central quota scheduling: interactive features draw on the reserve,
+        # background features defer while shared tokens are below reserve+cost.
+        try:
+            get_scheduler().before_request(
+                self.feature, est_tokens=self._estimated_tokens(payload), priority=self.priority,
+            )
+        except DeferredRequest as deferred:
+            raise GroqError(
+                "rate_limited",
+                f"Groq is rate limited. Please retry in about {deferred.retry_after} seconds.",
+                429, retry_after=deferred.retry_after, rate_limit_kind=deferred.kind,
+            ) from None
         remaining = math.ceil(self._rate_limited_until - time.monotonic())
         if remaining > 0:
             raise GroqError(
@@ -174,6 +186,7 @@ class GroqService:
                     )
                 finally:
                     slot.release()
+                get_scheduler().record_headers(response.headers)
             except requests.Timeout:
                 if attempt < 2:
                     self.sleep(min(8, 0.5 * 2**attempt))
@@ -305,11 +318,12 @@ class GroqService:
 
 
 @lru_cache(maxsize=None)
-def _service_for(feature):
-    return GroqService(feature=feature)
+def _service_for(feature, priority):
+    return GroqService(feature=feature, priority=priority)
 
 
-def get_service(feature=None):
-    """One cached service per feature: independent keys, rate-limit cooldowns,
-    model verification, and concurrency slots. Restart after changing .env."""
-    return _service_for(feature)
+def get_service(feature=None, priority=None):
+    """One cached service per feature (and priority class): independent keys,
+    rate-limit cooldowns, model verification, and concurrency slots.
+    Restart after changing .env."""
+    return _service_for(feature, priority)
