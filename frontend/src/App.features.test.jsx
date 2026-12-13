@@ -511,6 +511,33 @@ describe('Phase C-G UI integration', () => {
     expect(alert.closest('main')).not.toBeNull()
   })
 
+  it('daily rate limit surfaces immediately without 30-second retry polling', async () => {
+    // Regression: a provider daily 429 (rate_limited + kind=daily +
+    // retry in ~600s) was retried every 30s by task(), spamming
+    // POST /api/knowledge-dna/ with repeated 429s. It must surface once.
+    let dnaCalls = 0
+    mockBackend({
+      '/courses/course-1/knowledge-dna/': async () => ({ course_id: 'course-1', concepts: [] }),
+      '/knowledge-dna/': async () => {
+        dnaCalls += 1
+        const err = new Error('Groq is rate limited. Please retry in about 3600 seconds.')
+        err.code = 'rate_limited'
+        err.kind = 'daily'
+        err.retryAfter = 3600
+        throw err
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue learning' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Knowledge DNA' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Generate Knowledge DNA/ }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toMatch(/\d{1,2}:\d{2}/)
+    // Give any (buggy) retry timer a chance to fire, then assert single call.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(dnaCalls).toBe(1)
+  })
+
   it('quiz progress shows the automatic resume wait while quota recovers', async () => {
     mockBackend({
       '/courses/': async () => ({ courses: [{ ...course, quizzes: [{ id: 'existing-q', questions: [{ question: 'Old question?', options: ['a', 'b', 'c', 'd'], correct_index: 0, explanation: 'Old.', source_quote: 'Gravity keeps planets in orbit.' }] }] }] }),

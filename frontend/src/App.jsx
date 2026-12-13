@@ -1327,10 +1327,13 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
             await refresh()
             return true
           } else if (event.type === 'error') {
-            const retryable = !partial && (event.code === 'rate_limited' || event.code === 'quota_deferred')
+            // Daily exhaustion surfaces immediately (see task()): never
+            // restart a stream against a reset hours away.
+            const retryable = !partial && event.code !== 'quota_exceeded' && event.kind !== 'daily'
+              && (event.code === 'rate_limited' || event.code === 'quota_deferred')
             if (retryable) {
               const rawDelay = Number(event.retry_after)
-              const delay = Math.min(Math.max(Number.isFinite(rawDelay) && rawDelay > 0 ? rawDelay : 5, 0.2), 30)
+              const delay = Number.isFinite(rawDelay) && rawDelay > 0 ? rawDelay : 5
               if (waited + delay <= 240) {
                 restartDelay = delay
                 waited += delay
@@ -2535,11 +2538,18 @@ export default function App() {
       for (;;) {
         try { return await callback() } catch (error) {
           const code = error?.code || ''
+          // Daily exhaustion is NOT a temporary wait: retrying every few
+          // seconds only burns requests against a reset hours away.
+          // Surface it immediately (localized daily-limit copy + the
+          // provider's reliable retry time) instead of polling.
+          if (code === 'quota_exceeded' || error?.kind === 'daily') throw error
           const retryable = code === 'rate_limited' || code === 'quota_deferred'
             || /rate.?limit|quota|retry in about/i.test(error?.message || '')
           if (!retryable) throw error
+          // Honor the provider/scheduler wait as-is (within the 240s
+          // budget): re-posting early only repeats the same 429.
           const rawDelay = Number(error?.retryAfter)
-          const delay = Math.min(Math.max(Number.isFinite(rawDelay) && rawDelay > 0 ? rawDelay : 5, 0.2), 30)
+          const delay = Number.isFinite(rawDelay) && rawDelay > 0 ? rawDelay : 5
           if (waited + delay > 240) throw error
           waited += delay
           // Queued: keep the busy indicator running and resume automatically
