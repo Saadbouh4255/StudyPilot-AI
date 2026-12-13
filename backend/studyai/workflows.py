@@ -10,7 +10,7 @@ from contextlib import nullcontext
 
 from .groq import (
     GroqError, GroqService, MODEL_LIMITS, bounded_completion, completion_budget,
-    conservative_token_estimate, get_service,
+    conservative_token_estimate, get_service, parse_json_object,
 )
 
 LANGUAGES = {"en": "English", "fr": "French", "ar": "Arabic"}
@@ -163,27 +163,83 @@ def _support_tokens(text):
 def _validate_item(item, fields, source, passages=None):
     if not isinstance(item, dict):
         raise GroqError("invalid_response", "AI returned incomplete course material.")
-    # Passage-ID citations: resolve the ID to its exact passage text and
-    # sanity-check that the claim shares vocabulary with that passage.
-    if passages and item.get("source_refs"):
-        refs = item["source_refs"] if isinstance(item["source_refs"], list) else [item["source_refs"]]
-        resolved = passages.get(refs[0]) if refs else None
-        if not resolved:
-            raise GroqError("ungrounded_citation", "AI cited a passage that does not exist in the course.")
-        claim = " ".join(str(v) for k, v in item.items() if k not in ("source_quote", "source_refs") and isinstance(v, str))
-        if _support_tokens(claim) and not (_support_tokens(claim) & _support_tokens(resolved)):
-            raise GroqError("ungrounded_citation", "AI cited a passage that does not support its claim.")
-        item["source_quote"] = resolved
+    # Passage-ID citations: resolve IDs to exact passage text and sanity-check
+    # that the claim shares vocabulary with the cited passages (union).
+    resolved_from_passages = False
+    if passages:
+        raw_refs = item.get("source_refs") or item.get("source_ref") or item.get("sourceRefs")
+        entries = raw_refs if isinstance(raw_refs, list) else ([raw_refs] if raw_refs is not None else [])
+        refs = []
+        for entry in entries:
+            if isinstance(entry, int) and not isinstance(entry, bool):
+                entry = f"S{entry}"
+            if not isinstance(entry, str):
+                continue
+            match = re.search(r"(S\d+)", entry, re.IGNORECASE)
+            if match and match.group(1).upper() in passages and match.group(1).upper() not in refs:
+                refs.append(match.group(1).upper())
+        if refs:
+            claim = " ".join(str(v) for k, v in item.items()
+                             if k not in ("source_quote", "source_refs", "source_ref", "sourceRefs")
+                             and isinstance(v, str))
+            supported = set()
+            for ref in refs:
+                supported |= _support_tokens(passages[ref])
+            if _support_tokens(claim) and not (_support_tokens(claim) & supported):
+                raise GroqError("ungrounded_citation", "AI cited a passage that does not support its claim.")
+            item["source_quote"] = passages[refs[0]]
+            item["source_refs"] = refs
+            # Passage text is an exact slice of the source by construction
+            # (_passage_index); re-running free-text excerpt matching on it
+            # spuriously rejects passages split mid-word at chunk boundaries.
+            resolved_from_passages = True
+        elif raw_refs:
+            # Cited IDs are unusable, but a verbatim quote can still ground
+            # the claim below; without one this remains an essential failure.
+            recovered = _recover_quote_from_passages(item.get("source_quote"), passages)
+            if recovered is None:
+                raise GroqError("ungrounded_citation", "AI cited a passage that does not exist in the course.")
+            item["source_quote"], item["source_refs"] = recovered
+            resolved_from_passages = True
     for field in fields:
         if not isinstance(item.get(field), str) or not item[field].strip():
             raise GroqError("invalid_response", "AI returned incomplete course material.")
+    if resolved_from_passages:
+        return
     excerpt = _source_excerpt(item.get("source_quote"), source)
+    if excerpt is None and passages:
+        recovered = _recover_quote_from_passages(item.get("source_quote"), passages)
+        if recovered is not None:
+            item["source_quote"], item["source_refs"] = recovered
+            return
     if excerpt is None:
         raise GroqError(
             "ungrounded_citation",
             "Groq could not cite the extracted course text accurately. Try a cleaner or shorter PDF.",
         )
     item["source_quote"] = excerpt
+
+
+def _recover_quote_from_passages(quote, passages):
+    """Resolve a near-verbatim quote to the passage it clearly came from.
+
+    Deterministic recovery only: at least 80% of the quote's content tokens
+    (minimum three) must appear in the passage, and the displayed citation
+    is always that passage's exact text — never the model's paraphrase.
+    """
+    if not isinstance(quote, str) or not quote.strip() or not passages:
+        return None
+    quote_tokens = _support_tokens(quote)
+    if len(quote_tokens) < 3:
+        return None
+    best = None
+    for ref, text in passages.items():
+        coverage = len(quote_tokens & _support_tokens(text)) / len(quote_tokens)
+        if best is None or coverage > best[0]:
+            best = (coverage, ref, text)
+    if best is not None and best[0] >= 0.8:
+        return best[2], [best[1]]
+    return None
 
 
 def _validate_list_tolerant(items, fields, source, passages=None):
@@ -727,12 +783,12 @@ def run_tutor_stream(course_text, language="en", *, details="", history=None, se
     course_text, passages = _fit_passages_for_client(client, course_text, details, history, system, shared_context, 1800)
     prompt = _user_prompt(course_text, details, shared_context, passages=passages)
     extractor = _AnswerExtractor()
-    for piece in client.chat_stream(system, prompt, context=history, structured=True):
+    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 3072} if isinstance(client, GroqService) else {})):
         delta = extractor.feed(piece)
         if delta:
             yield delta
     try:
-        result = json.loads(extractor.raw)
+        result = parse_json_object(extractor.raw)
     except (TypeError, ValueError):
         raise GroqError("invalid_json", "The AI provider returned invalid JSON.") from None
     return _validate(result, "tutor", course_text, passages)
@@ -755,12 +811,12 @@ def run_teachback_stream(course_text, language="en", *, details="", history=None
     course_text, passages = _fit_passages_for_client(client, course_text, details, history, system, shared_context, 1800)
     prompt = _user_prompt(course_text, details, shared_context, passages=passages)
     extractor = _AnswerExtractor()
-    for piece in client.chat_stream(system, prompt, context=history, structured=True):
+    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 3072} if isinstance(client, GroqService) else {})):
         delta = extractor.feed(piece)
         if delta:
             yield delta
     try:
-        result = json.loads(extractor.raw)
+        result = parse_json_object(extractor.raw)
     except (TypeError, ValueError):
         raise GroqError("invalid_json", "The AI provider returned invalid JSON.") from None
     return _validate(result, "teach_back", course_text, passages)
@@ -891,12 +947,12 @@ def run_global_tutor_stream(passages, web_results, language="en", *, details="",
     system, prompt = _global_tutor_prompt(language, details, passages, web_results, shared_context)
     client = service or get_service("tutor")
     extractor = _AnswerExtractor()
-    for piece in client.chat_stream(system, prompt, context=history, structured=True):
+    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 3072} if isinstance(client, GroqService) else {})):
         delta = extractor.feed(piece)
         if delta:
             yield delta
     try:
-        result = json.loads(extractor.raw)
+        result = parse_json_object(extractor.raw)
     except (TypeError, ValueError):
         raise GroqError("invalid_json", "The AI provider returned invalid JSON.") from None
     return _validate_global_tutor_result(result, passages, web_results)
@@ -910,7 +966,7 @@ def run_global_tutor(passages, web_results, language="en", *, details="", histor
     system, prompt = _global_tutor_prompt(language, details, passages, web_results, shared_context)
     client = service or get_service("tutor")
     with completion_budget():
-        result = client.chat(system, prompt, context=history, structured=True)
+        result = client.chat(system, prompt, context=history, structured=True, **({"max_tokens": 3072} if isinstance(client, GroqService) else {}))
     return _validate_global_tutor_result(result, passages, web_results)
 
 
@@ -1055,16 +1111,21 @@ def _run_task(kind, course_text, language="en", *, details="", history=None, ser
         # Rebuild the prompt for THIS client's model window before any call:
         # a fallback with a smaller context never receives the primary's
         # oversized prompt unchanged, and validation uses the same subset.
+        output_budget = 3072 if kind in (
+            "analysis", "tutor", "teach_back", "weaknesses", "study_plan",
+            "recommendations", "follow_ups", "explanation", "mistake_diagnosis",
+            "knowledge_dna", "exam_rescue", "offline_study_pack",
+        ) else 1800
         client_text, client_passages = _fit_passages_for_client(
             client, course_text, details, history, system, shared_context,
-            3072 if kind == "analysis" else 1800,
+            output_budget,
         )
         client_prompt = _user_prompt(client_text, details, shared_context, passages=client_passages)
         for attempt in range(attempts):
             instructions = system if attempt == 0 else (system + retry_hint)
             # Analysis outputs are the longest; give them a larger budget so
             # reasoning models don't truncate into invalid structured output.
-            extra = {"max_tokens": 3072} if kind == "analysis" and isinstance(client, GroqService) else {}
+            extra = {"max_tokens": output_budget} if isinstance(client, GroqService) else {}
             try:
                 result = client.chat(instructions, client_prompt, context=history, structured=True, **extra)
                 validated = _validate(result, kind, client_text, client_passages)

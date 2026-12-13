@@ -173,6 +173,24 @@ class GroqServiceTests(SimpleTestCase):
         self.assertEqual(context.exception.code, "context_too_large")
         session.request.assert_not_called()
 
+    def test_fenced_or_prefaced_json_is_recovered_without_another_request(self):
+        for content in (
+            '```json\n{"answer": "recovered"}\n```',
+            'Here is the result: {"answer": "recovered"}',
+        ):
+            with self.subTest(content=content[:12]):
+                raw = response({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
+                service, session = self.make_service(raw)
+                self.assertEqual(service.chat("System", "hello"), {"answer": "recovered"})
+                self.assertEqual(session.request.call_count, 1)
+
+    def test_truncated_json_is_still_rejected(self):
+        raw = response({"choices": [{"message": {"content": '{"answer": "cut off'}, "finish_reason": "stop"}]})
+        service, _ = self.make_service(raw)
+        with self.assertRaises(GroqError) as context:
+            service.chat("System", "hello")
+        self.assertEqual(context.exception.code, "invalid_json")
+
     def test_cooldown_also_blocks_smaller_requests_and_other_feature_keys(self):
         service, session = self.make_service(response({"data": [{"id": "test-model"}]}))
         # A 429 on a large request arms a long cooldown sized for that request.

@@ -27,6 +27,63 @@ def make_course(user, content=SOURCE, analysis=None, state="ready"):
         analysis_state=state, analysis_progress=1, analysis_total=1)
 
 
+class CitationRecoveryTests(TestCase):
+    def test_cited_passage_split_mid_word_is_accepted(self):
+        from studyai.workflows import _passage_index, _validate_item
+
+        source = "gravity planets orbit " * 40
+        passages = _passage_index(source)
+        split_pid = None
+        for pid, text in passages.items():
+            position = source.find(text)
+            if position > 0 and source[position - 1].isalnum() and text[0].isalnum():
+                split_pid = pid
+                break
+        self.assertIsNotNone(split_pid)
+        item = {"title": "Gravity", "detail": "gravity planets orbit",
+                "source_refs": [split_pid]}
+        _validate_item(item, ("title", "detail", "source_quote"), source, passages)
+        self.assertEqual(item["source_quote"], passages[split_pid])
+
+    def test_refs_are_normalized_and_support_uses_union(self):
+        from studyai.workflows import _passage_index, _validate_item
+
+        source = "Alpha passage about gravity planets.\n\nBeta passage about slicing strings."
+        passages = _passage_index(source)
+        item = {"title": "Slicing", "detail": "slicing strings practice",
+                "source_refs": ["[S1]", "s2"]}
+        _validate_item(item, ("title", "detail", "source_quote"), source, passages)
+        self.assertEqual(item["source_refs"], ["S1", "S2"])
+        self.assertEqual(item["source_quote"], passages["S1"])
+
+    def test_quote_recovery_requires_high_token_coverage(self):
+        from studyai.workflows import _passage_index, _validate_item
+
+        source = "Gravity keeps planets in orbit. Mass attracts mass across distance."
+        passages = _passage_index(source)
+        item = {"title": "Gravity", "detail": "gravity planets orbit",
+                "source_quote": "gravity keeps planets orbiting mass"}
+        _validate_item(item, ("title", "detail", "source_quote"), source, passages)
+        self.assertEqual(item["source_quote"], passages["S1"])
+        bad = {"title": "Quantum", "detail": "quantum photons entanglement",
+               "source_quote": "quantum photons entanglement laboratory"}
+        with self.assertRaises(GroqError):
+            _validate_item(bad, ("title", "detail", "source_quote"), source, passages)
+
+    def test_run_task_weaknesses_recovers_citation_to_split_passage(self):
+        from studyai.workflows import _passage_index
+
+        source = "gravity planets orbit attraction mass " * 30
+        passages = _passage_index(source)
+        pid = list(passages)[1]
+        service = Mock()
+        service.chat.return_value = {"items": [{
+            "title": "Gravity", "detail": "gravity planets orbit attraction",
+            "source_refs": [pid]}]}
+        result = run_task("weaknesses", source, "en", service=service)
+        self.assertEqual(result["items"][0]["source_quote"], passages[pid])
+
+
 class AdaptiveQuizBatchTests(TestCase):
     def test_full_budget_keeps_default_batch_and_context(self):
         from studyai.course_processing import _adaptive_quiz_batch

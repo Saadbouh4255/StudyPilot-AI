@@ -163,6 +163,7 @@ function studentText(raw, lang = 'en') {
   if (/pending offline attempts are encrypted|unlock your offline pack to sync/i.test(raw)) return s.unlockOffline
   if (/quiz generation is taking longer|taking longer than expected/i.test(raw)) return s.quizTakingLonger
   if (/context_too_large|context length|context window|too large for the selected AI model|maximum context/i.test(raw)) return s.contextTooLarge
+  if (/cited a passage|could not cite|does not exist in the course/i.test(raw)) return s.unavailable
   if (/rate.?limit|quota|429|too many requests|busy/i.test(raw)) return s.busyAssistant
   if (/timeout|timed out|network|reach the server|could not be reached|failed to fetch|connection/i.test(raw)) return s.connectionError
   if (/groq|api key|credential|authentication failed|unsupported.*model|model.*unavailable|configure.*server|provider|missing_api_key|demo|demonstration/i.test(raw)) return s.unavailable

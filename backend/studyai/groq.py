@@ -106,6 +106,39 @@ def bounded_completion(function):
     return wrapped
 
 
+def parse_json_object(content):
+    """Parse a JSON object deterministically, recovering minor framing issues.
+
+    Handles surrounding whitespace, markdown code fences and brief preamble
+    text by decoding the first complete JSON object. Never invents content:
+    truncated or malformed JSON still raises ``invalid_json``.
+    """
+    if not isinstance(content, str):
+        raise GroqError("invalid_json", "The AI provider returned invalid JSON.")
+    text = content.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        lines = lines[1:]
+        while lines and lines[-1].strip().startswith("```"):
+            lines.pop()
+        text = "\n".join(lines).strip()
+    try:
+        result = json.loads(text)
+        if isinstance(result, dict):
+            return result
+    except (TypeError, ValueError):
+        pass
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"\{", text):
+        try:
+            result, _ = decoder.raw_decode(text[match.start():])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(result, dict):
+            return result
+    raise GroqError("invalid_json", "The AI provider returned invalid JSON.")
+
+
 def _check_request_budget(*, spend=False):
     budget = _request_budget.get()
     if budget is not None:
@@ -646,13 +679,7 @@ class GroqService:
         content = self._completion(messages, json_mode=structured, max_tokens=max_tokens or 1800)
         if not structured:
             return content
-        try:
-            result = json.loads(content)
-        except (TypeError, ValueError):
-            raise GroqError("invalid_json", "The AI provider returned invalid JSON.") from None
-        if not isinstance(result, dict):
-            raise GroqError("invalid_json", "The AI provider returned invalid JSON.")
-        return result
+        return parse_json_object(content)
 
     def chat_stream(self, system, user, *, context=None, structured=True, max_tokens=None):
         with completion_budget():
