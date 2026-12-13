@@ -227,7 +227,7 @@ def _job_payload(job):
     return payload
 
 
-def _recommendations_fingerprint(user, course, language):
+def _recommendations_fingerprint(user, course, language, kind="recommendations"):
     """Hash of every input that should invalidate cached recommendations."""
     attempts = list(
         QuizAttempt.objects.filter(user=user, quiz__course=course)
@@ -242,7 +242,7 @@ def _recommendations_fingerprint(user, course, language):
         "evidence_count": evidence.count(),
         "evidence_max_id": evidence.order_by("-id").values_list("id", flat=True).first(),
         "goals": profile.goals, "study_minutes": profile.study_minutes,
-        "language": language or "",
+        "language": language or "", "kind": kind,
     }
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
@@ -368,21 +368,21 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
         recommendation_fingerprint = None
         if kind in ("recommendations", "weaknesses", "study_plan"):
             # Personalized progress features need only progress evidence, not
-            # a full course dump: cap details and shared context for all.
+            # a full course dump: cap details and shared context for all, and
+            # reuse cached results while the learning data is unchanged.
             details = details[:1800]
             shared_context = (shared_context or "")[:1200] or None
-        if kind == "recommendations":
             recommendation_fingerprint = _recommendations_fingerprint(
-                request.user, course, language)
+                request.user, course, language, kind)
             if not data.get("regenerate"):
                 cached = RecommendationCache.objects.filter(
-                    user=request.user, course=course,
+                    user=request.user, course=course, kind=kind,
                     fingerprint=recommendation_fingerprint).first()
                 if cached is not None:
                     return JsonResponse({
                         "items": cached.items, "cached": True,
                         "generated_at": cached.updated_at.isoformat(),
-                        "course_id": str(course.id), "language": language,
+                        "course_id": str(course.id), "language": language, "kind": kind,
                     })
         if kind == "quiz":
             # Never duplicate an active generation for the same course: the
@@ -584,12 +584,13 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
                 result["question_count"] = quiz_count
                 result["difficulty"] = quiz_difficulty
                 result["coverage"] = quiz_coverage
-        elif kind == "recommendations":
+        elif kind in ("recommendations", "weaknesses", "study_plan"):
             result["cached"] = False
             result["course_id"] = str(course.id)
+            result["kind"] = kind
             if recommendation_fingerprint:
                 RecommendationCache.objects.update_or_create(
-                    user=request.user, course=course, fingerprint=recommendation_fingerprint,
+                    user=request.user, course=course, kind=kind, fingerprint=recommendation_fingerprint,
                     defaults={"items": result.get("items", []), "language": language})
         elif kind == "tutor":
             TutorMessage.objects.create(course=course, user=request.user, question=details,
@@ -1824,14 +1825,17 @@ def recommendations(request):
         if course is None:
             return _error("invalid_input", "Provide a valid course_id from course analysis.", 400)
         language = request.GET.get("language") or profile_for(request.user).language
-        fingerprint = _recommendations_fingerprint(request.user, course, language)
+        kind = request.GET.get("kind") or "recommendations"
+        if kind not in ("recommendations", "weaknesses", "study_plan"):
+            return _error("invalid_input", "kind must be recommendations, weaknesses or study_plan.", 400)
+        fingerprint = _recommendations_fingerprint(request.user, course, language, kind)
         cached = RecommendationCache.objects.filter(
-            user=request.user, course=course, fingerprint=fingerprint).first()
+            user=request.user, course=course, kind=kind, fingerprint=fingerprint).first()
         if cached is None:
-            return JsonResponse({"items": None, "cached": False, "course_id": str(course.id)})
+            return JsonResponse({"items": None, "cached": False, "course_id": str(course.id), "kind": kind})
         return JsonResponse({
             "items": cached.items, "cached": True,
             "generated_at": cached.updated_at.isoformat(),
-            "course_id": str(course.id), "language": language,
+            "course_id": str(course.id), "language": language, "kind": kind,
         })
     return _execute(request, "recommendations")

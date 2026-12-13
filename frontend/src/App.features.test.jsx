@@ -81,7 +81,7 @@ describe('Phase C-G UI integration', () => {
 
   it('loads cached recommendations without a generation request and regenerates only on explicit click', async () => {
     mockBackend({
-      '/recommendations/?course_id=course-1&language=en': async () => ({
+      '/recommendations/?course_id=course-1&language=en&kind=recommendations': async () => ({
         items: [{ title: 'Cached gravity recommendation', detail: 'Revisit gravity.', source_quote: 'Gravity keeps planets in orbit.' }],
         cached: true,
       }),
@@ -96,6 +96,28 @@ describe('Phase C-G UI integration', () => {
     expect(api.mock.calls.some(([path, options]) => path === '/recommendations/' && options?.method === 'POST')).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: /Get recommendations/ }))
     expect(await screen.findByRole('heading', { name: 'Fresh recommendation' })).toBeInTheDocument()
+  })
+
+  it('automatically retries a quota-deferred request without another click or error toast', async () => {
+    let attempts = 0
+    mockBackend({
+      '/recommendations/': async () => {
+        attempts += 1
+        if (attempts === 1) {
+          const error = new Error('Groq is rate limited. Please retry in about 1 seconds.')
+          error.code = 'rate_limited'
+          error.retryAfter = 0.1
+          throw error
+        }
+        return { items: [{ title: 'Recovered recommendation', detail: 'Practice orbits.', source_quote: 'Gravity keeps planets in orbit.' }], cached: false }
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Study plan' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Get recommendations/ }))
+    expect(await screen.findByRole('heading', { name: 'Recovered recommendation' })).toBeInTheDocument()
+    expect(attempts).toBe(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('saves offline study pack from export center', async () => {

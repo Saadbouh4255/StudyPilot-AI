@@ -203,9 +203,19 @@ describe('StudyPilot interface', () => {
     })
   })
 
-  it('displays Groq cooldown errors and never inserts fake course content', async () => {
+  it('automatically retries quota-delayed analysis without inserting fake course content', async () => {
+    let attempts = 0
     mockBackend({
-      '/courses/analyze/': async () => { throw new Error('Groq is rate limited. Please retry in about 47 seconds.') },
+      '/courses/analyze/': async () => {
+        attempts += 1
+        if (attempts === 1) {
+          const error = new Error('Groq is rate limited. Please retry in about 1 seconds.')
+          error.code = 'rate_limited'
+          error.retryAfter = 0.1
+          throw error
+        }
+        return { course_id: course.id, status: 'queued', progress: 0, total: 1 }
+      },
     })
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
@@ -213,8 +223,9 @@ describe('StudyPilot interface', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Paste text' }))
     fireEvent.change(screen.getByLabelText('Course content'), { target: { value: 'A course about gravity.' } })
     fireEvent.click(screen.getByRole('button', { name: /Analyze course/i }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/helping a lot of students right now/i)
-    expect(screen.queryByRole('heading', { name: 'A course about gravity.' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Physics' })).toBeInTheDocument()
+    expect(attempts).toBe(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('shows friendly copy instead of raw technical validation messages', async () => {

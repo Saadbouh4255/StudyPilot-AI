@@ -780,10 +780,10 @@ def run_tutor_stream(course_text, language="en", *, details="", history=None, se
         language = 'ar'
     system = _system_prompt("tutor", language)
     client = service or get_service("tutor")
-    course_text, passages = _fit_passages_for_client(client, course_text, details, history, system, shared_context, 1800)
+    course_text, passages = _fit_passages_for_client(client, course_text, details, history, system, shared_context, 6144)
     prompt = _user_prompt(course_text, details, shared_context, passages=passages)
     extractor = _AnswerExtractor()
-    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 3072} if isinstance(client, GroqService) else {})):
+    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, GroqService) else {})):
         delta = extractor.feed(piece)
         if delta:
             yield delta
@@ -808,10 +808,10 @@ def run_teachback_stream(course_text, language="en", *, details="", history=None
         language = 'ar'
     system = _system_prompt("teach_back", language)
     client = service or get_service("teach_back")
-    course_text, passages = _fit_passages_for_client(client, course_text, details, history, system, shared_context, 1800)
+    course_text, passages = _fit_passages_for_client(client, course_text, details, history, system, shared_context, 6144)
     prompt = _user_prompt(course_text, details, shared_context, passages=passages)
     extractor = _AnswerExtractor()
-    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 3072} if isinstance(client, GroqService) else {})):
+    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, GroqService) else {})):
         delta = extractor.feed(piece)
         if delta:
             yield delta
@@ -947,7 +947,7 @@ def run_global_tutor_stream(passages, web_results, language="en", *, details="",
     system, prompt = _global_tutor_prompt(language, details, passages, web_results, shared_context)
     client = service or get_service("tutor")
     extractor = _AnswerExtractor()
-    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 3072} if isinstance(client, GroqService) else {})):
+    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, GroqService) else {})):
         delta = extractor.feed(piece)
         if delta:
             yield delta
@@ -966,7 +966,7 @@ def run_global_tutor(passages, web_results, language="en", *, details="", histor
     system, prompt = _global_tutor_prompt(language, details, passages, web_results, shared_context)
     client = service or get_service("tutor")
     with completion_budget():
-        result = client.chat(system, prompt, context=history, structured=True, **({"max_tokens": 3072} if isinstance(client, GroqService) else {}))
+        result = client.chat(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, GroqService) else {}))
     return _validate_global_tutor_result(result, passages, web_results)
 
 
@@ -1111,8 +1111,8 @@ def _run_task(kind, course_text, language="en", *, details="", history=None, ser
         # Rebuild the prompt for THIS client's model window before any call:
         # a fallback with a smaller context never receives the primary's
         # oversized prompt unchanged, and validation uses the same subset.
-        output_budget = 3072 if kind in (
-            "analysis", "tutor", "teach_back", "weaknesses", "study_plan",
+        output_budget = 6144 if kind in ("tutor", "teach_back") else 3072 if kind in (
+            "analysis", "weaknesses", "study_plan",
             "recommendations", "follow_ups", "explanation", "mistake_diagnosis",
             "knowledge_dna", "exam_rescue", "offline_study_pack",
         ) else 1800

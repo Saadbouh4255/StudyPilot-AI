@@ -382,7 +382,7 @@ class QuotaScheduler:
         if priority is None:
             priority = FEATURE_PRIORITY.get(feature, 1)
         if wait_budget is None:
-            wait_budget = float(getattr(settings, "AI_SCHEDULER_WAIT_SECONDS", 30) or 0)
+            wait_budget = float(getattr(settings, "AI_SCHEDULER_WAIT_SECONDS", 90) or 0)
         reserve = int(getattr(settings, "AI_INTERACTIVE_TOKEN_RESERVE", 2500) or 0)
         max_wait = float(getattr(settings, "AI_BACKGROUND_MAX_WAIT_SECONDS", 600) or 0)
         est = int(est_tokens or 0)

@@ -80,7 +80,8 @@ GROQ_FEATURE_FALLBACK_MODELS = {
 # how long a background request may wait inline before deferring to its
 # worker's pause/resume cycle, and the anti-starvation limit.
 AI_INTERACTIVE_TOKEN_RESERVE = max(0, int(os.getenv("AI_INTERACTIVE_TOKEN_RESERVE", "2500")))
-AI_SCHEDULER_WAIT_SECONDS = max(0, int(os.getenv("AI_SCHEDULER_WAIT_SECONDS", "30")))
+AI_SCHEDULER_WAIT_SECONDS = max(0, int(os.getenv("AI_SCHEDULER_WAIT_SECONDS", "90")))
+AI_QUEUE_MAX_WAIT_SECONDS = max(0, int(os.getenv("AI_QUEUE_MAX_WAIT_SECONDS", "90")))
 AI_BACKGROUND_MAX_WAIT_SECONDS = max(0, int(os.getenv("AI_BACKGROUND_MAX_WAIT_SECONDS", "600")))
 GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
 CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in os.getenv(

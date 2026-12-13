@@ -80,17 +80,16 @@ class GroqServiceTests(SimpleTestCase):
             service.verify_model()
         self.assertEqual(context.exception.code, "timeout")
 
-    def test_long_provider_cooldown_is_forwarded_without_repeated_requests(self):
-        service, session = self.make_service(response(status=429, headers={"Retry-After": "47"}))
-        with self.assertRaises(GroqError) as context:
-            service.verify_model()
-        self.assertEqual(context.exception.code, "rate_limited")
-        self.assertEqual(context.exception.retry_after, 47)
-        self.assertEqual(session.request.call_count, 1)
-        with self.assertRaises(GroqError) as context:
-            service.verify_model()
-        self.assertGreater(context.exception.retry_after, 0)
-        self.assertEqual(session.request.call_count, 1)
+    def test_long_provider_cooldown_waits_then_retries_the_catalog_request(self):
+        limited = response(status=429, headers={"Retry-After": "47"})
+        service, session = self.make_service(
+            limited, response({"data": [{"id": "test-model"}]}))
+        service.verify_model()
+        self.assertEqual(session.request.call_count, 2)
+        self.assertEqual(service._retry_after(limited), 47)
+        # Verified state is cached: a second verification makes no HTTP call.
+        service.verify_model()
+        self.assertEqual(session.request.call_count, 2)
 
     def test_oversized_request_is_compacted_before_http_for_allam(self):
         service, session = self.make_service(completion({"answer": "ok"}))
@@ -191,6 +190,37 @@ class GroqServiceTests(SimpleTestCase):
             service.chat("System", "hello")
         self.assertEqual(context.exception.code, "invalid_json")
 
+    def test_429_waits_for_retry_after_and_retries_same_request_once(self):
+        service, session = self.make_service(
+            response(status=429, headers={"Retry-After": "2"}),
+            completion({"answer": "ok"}),
+        )
+        service.sleep = Mock()
+        result = service.chat("System", "hello", structured=False)
+        self.assertIn("ok", result)
+        self.assertEqual(session.request.call_count, 2)
+        service.sleep.assert_called_once_with(2.0)
+
+    def test_stream_429_waits_and_retries_before_first_token(self):
+        payload = json.dumps({"answer": "streamed"})
+        ok_stream = Mock(status_code=200, ok=True, headers={})
+        ok_stream.iter_lines.return_value = [
+            f'data: {json.dumps({"choices": [{"delta": {"content": payload}, "finish_reason": None}]})}',
+            'data: {"choices": [{"delta": {}, "finish_reason": "stop"}]}',
+            "data: [DONE]",
+        ]
+        limited = response(status=429, headers={"Retry-After": "2"})
+        session = Mock()
+        session.post.side_effect = [limited, ok_stream]
+        service = GroqService(key="k", model="allam-2-7b", session=session)
+        service.sleep = Mock()
+        with patch.object(service, "_model_chain", return_value=["allam-2-7b"]), \
+                patch.object(service, "_cooldown_block", return_value=0):
+            pieces = list(service.chat_stream("System", "hello"))
+        self.assertIn("streamed", "".join(pieces))
+        self.assertEqual(session.post.call_count, 2)
+        service.sleep.assert_called_once_with(2.0)
+
     def test_cooldown_also_blocks_smaller_requests_and_other_feature_keys(self):
         service, session = self.make_service(response({"data": [{"id": "test-model"}]}))
         # A 429 on a large request arms a long cooldown sized for that request.
@@ -208,11 +238,10 @@ class GroqServiceTests(SimpleTestCase):
     def test_rate_limit_message_can_supply_cooldown_without_leaking_provider_text(self):
         limited = response({"error": {"message": "Account details: Please try again in 2.4s."}}, status=429)
         service, session = self.make_service(limited, response({"data": [{"id": "test-model"}]}))
-        with self.assertRaises(GroqError) as context:
-            service.verify_model()
-        self.assertEqual(context.exception.code, "rate_limited")
-        self.assertNotIn("Account details", str(context.exception))
-        self.assertEqual(session.request.call_count, 1)
+        # The 429 wait is honored and the catalog request then succeeds;
+        # provider message text never reaches callers.
+        service.verify_model()
+        self.assertEqual(session.request.call_count, 2)
         self.assertEqual(service._retry_after(limited), 3)
         limited.json.return_value["error"]["message"] = "Please try again in 1m20s."
         self.assertEqual(service._retry_after(limited), 80)
@@ -354,8 +383,9 @@ class GroqServiceTests(SimpleTestCase):
         with self.assertRaises(GroqError) as error:
             run_task("quiz", SOURCE, service=service, question_count=2)
         self.assertEqual(error.exception.code, "rate_limited")
+        self.assertEqual(error.exception.retry_after, 7)
         self.assertEqual(session.request.call_count, 2)
-        service.sleep.assert_not_called()
+        service.sleep.assert_called_once_with(3.0)
 
 
 class WorkflowTests(SimpleTestCase):

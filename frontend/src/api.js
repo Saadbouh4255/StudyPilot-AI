@@ -23,6 +23,7 @@ export async function api(path, { method = 'GET', body, ...options } = {}) {
   if (!response.ok) {
     const msg = data.error?.message || 'Something went wrong. Please try again.'
     const err = new Error(msg)
+    if (data.error?.code) err.code = data.error.code
     if (data.error?.retry_after != null) err.retryAfter = data.error.retry_after
     throw err
   }

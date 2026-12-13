@@ -141,6 +141,22 @@ class SchedulerIntegrationTests(TestCase):
         self.assertEqual(ctx.exception.rate_limit_kind, "tokens")
         session.request.assert_not_called()
 
+    def test_background_request_waits_for_token_refill_instead_of_failing(self):
+        get_scheduler().record_headers({
+            "x-ratelimit-limit-tokens": "8000",
+            "x-ratelimit-remaining-tokens": "2400",
+            "x-ratelimit-reset-tokens": "2s",
+        }, model="m")
+        ok = Mock(status_code=200, ok=True, headers={})
+        ok.json.return_value = {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}
+        session = Mock()
+        session.request.return_value = ok
+        service = GroqService(key="k", model="m", feature="quiz", session=session)
+        with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=90):
+            result = service.chat("sys", "user", structured=False)
+        self.assertEqual(result, "ok")
+        session.request.assert_called_once()
+
     def test_provider_cooldown_survives_scheduler_and_feature_service_recreation(self):
         scheduler = QuotaScheduler()
         scheduler.record_cooldown("shared-model", 600, "tokens")

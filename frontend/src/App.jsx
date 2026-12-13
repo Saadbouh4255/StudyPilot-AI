@@ -946,6 +946,8 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
     // started but was interrupted/failed (never fall back: that would spend a
     // second provider request), null = transport unavailable before any
     // response, so the non-streaming endpoint may be used.
+    let waited = 0
+    for (;;) {
     let res
     try {
       const token = decodeURIComponent(
@@ -964,6 +966,7 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
     if (!res?.ok || !res.body?.getReader) return null
     let partial = ''
     let started = false
+    let restartDelay = null
     try {
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
@@ -998,6 +1001,16 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
             await refresh()
             return true
           } else if (event.type === 'error') {
+            const retryable = !partial && (event.code === 'rate_limited' || event.code === 'quota_deferred')
+            if (retryable) {
+              const rawDelay = Number(event.retry_after)
+              const delay = Math.min(Math.max(Number.isFinite(rawDelay) && rawDelay > 0 ? rawDelay : 5, 0.2), 30)
+              if (waited + delay <= 240) {
+                restartDelay = delay
+                waited += delay
+                break
+              }
+            }
             setLive((prev) => (prev ? { ...prev, answer: partial, interrupted: true } : prev))
             notify?.(studentText(event.message || s.tutorFailed, lang))
             return false
@@ -1011,11 +1024,18 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
       }
       return null
     }
+    if (restartDelay !== null) {
+      // Queued before the first token: keep the typing indicator (sending
+      // stays true in submit) and resume the same logical request.
+      await new Promise((resolve) => setTimeout(resolve, restartDelay * 1000))
+      continue
+    }
     if (partial) {
       setLive((prev) => (prev ? { ...prev, answer: partial, interrupted: true } : prev))
       return false
     }
     return null
+    }
   }
   const submit = async (event) => {
     event.preventDefault()
@@ -1688,9 +1708,16 @@ function PlanPage({ courses, profile, results, run, busy, initialMode = 'regular
   useEffect(() => {
     if (!selected) return undefined
     let active = true
-    api(`/recommendations/?course_id=${selected}&language=${lang}`)
-      .then((data) => { if (active && data?.items?.length) setRecommendations(data.items) })
-      .catch(() => {})
+    const loaders = [
+      ['recommendations', setRecommendations],
+      ['weaknesses', setWeaknesses],
+      ['study_plan', setPlan],
+    ]
+    loaders.forEach(([kind, setter]) => {
+      api(`/recommendations/?course_id=${selected}&language=${lang}&kind=${kind}`)
+        .then((data) => { if (active && data?.items?.length) setter(data.items) })
+        .catch(() => {})
+    })
     return () => { active = false }
   }, [selected, lang])
   const study = async (path, setter, extra = {}) => {
@@ -1720,8 +1747,8 @@ function PlanPage({ courses, profile, results, run, busy, initialMode = 'regular
       <select id="plan-course" value={selected} onChange={(e) => { setSelected(e.target.value); setPlan(null); setWeaknesses(null); setRecommendations(null) }}>
         {courses.map((course) => <option key={course.id} value={course.id}>{course.title}</option>)}</select>
       {courses.length ? <div className="action-row">
-        <button className="button primary" disabled={busy} onClick={() => study('/study-plan/', setPlan)}><Target size={17} /> {tr3('Create study plan', 'Créer le plan d’étude', 'أنشئ خطة الدراسة')}</button>
-        <button className="button outline" disabled={busy} onClick={() => study('/weaknesses/', setWeaknesses)}>{tr3('Analyze weaknesses', 'Analyser les points faibles', 'حلّل نقاط الضعف')}</button>
+        <button className="button primary" disabled={busy} onClick={() => study('/study-plan/', setPlan, { regenerate: true })}><Target size={17} /> {tr3('Create study plan', 'Créer le plan d’étude', 'أنشئ خطة الدراسة')}</button>
+        <button className="button outline" disabled={busy} onClick={() => study('/weaknesses/', setWeaknesses, { regenerate: true })}>{tr3('Analyze weaknesses', 'Analyser les points faibles', 'حلّل نقاط الضعف')}</button>
         <button className="button outline" disabled={busy} onClick={() => study('/recommendations/', setRecommendations, { regenerate: true })}>{tr3('Get recommendations', 'Obtenir des recommandations', 'احصل على توصيات')}</button>
       </div> : <p className="muted top-gap">{tr3('Add a course to start planning your learning.', 'Ajoutez un cours pour commencer à planifier.', 'أضف مقرراً للبدء في التخطيط.')}</p>}
       {mode === 'exam_rescue' && courses.length > 0 && <div className="top-gap stack">
@@ -2113,7 +2140,24 @@ export default function App() {
   }, [selectedCourse, currentStatus])
   const task = async (callback) => {
     setNotice(''); setBusy(true)
-    try { return await callback() } catch (error) { setNotice(error.message); return null }
+    let waited = 0
+    try {
+      for (;;) {
+        try { return await callback() } catch (error) {
+          const code = error?.code || ''
+          const retryable = code === 'rate_limited' || code === 'quota_deferred'
+            || /rate.?limit|quota|retry in about/i.test(error?.message || '')
+          if (!retryable) throw error
+          const rawDelay = Number(error?.retryAfter)
+          const delay = Math.min(Math.max(Number.isFinite(rawDelay) && rawDelay > 0 ? rawDelay : 5, 0.2), 30)
+          if (waited + delay > 240) throw error
+          waited += delay
+          // Queued: keep the busy indicator running and resume automatically
+          // instead of surfacing a recoverable quota delay as an error.
+          await new Promise((resolve) => setTimeout(resolve, delay * 1000))
+        }
+      }
+    } catch (error) { setNotice(error.message); return null }
     finally { setBusy(false) }
   }
   const navigate = (target, options = {}) => {

@@ -641,6 +641,7 @@ class RecommendationCache(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="recommendation_caches")
     course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="recommendation_caches")
     fingerprint = models.CharField(max_length=64, db_index=True)
+    kind = models.CharField(max_length=24, default="recommendations", db_index=True)
     items = models.JSONField(default=list, blank=True)
     language = models.CharField(max_length=2, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -648,7 +649,7 @@ class RecommendationCache(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["user", "course", "fingerprint"], name="uniq_recommendation_cache"),
+            models.UniqueConstraint(fields=["user", "course", "fingerprint", "kind"], name="uniq_progress_cache"),
         ]
 
 
