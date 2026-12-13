@@ -128,8 +128,9 @@ class ModelChainTests(TestCase):
             svc = GroqService(key="k", model="bad-primary", feature="tutor", session=session, sleep=lambda _: None)
             result = svc.chat("Return JSON.", "hello", structured=True)
         self.assertEqual(result["answer"], "fallback ok")
-        # Primary rejected at three doubling budgets before falling back.
-        self.assertEqual(session.primary_real_calls, 3)
+        # Spend the single recovery opportunity on the alternate model,
+        # rather than doubling/replaying the rejected primary first.
+        self.assertEqual(session.primary_real_calls, 1)
 
     def test_run_task_falls_back_to_next_model_on_persistent_ungrounded(self):
         from unittest.mock import patch as mock_patch

@@ -107,6 +107,41 @@ class QuotaScheduler:
     def __init__(self):
         self._lock = threading.Lock()
         self._mem = {}  # scope -> state dict (fallback when DB unavailable)
+        self._cooldowns = {}
+
+    def record_cooldown(self, model, delay, kind=None):
+        """Share explicit provider backoff across feature keys and processes."""
+        scope = _scope(model)
+        until = timezone.now() + timedelta(seconds=delay)
+        try:
+            from django.db.models import Q
+            from studyai.models import AiQuotaState
+
+            self._row(scope)
+
+            def save():
+                AiQuotaState.objects.filter(scope=scope).filter(
+                    Q(provider_retry_at__isnull=True) | Q(provider_retry_at__lt=until),
+                ).update(provider_retry_at=until, provider_limit_kind=kind or "")
+
+            self._db(save)
+        except _DBUnavailable:
+            with self._lock:
+                previous = self._cooldowns.get(scope, (0, None))
+                self._cooldowns[scope] = max(
+                    previous, (time.monotonic() + delay, kind), key=lambda item: item[0],
+                )
+
+    def provider_cooldown(self, model):
+        scope = _scope(model)
+        try:
+            row = self._row(scope)
+            delay = math.ceil((row.provider_retry_at - timezone.now()).total_seconds()) if row.provider_retry_at else 0
+            return max(0, delay), row.provider_limit_kind or None
+        except _DBUnavailable:
+            with self._lock:
+                until, kind = self._cooldowns.get(scope, (0, None))
+                return max(0, math.ceil(until - time.monotonic())), kind
 
     # -- low-level DB helpers (with locked-database retries) ------------------
     def _db(self, fn):
@@ -275,8 +310,10 @@ class QuotaScheduler:
         with self._lock:
             if model is None:
                 self._mem.clear()
+                self._cooldowns.clear()
             else:
                 self._mem.pop(_scope(model), None)
+                self._cooldowns.pop(_scope(model), None)
         try:
             from studyai.models import AiQuotaState
 

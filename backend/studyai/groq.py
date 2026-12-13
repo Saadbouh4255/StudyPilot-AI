@@ -5,9 +5,11 @@ import math
 import random
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from functools import lru_cache
+from functools import lru_cache, wraps
 from threading import BoundedSemaphore, Lock
 
 import requests
@@ -46,6 +48,44 @@ DEFAULT_FALLBACKS = {
 }
 
 _feature_slots = {}
+_request_budget = ContextVar("groq_request_budget", default=None)
+
+
+@contextmanager
+def completion_budget():
+    """One budget across nested transport, model and validation retries.
+
+    Mutable state is shared by sibling services in this execution context,
+    not by concurrent requests. Only actual completion HTTP attempts spend it.
+    """
+    if _request_budget.get() is not None:
+        yield
+        return
+    token = _request_budget.set({"remaining": 2})
+    try:
+        yield
+    finally:
+        _request_budget.reset(token)
+
+
+def bounded_completion(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        with completion_budget():
+            return function(*args, **kwargs)
+    return wrapped
+
+
+def _check_request_budget(*, spend=False):
+    budget = _request_budget.get()
+    if budget is not None:
+        if budget["remaining"] <= 0:
+            raise GroqError(
+                "request_budget_exhausted",
+                "The AI could not finish within two generation attempts. Saved progress is preserved.",
+            )
+        if spend:
+            budget["remaining"] -= 1
 
 
 def _slot_for(feature):
@@ -214,19 +254,12 @@ class GroqService:
         return None
 
     def _cooldown_block(self, model, est):
-        """Seconds of cooldown blocking a request of ``est`` tokens, else 0.
-
-        Provider retry waits are sized for the request that triggered the
-        429: a much smaller request may already fit the refilled bucket, so
-        it is allowed through (a fresh 429 simply re-arms the cooldown)."""
+        """Respect provider backoff even for smaller requests and other keys."""
         state = self._state(model)
-        remaining = math.ceil(state["cooldown_until"] - time.monotonic())
-        if remaining <= 0:
-            return 0
-        cooldown_est = state.get("cooldown_est") or 0
-        if cooldown_est and est and int(est) < cooldown_est * 0.75:
-            return 0
-        return remaining
+        remaining, kind = get_scheduler().provider_cooldown(model)
+        if kind:
+            state["last_kind"] = kind
+        return max(0, remaining, math.ceil(state["cooldown_until"] - time.monotonic()))
 
     def _rate_error(self, delay, kind=None, model=None, est=0):
         state = self._state(model or self.model)
@@ -236,6 +269,7 @@ class GroqService:
         state["last_kind"] = kind
         self._rate_limited_until = state["cooldown_until"]
         self._last_rate_limit_kind = kind
+        get_scheduler().record_cooldown(model or self.model, delay, kind)
         return GroqError(
             "rate_limited",
             f"Groq is rate limited. Please retry in about {delay} seconds.",
@@ -259,6 +293,8 @@ class GroqService:
         effective_model = model_override or (payload or {}).get("model") or self.model
         is_catalog = path == "models"
         est = self._estimated_tokens(payload)
+        if not is_catalog:
+            _check_request_budget()
         # Cooldown check BEFORE the scheduler gate: a cooled-down model must
         # not burn shared quota (the gate spends on entry) for a request
         # that will never reach the provider.
@@ -269,27 +305,30 @@ class GroqService:
                 "rate_limited", f"Groq is rate limited. Please retry in about {remaining} seconds.",
                 429, retry_after=remaining, rate_limit_kind=state.get("last_kind"),
             )
-        # Central quota scheduling per effective model scope: interactive
-        # features draw on the reserve, background features defer while
-        # shared tokens are below reserve+cost. Catalog calls are ungated.
-        try:
-            get_scheduler().before_request(
-                self.feature, est_tokens=est, priority=self.priority, model=effective_model,
-            )
-        except DeferredRequest as deferred:
-            # Internal scheduler deferral (reserve protection) — distinct code
-            # from a provider 429 so logs/UI can tell the two apart. Workers
-            # treat it exactly like a provider rate-limit pause.
-            raise GroqError(
-                "quota_deferred",
-                f"Waiting for Groq quota (scheduler reserve); retry in about {deferred.retry_after} seconds.",
-                429, retry_after=deferred.retry_after, rate_limit_kind=deferred.kind,
-            ) from None
         slot = _slot_for(self.feature)
-        for attempt in range(3):
+        budget = _request_budget.get()
+        attempts = min(3, budget["remaining"]) if budget is not None and not is_catalog else 3
+        for attempt in range(attempts):
+            if not is_catalog:
+                _check_request_budget()
+                # Every actual attempt reserves its own cost. Background
+                # work defers immediately; the worker owns the retry timer.
+                try:
+                    get_scheduler().before_request(
+                        self.feature, est_tokens=est, priority=self.priority, model=effective_model,
+                        wait_budget=0 if self.priority > 0 else None,
+                    )
+                except DeferredRequest as deferred:
+                    raise GroqError(
+                        "quota_deferred",
+                        f"Waiting for Groq quota (scheduler reserve); retry in about {deferred.retry_after} seconds.",
+                        429, retry_after=deferred.retry_after, rate_limit_kind=deferred.kind,
+                    ) from None
             try:
                 slot.acquire()
                 try:
+                    if not is_catalog:
+                        _check_request_budget(spend=True)
                     response = self.session.request(
                         method, f"{self.base_url}/{path}",
                         headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"},
@@ -297,27 +336,23 @@ class GroqService:
                     )
                 finally:
                     slot.release()
-                get_scheduler().record_headers(response.headers, model=effective_model)
+                if not is_catalog:
+                    get_scheduler().record_headers(response.headers, model=effective_model)
             except requests.Timeout:
-                if attempt < 2:
+                if attempt < attempts - 1:
                     self.sleep(min(8, 0.5 * 2**attempt))
                     continue
                 raise GroqError("timeout", "The AI provider timed out. Please try again.", 504) from None
             except requests.RequestException:
-                if attempt < 2:
+                if attempt < attempts - 1:
                     self.sleep(min(8, 0.5 * 2**attempt))
                     continue
                 raise GroqError("network_error", "The AI provider could not be reached. Please try again.", 503) from None
             if response.status_code == 429:
                 wait = self._retry_after(response)
                 kind = self._rate_limit_kind(response)
-                if wait is not None and wait > 20:
-                    raise self._rate_error(wait, kind, model=effective_model, est=est)
-                if attempt < 2:
-                    self.sleep(wait if wait is not None else min(8, 0.5 * 2**attempt + random.uniform(0, 0.2)))
-                    continue
                 raise self._rate_error(wait or 10, kind, model=effective_model, est=est)
-            if response.status_code in (500, 502, 503, 504) and attempt < 2:
+            if response.status_code in (500, 502, 503, 504) and attempt < attempts - 1:
                 self.sleep(min(8, 0.5 * 2**attempt + random.uniform(0, 0.2)))
                 continue
             if not response.ok:
@@ -386,7 +421,8 @@ class GroqService:
         """Check catalog availability and probe JSON mode before structured work (cached for an hour)."""
         self._verify_for(self.model, structured=structured)
 
-    def _completion_with_model(self, model, messages, *, json_mode=False, max_tokens=1800):
+    def _completion_with_model(self, model, messages, *, json_mode=False, max_tokens=1800,
+                               retry_rejection=True):
         max_allowed = self._state(model)["max_tokens"]
         budget = min(max_tokens, max_allowed)
         for attempt in range(3):
@@ -399,7 +435,7 @@ class GroqService:
                 # Long structured outputs can fail provider JSON validation
                 # when truncated by the token budget; retry once with a
                 # doubled budget on the same model before falling back.
-                if exc.code == "provider_rejected" and attempt < 2 and budget < max_allowed:
+                if retry_rejection and exc.code == "provider_rejected" and attempt < 2 and budget < max_allowed:
                     budget = min(max_allowed, budget * 2)
                     continue
                 raise
@@ -439,10 +475,14 @@ class GroqService:
         last_exc = None
         for index, model in enumerate(chain):
             try:
-                self._verify_for(model, structured=json_mode)
+                # The real completion validates availability/JSON support.
+                # Capability probes belong only to explicit diagnostics.
                 return self._completion_with_model(
-                    model, messages, json_mode=json_mode, max_tokens=max_tokens)
+                    model, messages, json_mode=json_mode, max_tokens=max_tokens,
+                    retry_rejection=index == len(chain) - 1)
             except GroqError as exc:
+                if exc.code == "request_budget_exhausted" and last_exc is not None:
+                    raise last_exc
                 # Quota exhaustion and structured-output rejection (JSON-mode
                 # validation or unsupported model) fall through to the next
                 # quality-compatible model; genuine errors still surface.
@@ -452,9 +492,8 @@ class GroqService:
                 raise
         raise last_exc
 
+    @bounded_completion
     def chat(self, system, user, *, context=None, structured=True, max_tokens=None):
-        # Verification happens per model inside _completion so a quota-
-        # exhausted primary falls through to its fallback chain.
         messages = [{"role": "system", "content": system}]
         for entry in context or []:
             if (not isinstance(entry, dict) or entry.get("role") not in ("user", "assistant")
@@ -474,6 +513,12 @@ class GroqService:
         return result
 
     def chat_stream(self, system, user, *, context=None, structured=True, max_tokens=None):
+        with completion_budget():
+            yield from self._chat_stream(
+                system, user, context=context, structured=structured, max_tokens=max_tokens,
+            )
+
+    def _chat_stream(self, system, user, *, context=None, structured=True, max_tokens=None):
         """Yield completion text deltas as they arrive (SSE streaming).
 
         Same quota gating, cooldowns, and error mapping as _request/chat.
@@ -493,12 +538,14 @@ class GroqService:
         for index, model in enumerate(chain):
             yielded = False
             try:
-                self._verify_for(model, structured=structured)
+                self._configured()
                 for piece in self._stream_with_model(model, messages, structured=structured, max_tokens=max_tokens):
                     yielded = True
                     yield piece
                 return
             except GroqError as exc:
+                if exc.code == "request_budget_exhausted" and last_exc is not None:
+                    raise last_exc
                 if not yielded and exc.code in ("rate_limited", "quota_deferred", "provider_rejected", "unsupported_model") and index < len(chain) - 1:
                     last_exc = exc
                     continue
@@ -511,6 +558,7 @@ class GroqService:
         if structured:
             payload["response_format"] = {"type": "json_object"}
         est = self._estimated_tokens(payload)
+        _check_request_budget()
         state = self._state(model)
         remaining = self._cooldown_block(model, est)
         if remaining > 0:
@@ -521,6 +569,7 @@ class GroqService:
         try:
             get_scheduler().before_request(
                 self.feature, est_tokens=est, priority=self.priority, model=model,
+                wait_budget=0 if self.priority > 0 else None,
             )
         except DeferredRequest as deferred:
             raise GroqError(
@@ -532,6 +581,7 @@ class GroqService:
         slot.acquire()
         try:
             try:
+                _check_request_budget(spend=True)
                 response = self.session.post(
                     f"{self.base_url}/chat/completions",
                     headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"},

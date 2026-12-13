@@ -1,7 +1,7 @@
 import threading
 import time
 from datetime import timedelta
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
@@ -29,7 +29,8 @@ class SchedulerTests(TestCase):
         self.assertEqual(FEATURE_PRIORITY["quiz"], 1)
 
     def test_unknown_remaining_allows_background(self):
-        with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0):
+        with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=30), \
+                patch("studyai.ai_scheduler.time.sleep", side_effect=AssertionError("Worker must defer immediately")):
             self.scheduler.before_request("quiz", est_tokens=4000)
 
     def test_background_deferred_below_reserve_interactive_proceeds(self):
@@ -139,6 +140,24 @@ class SchedulerIntegrationTests(TestCase):
         self.assertEqual(ctx.exception.code, "quota_deferred")
         self.assertEqual(ctx.exception.rate_limit_kind, "tokens")
         session.request.assert_not_called()
+
+    def test_provider_cooldown_survives_scheduler_and_feature_service_recreation(self):
+        scheduler = QuotaScheduler()
+        scheduler.record_cooldown("shared-model", 600, "tokens")
+        # A short later backoff must never shorten the original deadline.
+        QuotaScheduler().record_cooldown("shared-model", 2, "requests")
+        delay, kind = QuotaScheduler().provider_cooldown("shared-model")
+        self.assertGreater(delay, 590)
+        self.assertEqual(kind, "tokens")
+        session = Mock()
+        other = GroqService(key="other-feature-key", model="shared-model", feature="quiz", session=session)
+        with self.assertRaises(Exception) as error:
+            other.chat("sys", "small")
+        self.assertEqual(error.exception.code, "rate_limited")
+        session.request.assert_not_called()
+        AiQuotaState.objects.filter(scope="shared-model").update(
+            provider_retry_at=timezone.now() - timedelta(seconds=1))
+        self.assertEqual(QuotaScheduler().provider_cooldown("shared-model")[0], 0)
 
     def test_interactive_service_not_deferred_by_reserve(self):
         get_scheduler().record_headers({

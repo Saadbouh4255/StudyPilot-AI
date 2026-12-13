@@ -6,8 +6,9 @@ import os
 import random
 import re
 import unicodedata
+from contextlib import nullcontext
 
-from .groq import GroqError, GroqService, get_service
+from .groq import GroqError, GroqService, bounded_completion, completion_budget, get_service
 
 LANGUAGES = {"en": "English", "fr": "French", "ar": "Arabic"}
 # Limit each individual Groq request, not the length of an uploaded document.
@@ -517,55 +518,55 @@ def _run_quiz_batched(kind, course_text, language, details, history, client, sys
         planned = plan_sizes[min(batch_idx, len(plan_sizes) - 1)] if plan_sizes else QUIZ_BATCH_SIZE
         batch_goal = min(prev_len + planned, question_count)
         batch_idx += 1
-        for _round in range(3):
-            if len(collected) >= batch_goal:
-                break
-            ask = batch_goal - len(collected)
-            existing = ""
-            if collected:
-                listed = "; ".join(f'"{q["question"][:60]}"' for q in collected[-50:])
-                existing = (
-                    "\nQuestions already generated (do NOT repeat or rephrase any of these):\n"
-                    f"{listed[:1500]}\n"
-                )
-            assigned = plan_concepts[min(batch_idx - 1, len(plan_concepts) - 1)] if plan_concepts else []
-            coverage_plan = (
-                f"Coverage plan for this batch: focus on {', '.join(assigned)}. " if assigned else ""
-            )
-            instruction = (
-                f"Write exactly {ask} NEW multiple-choice question(s) (batch progress: "
-                f"{len(collected)} of {question_count} already done). "
-                + _DIFFICULTY_GUIDE[difficulty] + " " + _COVERAGE_GUIDE[coverage] + " "
-                + coverage_plan
-                + "Sampling: cover different concepts than the earlier questions where possible. "
-                "Quality first: one unambiguous correct answer, plausible distractors, concise grounded explanation."
-                + existing
-            )
-            system = system_base + " " + TASKS[kind] + " " + instruction
-            # The prompt and validator must use the SAME passage index.
-            # Sending raw text here forced the model to invent source_refs.
-            prompt = _user_prompt(course_text, details, shared_context, passages=passages)
-            try:
-                # Size the completion budget to this batch (real service only):
-                # keeps scheduler estimates and provider usage proportional
-                # instead of reserving a flat 1800 tokens for a 1-question call.
-                extra = {"max_tokens": min(3600, 400 + ask * 260)} if isinstance(client, GroqService) else {}
-                result = client.chat(system, prompt, context=history, structured=True, **extra)
-                validated = _validate(result, kind, course_text, passages)
-            except GroqError as exc:
-                if exc.code in ("rate_limited", "quota_deferred", "missing_api_key", "invalid_api_key", "quota_exceeded",
-                                "provider_restricted", "unsupported_model", "missing_model"):
-                    raise
-                if _round == 2:
-                    if len(collected) == prev_len:
-                        raise
+        @bounded_completion
+        def fill_batch():
+            for _round in range(2):
+                if len(collected) >= batch_goal:
                     break
-                continue
-            for item in validated["questions"]:
-                key = _normalized_question(item["question"])
-                if key not in seen and len(collected) < question_count:
-                    seen.add(key)
-                    collected.append(item)
+                ask = batch_goal - len(collected)
+                existing = ""
+                if collected:
+                    listed = "; ".join(f'"{q["question"][:60]}"' for q in collected[-50:])
+                    existing = (
+                        "\nQuestions already generated (do NOT repeat or rephrase any of these):\n"
+                        f"{listed[:1500]}\n"
+                    )
+                assigned = plan_concepts[min(batch_idx - 1, len(plan_concepts) - 1)] if plan_concepts else []
+                coverage_plan = (
+                    f"Coverage plan for this batch: focus on {', '.join(assigned)}. " if assigned else ""
+                )
+                instruction = (
+                    f"Write exactly {ask} NEW multiple-choice question(s) (batch progress: "
+                    f"{len(collected)} of {question_count} already done). "
+                    + _DIFFICULTY_GUIDE[difficulty] + " " + _COVERAGE_GUIDE[coverage] + " "
+                    + coverage_plan
+                    + "Sampling: cover different concepts than the earlier questions where possible. "
+                    "Quality first: one unambiguous correct answer, plausible distractors, concise grounded explanation."
+                    + existing
+                )
+                system = system_base + " " + TASKS[kind] + " " + instruction
+                # The prompt and validator must use the SAME passage index.
+                prompt = _user_prompt(course_text, details, shared_context, passages=passages)
+                try:
+                    extra = {"max_tokens": min(3600, 400 + ask * 260)} if isinstance(client, GroqService) else {}
+                    result = client.chat(system, prompt, context=history, structured=True, **extra)
+                    validated = _validate(result, kind, course_text, passages)
+                except GroqError as exc:
+                    if exc.code in ("rate_limited", "quota_deferred", "missing_api_key", "invalid_api_key", "quota_exceeded",
+                                    "provider_restricted", "unsupported_model", "missing_model", "request_budget_exhausted"):
+                        raise
+                    if _round == 1:
+                        if len(collected) == prev_len:
+                            raise
+                        break
+                    continue
+                for item in validated["questions"]:
+                    key = _normalized_question(item["question"])
+                    if key not in seen and len(collected) < question_count:
+                        seen.add(key)
+                        collected.append(item)
+
+        fill_batch()
         if len(collected) == prev_len:
             raise GroqError(
                 "invalid_response",
@@ -736,6 +737,20 @@ class _AnswerExtractor:
 def run_task(kind, course_text, language="en", *, details="", history=None, service=None,
              shared_context=None, question_count=None, difficulty="mixed", coverage="entire_course",
              concepts=None):
+    # Quizzes have one budget per batch; other tasks share one across all
+    # validation/model/translation retries for this section or user request.
+    budget = nullcontext() if kind in ("quiz", "corrective_practice") and question_count is not None else completion_budget()
+    with budget:
+        return _run_task(
+            kind, course_text, language, details=details, history=history, service=service,
+            shared_context=shared_context, question_count=question_count,
+            difficulty=difficulty, coverage=coverage, concepts=concepts,
+        )
+
+
+def _run_task(kind, course_text, language="en", *, details="", history=None, service=None,
+              shared_context=None, question_count=None, difficulty="mixed", coverage="entire_course",
+              concepts=None):
     if kind not in TASKS:
         raise ValueError("Unknown task")
     if language not in LANGUAGES and language != "auto":

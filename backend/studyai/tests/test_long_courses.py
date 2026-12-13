@@ -110,7 +110,7 @@ class LongCourseTests(TestCase):
         self.assertEqual(self.client.post(f"/api/courses/{course.id}/retry/").status_code, 404)
 
     @patch("studyai.management.commands.process_ai_jobs.process_course")
-    def test_worker_claims_quota_waiting_course_early_when_bucket_refilled(self, mock_process):
+    def test_worker_waits_for_retry_deadline_even_when_bucket_looks_refilled(self, mock_process):
         from django.conf import settings as dj_settings
 
         from studyai.models import AiQuotaState
@@ -124,12 +124,15 @@ class LongCourseTests(TestCase):
             scope=model, defaults={"remaining_tokens": 8000, "limit_tokens": 8000,
                                    "reset_tokens_at": timezone.now() - timedelta(seconds=5)})
         call_command("process_ai_jobs", once=True)
+        mock_process.assert_not_called()
+        course.analysis_retry_at = timezone.now() - timedelta(seconds=1)
+        course.save(update_fields=["analysis_retry_at"])
+        call_command("process_ai_jobs", once=True)
         mock_process.assert_called_once()
         self.assertEqual(mock_process.call_args.args[0].id, course.id)
 
     @patch("studyai.management.commands.process_ai_jobs.process_course")
-    @patch("studyai.management.commands.process_ai_jobs.Command._quota_available", return_value=True)
-    def test_worker_does_not_override_provider_or_failure_backoff(self, quota, process):
+    def test_worker_does_not_override_provider_or_failure_backoff(self, process):
         course = self.queued_course()
         for error in ("Waiting for provider rate limit; retry in about 3600 seconds.",
                       "Temporary Groq interruption; the saved sections will be resumed."):

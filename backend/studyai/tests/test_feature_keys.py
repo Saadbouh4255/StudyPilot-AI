@@ -404,8 +404,10 @@ class QuizApiTests(TestCase):
         self.assertEqual(job.generated_count, 5)
         self.assertEqual(job.attempts, 0)
 
-    def test_quiz_worker_respects_provider_backoff_but_can_resume_scheduler_reserve(self):
+    def test_quiz_worker_respects_all_backoffs_and_resumes_when_due(self):
+        from datetime import timedelta
         from django.core.management import call_command
+        from django.utils import timezone
         from studyai.course_processing import process_quiz_job
         from studyai.groq import GroqError
         from studyai.models import QuizGenerationJob
@@ -417,15 +419,14 @@ class QuizApiTests(TestCase):
                 with patch("studyai.course_processing.run_task",
                            side_effect=GroqError(code, "Wait", 429, retry_after=3600)):
                     process_quiz_job(job, service=Mock())
-                with patch("studyai.management.commands.process_ai_jobs.Command._quota_available",
-                           return_value=True), patch(
-                               "studyai.management.commands.process_ai_jobs.process_quiz_job") as process:
+                with patch("studyai.management.commands.process_ai_jobs.process_quiz_job") as process:
                     call_command("process_ai_jobs", once=True)
-                if code == "quota_deferred":
+                    process.assert_not_called()
+                    job.retry_at = timezone.now() - timedelta(seconds=1)
+                    job.save(update_fields=["retry_at"])
+                    call_command("process_ai_jobs", once=True)
                     process.assert_called_once()
                     self.assertEqual(process.call_args.args[0].pk, job.pk)
-                else:
-                    process.assert_not_called()
 
     def test_quiz_job_cancel_during_provider_call_is_not_resurrected(self):
         from studyai.course_processing import process_quiz_job

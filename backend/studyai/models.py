@@ -620,6 +620,8 @@ class AiQuotaState(models.Model):
     reset_tokens_at = models.DateTimeField(null=True, blank=True)
     reset_requests_at = models.DateTimeField(null=True, blank=True)
     deferred_since = models.DateTimeField(null=True, blank=True)
+    provider_retry_at = models.DateTimeField(null=True, blank=True)
+    provider_limit_kind = models.CharField(max_length=16, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
