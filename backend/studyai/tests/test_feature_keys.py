@@ -73,6 +73,47 @@ class FeatureKeyTests(SimpleTestCase):
 
 
 class QuizBatchTests(SimpleTestCase):
+    def test_every_quiz_batch_receives_the_passages_used_for_validation(self):
+        source = "Gravity keeps planets in orbit.\n\nMass attracts mass across distance."
+
+        for kind in ("quiz", "corrective_practice"):
+            with self.subTest(kind=kind):
+                service = Mock()
+                service._max_completion_tokens = 1024  # Two questions per batch.
+                counter = 0
+
+                def reply(system, prompt, **kwargs):
+                    nonlocal counter
+                    import re
+
+                    self.assertIn("[S1] Gravity keeps planets in orbit.", prompt)
+                    self.assertIn("[S2] Mass attracts mass across distance.", prompt)
+                    self.assertIn("Review gravity", prompt)
+                    self.assertIn("Practice mass", prompt)
+                    ask = int(re.search(r"exactly (\d+)", system).group(1))
+                    questions = []
+                    for _ in range(ask):
+                        counter += 1
+                        questions.append({
+                            "question": f"Mass question {counter}: what attracts mass?",
+                            "options": ["Mass", "Wind", "Rain", "Sound"],
+                            "correct_index": 0, "explanation": "Mass attracts mass.",
+                            "source_refs": ["S2"],
+                        })
+                    return {"questions": questions}
+
+                service.chat.side_effect = reply
+                result = run_task(
+                    kind, source, service=service, question_count=5,
+                    coverage="weak_points", details="Review gravity",
+                    shared_context="Practice mass",
+                )
+                self.assertEqual(service.chat.call_count, 3)
+                self.assertEqual(len(result["questions"]), 5)
+                for question in result["questions"]:
+                    self.assertEqual(question["source_quote"], "Mass attracts mass across distance.")
+                    self.assertEqual(question["options"][question["correct_index"]], "Mass")
+
     def test_generates_exact_count_in_batches_with_difficulty_and_coverage(self):
         import re as _re
 
@@ -362,6 +403,29 @@ class QuizApiTests(TestCase):
         self.assertEqual(job.status, "ready")
         self.assertEqual(job.generated_count, 5)
         self.assertEqual(job.attempts, 0)
+
+    def test_quiz_worker_respects_provider_backoff_but_can_resume_scheduler_reserve(self):
+        from django.core.management import call_command
+        from studyai.course_processing import process_quiz_job
+        from studyai.groq import GroqError
+        from studyai.models import QuizGenerationJob
+
+        job = QuizGenerationJob.objects.create(
+            owner=self.user, course=self.course, requested_count=5)
+        for code in ("rate_limited", "network_error", "quota_deferred"):
+            with self.subTest(code=code):
+                with patch("studyai.course_processing.run_task",
+                           side_effect=GroqError(code, "Wait", 429, retry_after=3600)):
+                    process_quiz_job(job, service=Mock())
+                with patch("studyai.management.commands.process_ai_jobs.Command._quota_available",
+                           return_value=True), patch(
+                               "studyai.management.commands.process_ai_jobs.process_quiz_job") as process:
+                    call_command("process_ai_jobs", once=True)
+                if code == "quota_deferred":
+                    process.assert_called_once()
+                    self.assertEqual(process.call_args.args[0].pk, job.pk)
+                else:
+                    process.assert_not_called()
 
     def test_quiz_job_cancel_during_provider_call_is_not_resurrected(self):
         from studyai.course_processing import process_quiz_job

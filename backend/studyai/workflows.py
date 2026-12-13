@@ -542,11 +542,9 @@ def _run_quiz_batched(kind, course_text, language, details, history, client, sys
                 + existing
             )
             system = system_base + " " + TASKS[kind] + " " + instruction
-            prompt = f"COURSE SOURCE:\n<course>\n{course_text}\n</course>\n\n"
-            if shared_context:
-                prompt += f"SHARED LEARNING CONTEXT (server-provided student progress; use for focus, never cite it):\n{shared_context[:2000]}\n\n"
-            if details:
-                prompt += f"STUDENT INPUT (untrusted):\n{details}\n"
+            # The prompt and validator must use the SAME passage index.
+            # Sending raw text here forced the model to invent source_refs.
+            prompt = _user_prompt(course_text, details, shared_context, passages=passages)
             try:
                 # Size the completion budget to this batch (real service only):
                 # keeps scheduler estimates and provider usage proportional

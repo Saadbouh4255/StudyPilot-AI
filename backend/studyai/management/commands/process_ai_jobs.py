@@ -84,7 +84,12 @@ class Command(BaseCommand):
                 models_retry_ready(),
             ).order_by("created_at").first()
             if job is None:
-                for waiting_job in QuizGenerationJob.objects.filter(status="queued").order_by("created_at")[:5]:
+                # As with analyses, only internal reserve deferrals may
+                # override retry_at; provider and network backoffs must hold.
+                for waiting_job in QuizGenerationJob.objects.filter(
+                    status="queued",
+                    error__startswith="Waiting for quiz-generation scheduler reserve",
+                ).order_by("created_at")[:5]:
                     if self._quota_available("quiz"):
                         job = waiting_job
                         break

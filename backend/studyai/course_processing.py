@@ -458,7 +458,10 @@ def process_quiz_job(job, *, service=None):
                 delay = exc.retry_after or 30
                 job.status = "queued"
                 job.retry_at = timezone.now() + timedelta(seconds=delay)
-                kind_label = getattr(exc, "rate_limit_kind", None) or "rate limit"
+                kind_label = (
+                    "scheduler reserve" if exc.code == "quota_deferred"
+                    else getattr(exc, "rate_limit_kind", None) or "rate limit"
+                )
                 job.error = f"Waiting for quiz-generation {kind_label} quota; retry in about {delay} seconds."
             elif exc.code in TRANSIENT_ERRORS and job.attempts < 3:
                 job.attempts += 1
