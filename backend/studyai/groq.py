@@ -257,6 +257,8 @@ class GroqService:
         otherwise lowest remaining/limit ratio (both buckets are always
         present in headers, so presence alone proves nothing)."""
         message = self._provider_message(response).casefold()
+        if "per day" in message or "daily" in message:
+            return "daily"
         if "token" in message:
             return "tokens"
         if "request" in message:

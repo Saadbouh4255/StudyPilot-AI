@@ -9,7 +9,7 @@ from django.utils import timezone
 from .groq import GroqError, get_service
 from .models import Course, Quiz, QuizGenerationJob
 from .premium import award
-from .workflows import MAX_COURSE_CHARS, run_task
+from .workflows import MAX_COURSE_CHARS, MAX_DOCUMENT_CHARS, run_task
 
 # Leave room in an 8k-token/minute Groq tier for prompts and JSON output.
 SECTION_CHARS = min(4000, MAX_COURSE_CHARS)
@@ -108,22 +108,46 @@ def _extract_course_text(course):
 
     course.analysis_state = "extracting"
     course.analysis_error = ""
-    course.save(update_fields=["analysis_state", "analysis_error"])
+    course.analysis_error_code = ""
+    course.save(update_fields=["analysis_state", "analysis_error", "analysis_error_code"])
     try:
-        reader = PdfReader(course.source_pdf_path)
-        total_pages = len(reader.pages)
+        if (getattr(course, "source_format", "pdf") or "pdf") == "image":
+            from .document_extraction import extract_document as _extract_doc
 
-        def _progress(done, total):
-            course.analysis_progress = done
-            course.analysis_total = total
-            course.save(update_fields=["analysis_progress", "analysis_total"])
+            with open(course.source_pdf_path, "rb") as fh:
+                raw = fh.read()
+            text = _extract_doc(raw, os.path.basename(course.source_pdf_path))["text"]
+            readable = [text] if text.strip() else []
+            if not readable:
+                raise ValueError("no readable text could be extracted")
+        else:
+            reader = PdfReader(course.source_pdf_path)
+            if getattr(reader, "is_encrypted", False) is True:
+                from .document_extraction import DocumentError
 
-        sections, unreadable, _ocr = _extract_pdf_sections(
-            reader, course.source_pdf_path, _ocr_languages(course.language), on_progress=_progress)
-        text = "\n".join(sections)
-        readable = [s for s in sections if s.strip() and not s.strip().startswith("[Page ")]
-        if not readable:
-            raise ValueError("no readable text could be extracted")
+                raise DocumentError(
+                    "protected_document", "This PDF is password-protected.")
+            total_pages = len(reader.pages)
+
+            def _progress(done, total):
+                course.analysis_progress = done
+                course.analysis_total = total
+                course.save(update_fields=["analysis_progress", "analysis_total"])
+
+            sections, unreadable, _ocr = _extract_pdf_sections(
+                reader, course.source_pdf_path, _ocr_languages(course.language),
+                on_progress=_progress, allow_rapidocr=True)
+            # Form-feed between pages preserves page numbers for citations.
+            text = "\f".join(sections)
+            readable = [s for s in sections if s.strip() and not s.strip().startswith("[Page ")]
+            if not readable:
+                raise ValueError("no readable text could be extracted")
+        if len(text) > MAX_DOCUMENT_CHARS:
+            from .document_extraction import DocumentError
+
+            raise DocumentError(
+                "document_too_large",
+                f"Extracted text exceeds {MAX_DOCUMENT_CHARS:,} characters.")
         content_hash = hashlib.sha256(text.strip().encode()).hexdigest()
         existing = (
             Course.objects.filter(owner=course.owner, content_hash=content_hash)
@@ -153,9 +177,21 @@ def _extract_course_text(course):
         _remove_source_file(course)
         return True
     except Exception as exc:
+        import logging
+
+        from .document_extraction import DocumentError
+
+        logging.getLogger(__name__).exception("Course extraction failed")
+        if isinstance(exc, DocumentError):
+            code = exc.code
+        elif isinstance(exc, ValueError):
+            code = "unreadable_document"
+        else:
+            code = "corrupted_document"
         course.analysis_state = "failed"
         course.analysis_error = str(exc)[:250]
-        course.save(update_fields=["analysis_state", "analysis_error"])
+        course.analysis_error_code = code
+        course.save(update_fields=["analysis_state", "analysis_error", "analysis_error_code"])
         return False
 
 
@@ -210,11 +246,13 @@ def process_course(course, *, service=None):
         course.analysis_progress = len(completed)
         course.analysis_retry_count = 0
         course.analysis_error = ""
-        course.save(update_fields=["analysis_parts", "analysis_progress", "analysis_retry_count", "analysis_error"])
+        course.analysis_error_code = ""
+        course.save(update_fields=["analysis_parts", "analysis_progress", "analysis_retry_count", "analysis_error", "analysis_error_code"])
 
     course.analysis = assemble_analysis(course.analysis_parts)
     course.analysis_state = "ready"
     course.analysis_error = ""
+    course.analysis_error_code = ""
     course.save(update_fields=["analysis", "analysis_state", "analysis_error"])
     award(course.owner, f"course:{course.id}", 20)
 

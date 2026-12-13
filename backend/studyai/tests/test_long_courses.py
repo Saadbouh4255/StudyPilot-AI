@@ -206,7 +206,7 @@ class LongCourseTests(TestCase):
             })
         self.assertEqual(response.status_code, 202)
         course = Course.objects.get(pk=response.json()["course_id"])
-        self.assertEqual(course.content, self.text[:9000] + "\n" + self.text[9000:])
+        self.assertEqual(course.content, self.text[:9000] + "\f" + self.text[9000:])  # form-feed keeps page breaks for citations
         self.assertEqual(course.analysis_state, "queued")
         service.assert_not_called()
         with patch("studyai.course_processing.get_service") as get_service:

@@ -3,7 +3,7 @@ import {
   ArrowLeft, ArrowRight, Award, BookOpen, Brain, Check, ChevronDown, Clock3,
   Download, FileQuestion, FileText, Flame, GraduationCap, LayoutDashboard,
   LogOut, Menu, MessageCircle, Plus, Search, Send, Sparkles, Target, Trophy,
-  UploadCloud, X, Settings2, RefreshCw,
+  UploadCloud, X, Settings2, RefreshCw, Paperclip,
 } from 'lucide-react'
 import { api, downloadReport } from './api'
 const MathSpan = lazy(() => import('./MathSpan.jsx'))
@@ -64,6 +64,23 @@ const STR = {
     savedOnDevice: 'saved on this device', smartMode: 'Smart', customMode: 'Custom', smartQuizLabel: 'Smart quiz',
     smartDescription: 'Questions are chosen automatically to cover the most examinable ideas in this course.',
     refreshAnalysis: 'Refresh analysis', reanalyzing: 'Preparing an updated version of this course…',
+    thisFile: 'This file', unitSlide: 'Slide', unitSheet: 'Sheet', unitSection: 'Section', rowLabel: 'Row',
+    errUnsupported: "{file} isn't in a supported format. Please use one of these: {formats}. Convert the file or choose a different one, then try again.",
+    errFileTooLarge: '{file} is too large. The maximum file size is {mb} MB. Choose a smaller file or split the document, then try again.',
+    errDocTooLarge: '{file} contains too much content (more than {chars} characters or {units} pages/slides/sheets). Split it into smaller parts, then try again.',
+    errCorrupted: '{file} appears to be damaged or incomplete, so its text could not be read. Re-export or re-download the file, then try again.',
+    errProtected: '{file} is password-protected. Remove the password, or export an unlocked copy, then try again.',
+    errEmpty: '{file} contains no readable text. Choose a document that contains text, or a clearer scan.',
+    errUnreadable: "{file} could not be read — it may be a low-quality scan. Try a clearer scan or a text-based document.",
+    errOcrUnavailable: "{file} is an image or a scan, and reading it isn't available right now. Please try a text-based document instead.",
+    errMissingFile: 'Please choose a file first.',
+    errGoogleNotConfigured: 'Google import is not available right now. Export your document (File → Download as Word, PDF, Excel or PowerPoint), then upload the file here.',
+    errGoogleFailed: "We couldn't import that Google file. Check the link and the sharing settings, or export it (File → Download) and upload the file instead.",
+    errTooManyAttachments: 'You already have {max} attached documents. Remove one, then attach another.',
+    errDailyLimit: "You've reached today's study service limit. Your work is saved — please come back later.",
+    errDailyLimitAt: "You've reached today's study service limit. Your work is saved — it will be available again at {time}.",
+    errRetryAt: 'You can try again at {time}.',
+    errCourseNotReady: 'This course is still being prepared. Please wait for it to finish, then try again.',
   },
   fr: {
     busyAssistant: "Notre assistant d'étude est très sollicité en ce moment. Veuillez patienter un instant puis réessayer — votre travail est en sécurité.",
@@ -105,6 +122,23 @@ const STR = {
     savedOnDevice: 'enregistré sur cet appareil', smartMode: 'Intelligent', customMode: 'Personnalisé', smartQuizLabel: 'Quiz intelligent',
     smartDescription: 'Les questions sont choisies automatiquement pour couvrir les idées les plus examinables de ce cours.',
     refreshAnalysis: 'Actualiser l’analyse', reanalyzing: 'Préparation d’une version mise à jour de ce cours…',
+    thisFile: 'Ce fichier', unitSlide: 'Diapositive', unitSheet: 'Feuille', unitSection: 'Section', rowLabel: 'Ligne',
+    errUnsupported: "{file} n’est pas dans un format pris en charge. Veuillez utiliser l’un de ceux-ci : {formats}. Convertissez le fichier ou choisissez-en un autre, puis réessayez.",
+    errFileTooLarge: '{file} est trop volumineux. La taille maximale est de {mb} Mo. Choisissez un fichier plus petit ou divisez le document, puis réessayez.',
+    errDocTooLarge: '{file} contient trop de contenu (plus de {chars} caractères ou {units} pages/diapositives/feuilles). Divisez-le en parties plus petites, puis réessayez.',
+    errCorrupted: '{file} semble endommagé ou incomplet, son texte n’a pas pu être lu. Réexportez ou retéléchargez le fichier, puis réessayez.',
+    errProtected: '{file} est protégé par un mot de passe. Retirez le mot de passe, ou exportez une copie déverrouillée, puis réessayez.',
+    errEmpty: '{file} ne contient aucun texte lisible. Choisissez un document contenant du texte, ou un scan plus net.',
+    errUnreadable: '{file} n’a pas pu être lu — il s’agit peut-être d’un scan de mauvaise qualité. Essayez un scan plus net ou un document texte.',
+    errOcrUnavailable: '{file} est une image ou un scan, et sa lecture n’est pas disponible pour le moment. Essayez plutôt un document texte.',
+    errMissingFile: 'Veuillez d’abord choisir un fichier.',
+    errGoogleNotConfigured: 'L’importation Google n’est pas disponible pour le moment. Exportez votre document (Fichier → Télécharger au format Word, PDF, Excel ou PowerPoint), puis importez le fichier ici.',
+    errGoogleFailed: 'Nous n’avons pas pu importer ce fichier Google. Vérifiez le lien et les paramètres de partage, ou exportez-le (Fichier → Télécharger) et importez le fichier.',
+    errTooManyAttachments: 'Vous avez déjà {max} documents joints. Retirez-en un, puis joignez-en un autre.',
+    errDailyLimit: 'Vous avez atteint la limite quotidienne du service d’étude. Votre travail est enregistré — revenez plus tard.',
+    errDailyLimitAt: 'Vous avez atteint la limite quotidienne du service d’étude. Votre travail est enregistré — il sera à nouveau disponible à {time}.',
+    errRetryAt: 'Vous pourrez réessayer à {time}.',
+    errCourseNotReady: 'Ce cours est encore en préparation. Veuillez attendre la fin, puis réessayer.',
   },
   ar: {
     busyAssistant: 'مساعد الدراسة منشغل مع طلاب كثيرين الآن. يرجى الانتظار قليلاً ثم المحاولة مجدداً — عملك محفوظ بأمان.',
@@ -146,6 +180,23 @@ const STR = {
     savedOnDevice: 'محفوظ على هذا الجهاز', smartMode: 'ذكي', customMode: 'مخصص', smartQuizLabel: 'اختبار ذكي',
     smartDescription: 'تُختار الأسئلة تلقائياً لتغطية الأفكار الأكثر قابلية للامتحان في هذا المقرر.',
     refreshAnalysis: 'تحديث التحليل', reanalyzing: 'جارٍ تجهيز نسخة محدّثة من هذا المقرر…',
+    thisFile: 'هذا الملف', unitSlide: 'شريحة', unitSheet: 'ورقة', unitSection: 'قسم', rowLabel: 'صف',
+    errUnsupported: '{file} ليس بصيغة مدعومة. يرجى استخدام إحدى هذه الصيغ: {formats}. حوّل الملف أو اختر ملفاً آخر ثم حاول مجدداً.',
+    errFileTooLarge: '{file} كبير جداً. الحد الأقصى لحجم الملف هو {mb} MB. اختر ملفاً أصغر أو قسّم المستند ثم حاول مجدداً.',
+    errDocTooLarge: '{file} يحتوي على محتوى أكثر مما يمكن معالجته (أكثر من {chars} حرف أو {units} صفحة/شريحة/ورقة). قسّمه إلى أجزاء أصغر ثم حاول مجدداً.',
+    errCorrupted: '{file} يبدو تالفاً أو ناقصاً، لذلك تعذر قراءة نصه. أعد تصدير الملف أو تنزيله ثم حاول مجدداً.',
+    errProtected: '{file} محمي بكلمة مرور. أزل كلمة المرور، أو صدّر نسخة غير مقفلة، ثم حاول مجدداً.',
+    errEmpty: '{file} لا يحتوي على نص مقروء. اختر مستنداً يحتوي على نص، أو مسحاً أوضح.',
+    errUnreadable: '{file} تعذرت قراءته — قد يكون مسحاً منخفض الجودة. جرّب مسحاً أوضح أو مستنداً نصياً.',
+    errOcrUnavailable: '{file} صورة أو مسح ضوئي، وقراءته غير متاحة حالياً. يرجى تجربة مستند نصي بدلاً من ذلك.',
+    errMissingFile: 'يرجى اختيار ملف أولاً.',
+    errGoogleNotConfigured: 'استيراد Google غير متاح حالياً. صدّر مستندك (ملف ← تنزيل بصيغة Word أو PDF أو Excel أو PowerPoint)، ثم ارفع الملف هنا.',
+    errGoogleFailed: 'تعذر استيراد ملف Google هذا. تحقق من الرابط وإعدادات المشاركة، أو صدّره (ملف ← تنزيل) وارفع الملف بدلاً من ذلك.',
+    errTooManyAttachments: 'لديك بالفعل {max} مستندات مرفقة. أزل مستنداً ثم أرفق مستنداً آخر.',
+    errDailyLimit: 'لقد بلغت حد الخدمة اليومي للدراسة. عملك محفوظ — يرجى العودة لاحقاً.',
+    errDailyLimitAt: 'لقد بلغت حد الخدمة اليومي للدراسة. عملك محفوظ — سيكون متاحاً مجدداً في {time}.',
+    errRetryAt: 'يمكنك المحاولة مجدداً في {time}.',
+    errCourseNotReady: 'ما زال هذا المقرر قيد التجهيز. يرجى انتظار اكتماله ثم المحاولة مجدداً.',
   },
 }
 const uiText = (lang) => STR[lang] || STR.en
@@ -161,6 +212,7 @@ function studentText(raw, lang = 'en') {
   if (/tutor request failed|tutor could not answer/i.test(raw)) return s.tutorFailed
   if (/offline pack is locked|pack is locked|unlock it before saving/i.test(raw)) return s.offlineLocked
   if (/pending offline attempts are encrypted|unlock your offline pack to sync/i.test(raw)) return s.unlockOffline
+  if (/still being analyzed|still being prepared/i.test(raw)) return s.errCourseNotReady
   if (/quiz generation is taking longer|taking longer than expected/i.test(raw)) return s.quizTakingLonger
   if (/context_too_large|context length|context window|too large for the selected AI model|maximum context/i.test(raw)) return s.contextTooLarge
   if (/cited a passage|could not cite|does not exist in the course/i.test(raw)) return s.unavailable
@@ -168,7 +220,69 @@ function studentText(raw, lang = 'en') {
   if (/timeout|timed out|network|reach the server|could not be reached|failed to fetch|connection/i.test(raw)) return s.connectionError
   if (/groq|api key|credential|authentication failed|unsupported.*model|model.*unavailable|configure.*server|provider|missing_api_key|demo|demonstration/i.test(raw)) return s.unavailable
   if (/\b\d{3}\b|https?:|endpoint|\btokens?\b|chunk|worker|process_ai_jobs|scheduler|\bjson\b|conversation context|history must/i.test(raw)) return s.genericError
+  if (/exception|traceback|stack trace|sqlite|django|operationalerror|integrityerror|valueerror|typeerror|keyerror/i.test(raw)) return s.genericError
+  if (/\.py\b|\/api\/|\bsql\b|timeouterror|quotaexceeded|notallowederror|securityerror/i.test(raw)) return s.genericError
+  // Plain internal copy (already student-facing strings composed in this
+  // file) passes through; server-originated failures now arrive with a
+  // stable `code` and are localized by localizedError() instead.
   return raw
+}
+
+// Primary error contract: backend returns a stable `code` (+ details/kind/
+// retry_after); the student sees specific localized copy naming the file
+// or action, what went wrong, and how to recover. Times are shown only
+// when the provider supplied a reliable retry delay.
+function localizedError(error, lang = 'en', fileName = '') {
+  const s = uiText(lang)
+  const code = error?.code || ''
+  const details = error?.details || {}
+  const file = fileName || error?.fileName || ''
+  const fileLabel = file ? `“${file}”` : s.thisFile
+  const fill = (tpl) => tpl
+    .replaceAll('{file}', fileLabel)
+    .replaceAll('{formats}', details.formats || '')
+    .replaceAll('{mb}', String(details.max_file_mb ?? 20))
+    .replaceAll('{chars}', Number(details.max_chars ?? 1000000).toLocaleString(lang === 'ar' ? 'ar' : lang))
+    .replaceAll('{units}', String(details.max_units ?? 500))
+    .replaceAll('{max}', String(details.max_attachments ?? 20))
+  const retryTime = () => {
+    const secs = Number(error?.retryAfter)
+    if (!Number.isFinite(secs) || secs <= 0) return ''
+    return new Date(Date.now() + secs * 1000).toLocaleTimeString(
+      lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr-FR' : 'en-US',
+      { hour: '2-digit', minute: '2-digit' })
+  }
+  switch (code) {
+    case 'unsupported_format': return fill(s.errUnsupported)
+    case 'file_too_large': return fill(s.errFileTooLarge)
+    case 'document_too_large': return fill(s.errDocTooLarge)
+    case 'corrupted_document': return fill(s.errCorrupted)
+    case 'protected_document': return fill(s.errProtected)
+    case 'empty_document': return fill(s.errEmpty)
+    case 'unreadable_document': return fill(s.errUnreadable)
+    case 'ocr_unavailable': return fill(s.errOcrUnavailable)
+    case 'missing_file': return s.errMissingFile
+    case 'google_not_configured': return s.errGoogleNotConfigured
+    case 'google_import_failed': return s.errGoogleFailed
+    case 'too_many_attachments': return fill(s.errTooManyAttachments)
+    case 'course_not_ready': return s.errCourseNotReady
+    case 'context_too_large': return s.contextTooLarge
+    case 'quota_exceeded': {
+      const at = retryTime()
+      return at ? fill(s.errDailyLimitAt.replace('{time}', at)) : s.errDailyLimit
+    }
+    case 'rate_limited':
+    case 'quota_deferred': {
+      if (error?.kind === 'daily' || code === 'quota_exceeded') {
+        const at = retryTime()
+        return at ? s.errDailyLimitAt.replace('{time}', at) : s.errDailyLimit
+      }
+      const at = retryTime()
+      return at ? `${s.busyAssistant} ${s.errRetryAt.replace('{time}', at)}` : s.busyAssistant
+    }
+    default:
+      return studentText(error?.message || '', lang)
+  }
 }
 
 function AiDots({ label }) {
@@ -196,7 +310,10 @@ function Brand() {
     <span>StudyPilot<span>.</span><small>Don't just study. Understand.</small></span></span>
 }
 
-function Notice({ message, clear, lang = 'en' }) {
+function Notice({ notice, clear, lang = 'en' }) {
+  const message = notice?.error
+    ? localizedError(notice.error, lang, notice.fileName || '')
+    : (notice?.text ? studentText(notice.text, lang) : '')
   if (!message) return null
   return <div className="notice" role="alert"><span>{message}</span>
     <button className="icon-button" type="button" onClick={clear} aria-label={uiText(lang).dismiss}><X size={17} /></button>
@@ -248,15 +365,19 @@ function SourceReferences({ sources, sourceQuote, courseTitle, lang = 'en' }) {
   if (!resolved.length) return null
   return <div className="source-refs" aria-label={s.sourceReference}>
     {resolved.map((source, index) => {
+      const unitWord = source.unit === 'slide' ? s.unitSlide
+        : source.unit === 'sheet' ? s.unitSheet
+          : source.unit === 'section' ? s.unitSection : s.page
       const label = [
         source.course_title || courseTitle,
         source.chapter,
-        source.page ? `${s.page} ${source.page}` : null,
+        source.page ? `${unitWord} ${source.page}` : null,
+        source.row ? `${s.rowLabel} ${source.row}` : null,
         source.ref,
       ].filter(Boolean).join(' · ') || s.sourceReference
       return <details className="source-ref" key={`${source.ref || 'source'}-${index}`}>
         <summary><BookOpen size={14} /> {label}</summary>
-        <blockquote>{source.excerpt || source.source_quote}</blockquote>
+        <blockquote>{(source.excerpt || source.source_quote || '').replaceAll('\f', ' ')}</blockquote>
       </details>
     })}
   </div>
@@ -608,6 +729,23 @@ function Dashboard({ data, onNavigate, onCourse, onMistakes, onLanguageChange })
   </div>
 }
 
+const ACCEPTED_EXTS = ['.pdf', '.docx', '.pptx', '.xlsx', '.odt', '.ods', '.odp', '.txt', '.md', '.markdown', '.csv', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff']
+const ACCEPT_ATTR = `${ACCEPTED_EXTS.join(',')},application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
+const MAX_COURSE_FILE_BYTES = 20 * 1024 * 1024
+const SUPPORTED_FORMATS_LABEL = 'PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), OpenDocument Text (.odt), OpenDocument Spreadsheet (.ods), OpenDocument Presentation (.odp), Text (.txt), Markdown (.md), CSV (.csv), Image (PNG, JPG, GIF, WebP, BMP, TIFF)'
+
+function validateCourseFile(file) {
+  if (!file) return null
+  const ext = `.${file.name.split('.').pop().toLowerCase()}`
+  if (!ACCEPTED_EXTS.includes(ext)) {
+    return { code: 'unsupported_format', fileName: file.name, message: 'unsupported', details: { formats: SUPPORTED_FORMATS_LABEL, max_file_mb: 20, max_chars: 1000000, max_units: 500 } }
+  }
+  if (file.size > MAX_COURSE_FILE_BYTES) {
+    return { code: 'file_too_large', fileName: file.name, message: 'too large', details: { max_file_mb: 20, formats: SUPPORTED_FORMATS_LABEL, max_chars: 1000000, max_units: 500 } }
+  }
+  return null
+}
+
 function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
   const tr3 = (en, fr, ar) => (lang === 'fr' ? fr : lang === 'ar' ? ar : en)
   const [file, setFile] = useState(null)
@@ -616,16 +754,40 @@ function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
   const [mode, setMode] = useState('pdf')
   const [showUpload, setShowUpload] = useState(false)
   const [analysisLang, setAnalysisLang] = useState('auto')
+  const [uploadError, setUploadError] = useState(null)
+  const [driveUrl, setDriveUrl] = useState('')
   useEffect(() => { if (autofocus) setShowUpload(true) }, [autofocus])
   useEffect(() => { if (showUpload && autofocus) document.getElementById('course-title')?.focus() }, [showUpload, autofocus])
-  const submit = async (event) => {
-    event.preventDefault()
-    if (mode === 'pdf' && !file) return
-    const body = mode === 'pdf' ? new FormData() : { title: title.trim() || 'My course', course_text: text, language: analysisLang }
-    if (mode === 'pdf') { body.append('file', file); body.append('title', title.trim() || file.name.replace(/\.pdf$/i, '')); body.append('language', analysisLang) }
-    await onUpload(body)
-    setFile(null); setText(''); setTitle('')
-    event.target.reset()
+  const pickFile = (picked) => {
+    setFile(picked || null)
+    setUploadError(picked ? validateCourseFile(picked) : null)
+  }
+  const removeFile = () => {
+    setFile(null); setUploadError(null)
+    const input = document.getElementById('course-file')
+    if (input) input.value = ''
+  }
+  const doSubmit = async () => {
+    if (mode === 'pdf') {
+      if (!file || uploadError) return
+      const body = new FormData()
+      body.append('file', file)
+      body.append('title', title.trim() || file.name.replace(/\.[^.]+$/, ''))
+      body.append('language', analysisLang)
+      const data = await onUpload(body, (error) => setUploadError({ ...error, fileName: file.name }))
+      if (data) { removeFile(); setTitle(''); setUploadError(null) }
+      return
+    }
+    const data = await onUpload({ title: title.trim() || 'My course', course_text: text, language: analysisLang })
+    if (data) { setText(''); setTitle('') }
+  }
+  const submit = (event) => { event.preventDefault(); doSubmit() }
+  const importGoogle = async () => {
+    if (!driveUrl.trim()) return
+    const data = await onUpload(
+      { drive_url: driveUrl.trim(), title: title.trim(), language: analysisLang },
+      (error) => setUploadError({ ...error }))
+    if (data) { setDriveUrl(''); setUploadError(null) }
   }
   return <>
     <div className="page-heading"><div><span className="eyebrow">{tr3('YOUR KNOWLEDGE LIBRARY', 'VOTRE BIBLIOTHÈQUE', 'مكتبة معرفتك')}</span><h1>{tr3('My courses', 'Mes cours', 'دوراتي')}</h1>
@@ -634,7 +796,10 @@ function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
     {showUpload && <section className="surface upload-panel"><div className="upload-head"><span className="upload-icon"><UploadCloud size={24} /></span>
       <div><h2>{tr3('Add something new', 'Ajouter un élément', 'أضف شيئاً جديداً')}</h2><p>{tr3('Upload your notes or paste course text. StudyPilot will do the heavy lifting.', 'Importez vos notes ou collez le texte du cours. StudyPilot s’occupe du reste.', 'ارفع ملاحظاتك أو الصق نص المقرر. سيتولى StudyPilot الباقي.')}</p></div>
       <button className="icon-button upload-close" type="button" aria-label={tr3('Close upload form', 'Fermer le formulaire', 'إغلاق النموذج')} onClick={() => setShowUpload(false)}><X size={19} /></button></div>
-      <div className="segmented" aria-label={tr3('Course input type', 'Type d’entrée du cours', 'نوع إدخال المقرر')}><button type="button" className={mode === 'pdf' ? 'selected' : ''} onClick={() => setMode('pdf')}>{tr3('Upload PDF', 'Importer un PDF', 'رفع PDF')}</button>
+      {uploadError && <div className="upload-error" role="alert" id="course-upload-error"><span>{localizedError(uploadError, lang, file?.name || uploadError.fileName || '')}</span>
+        {file && !validateCourseFile(file) && <button className="button outline small" type="button" onClick={doSubmit}>{tr3('Try again', 'Réessayer', 'حاول مجدداً')}</button>}
+        {file && <button className="button outline small" type="button" onClick={removeFile}>{tr3('Remove file', 'Retirer le fichier', 'إزالة الملف')}</button>}</div>}
+      <div className="segmented" aria-label={tr3('Course input type', 'Type d’entrée du cours', 'نوع إدخال المقرر')}><button type="button" className={mode === 'pdf' ? 'selected' : ''} onClick={() => setMode('pdf')}>{tr3('Upload a file', 'Importer un fichier', 'رفع ملف')}</button>
         <button type="button" className={mode === 'text' ? 'selected' : ''} onClick={() => setMode('text')}>{tr3('Paste text', 'Coller du texte', 'لصق نص')}</button></div>
       <form className="upload-form" onSubmit={submit}>
         <label htmlFor="course-title">{tr3('Course title', 'Titre du cours', 'عنوان المقرر')}</label>
@@ -644,19 +809,31 @@ function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
         <select id="analysis-language" value={analysisLang} onChange={(e) => setAnalysisLang(e.target.value)}>
           <option value="auto">{tr3('Source language (auto)', 'Langue source (auto)', 'لغة المصدر (تلقائي)')}</option><option value="en">English</option><option value="fr">Français</option><option value="ar">العربية</option>
         </select>
-        {mode === 'pdf' ? <div className="file-drop"><UploadCloud size={30} /><label htmlFor="course-file">
-          <strong>{file ? file.name : tr3('Choose a PDF file', 'Choisir un fichier PDF', 'اختر ملف PDF')}</strong><span>{tr3('Text-based PDF, up to 20 MB / 500 pages. Long courses are analyzed in the background.', 'PDF texte, jusqu’à 20 Mo / 500 pages. Les longs cours sont analysés en arrière-plan.', 'PDF نصي حتى 20 MB / 500 صفحة. يتم تحليل المقررات الطويلة في الخلفية.')}</span></label>
-          <input id="course-file" className="file-input-hidden" type="file" accept=".pdf,application/pdf" required
-            onChange={(e) => setFile(e.target.files?.[0] || null)} /></div>
+        {mode === 'pdf' ? <div className={`file-drop${uploadError ? ' has-error' : ''}`}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => { e.preventDefault(); pickFile(e.dataTransfer.files?.[0] || null) }}>
+          <UploadCloud size={30} /><label htmlFor="course-file">
+          <strong>{file ? file.name : tr3('Choose a file', 'Choisir un fichier', 'اختر ملفاً')}</strong><span>{tr3('PDF, Word, PowerPoint, Excel, OpenDocument, text, Markdown, CSV or image — up to 20 MB. Long courses are analyzed in the background.', 'PDF, Word, PowerPoint, Excel, OpenDocument, texte, Markdown, CSV ou image — jusqu’à 20 Mo. Les longs cours sont analysés en arrière-plan.', 'PDF أو Word أو PowerPoint أو Excel أو OpenDocument أو نص أو Markdown أو CSV أو صورة — حتى 20 MB. يتم تحليل المقررات الطويلة في الخلفية.')}</span></label>
+          <input id="course-file" className="file-input-hidden" type="file" accept={ACCEPT_ATTR}
+            aria-invalid={!!uploadError} aria-describedby={uploadError ? 'course-upload-error' : undefined}
+            onChange={(e) => pickFile(e.target.files?.[0] || null)} /></div>
           : <><label htmlFor="course-text">{tr3('Course content', 'Contenu du cours', 'محتوى المقرر')}</label><textarea id="course-text" rows={6} required
             aria-describedby="course-text-limit" value={text} onChange={(e) => setText(e.target.value)}
             placeholder={tr3('Paste your course notes or lecture content here...', 'Collez vos notes de cours ici...', 'الصق ملاحظات مقررك هنا...')} />
             <small id="course-text-limit" className={text.length > 1000000 ? 'text-warning' : 'muted'}>
               {text.length.toLocaleString()} {tr3('characters. Long courses are prepared in full — nothing is cut off.', 'caractères. Les longs cours sont préparés en entier — rien n’est tronqué.', 'حرفاً. يتم تجهيز المقررات الطويلة كاملة — لا يُحذف شيء.')}
             </small></>}
-        <button className="button primary" disabled={mode === 'text' && text.length > 1000000} type="submit">
+        <button className="button primary" disabled={(mode === 'text' && text.length > 1000000) || (mode === 'pdf' && !!uploadError)} type="submit">
           {tr3('Analyze course', 'Analyser le cours', 'حلّل المقرر')} <Sparkles size={17} /></button>
       </form>
+      <div className="upload-google">
+        <label htmlFor="drive-url">{tr3('Import from Google Drive (Docs, Sheets, Slides)', 'Importer depuis Google Drive (Docs, Sheets, Slides)', 'استيراد من Google Drive ‏(Docs وSheets وSlides)')}</label>
+        <div className="action-row">
+          <input id="drive-url" type="url" value={driveUrl} onChange={(e) => setDriveUrl(e.target.value)}
+            placeholder={tr3('Paste a Google Drive / Docs / Sheets / Slides link', 'Collez un lien Google Drive / Docs / Sheets / Slides', 'الصق رابط Google Drive / Docs / Sheets / Slides')} />
+          <button className="button outline" type="button" disabled={!driveUrl.trim()} onClick={importGoogle}>{tr3('Import', 'Importer', 'استيراد')}</button>
+        </div>
+      </div>
     </section>}
     <div className="section-heading"><div><span className="eyebrow">{tr3('READY WHEN YOU ARE', 'PRÊT QUAND VOUS L’ÊTES', 'جاهز عندما تكون')}</span><h2>{tr3('Your library', 'Votre bibliothèque', 'مكتبتك')} <span className="count-pill">{courses.length}</span></h2></div></div>
     {courses.length ? <div className="course-grid">{courses.map((course) =>
@@ -928,6 +1105,7 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
       || (message.sources || []).some((source) => source.kind === 'course' && source.course_id === course.id))
   ).slice(0, 8).reverse()
   const [streaming, setStreaming] = useState(false)
+  const [attachments, setAttachments] = useState([])
   const [sending, setSending] = useState(false)
   const [live, setLive] = useState(null)
   const sendingRef = useRef(false)
@@ -946,6 +1124,26 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
     // so server-persisted exchanges reappear without a new AI request.
     if (typeof refresh === 'function') refresh().catch(() => {})
   }, [])
+  useEffect(() => {
+    api('/tutor/attachments/').then((data) => setAttachments(data.items || [])).catch(() => {})
+  }, [])
+  const attachFile = async (picked) => {
+    if (!picked) return
+    const invalid = validateCourseFile(picked)
+    if (invalid) { notify?.(invalid); return }
+    const body = new FormData()
+    body.append('file', picked)
+    try {
+      const created = await api('/tutor/attachments/', { method: 'POST', body })
+      setAttachments((prev) => [created, ...prev])
+    } catch (error) { notify?.(error) }
+  }
+  const removeAttachment = async (id) => {
+    try {
+      await api(`/tutor/attachments/${id}/`, { method: 'DELETE' })
+      setAttachments((prev) => prev.filter((item) => item.id !== id))
+    } catch (error) { notify?.(error) }
+  }
   useEffect(() => {
     if (mode !== 'teach_back' || !teachCourse?.id) return undefined
     let active = true
@@ -1040,7 +1238,7 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
               }
             }
             setLive((prev) => (prev ? { ...prev, answer: partial, interrupted: true } : prev))
-            notify?.(studentText(event.message || s.tutorFailed, lang))
+            notify?.({ code: event.code || '', kind: event.kind || '', retryAfter: event.retry_after, message: event.message || s.tutorFailed })
             return false
           }
         }
@@ -1218,6 +1416,20 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
         </div></div>}
       </div>}
     </div>
+    {mode === 'tutor' && <>
+      {attachments.length > 0 && <div className="attach-row" aria-label={tr3('Attached documents', 'Documents joints', 'المستندات المرفقة')}>
+        {attachments.map((item) => <span className="attach-chip" key={item.id}>
+          <FileText size={14} /> {item.title}
+          <button type="button" className="icon-button" aria-label={`${tr3('Remove', 'Retirer', 'إزالة')} ${item.title}`} onClick={() => removeAttachment(item.id)}><X size={13} /></button>
+        </span>)}
+      </div>}
+      <div className="attach-row">
+        <label htmlFor="tutor-attach" className="button outline small"><Paperclip size={15} /> {tr3('Attach a document', 'Joindre un document', 'إرفاق مستند')}</label>
+        <input id="tutor-attach" className="file-input-hidden" type="file" accept={ACCEPT_ATTR}
+          onChange={(e) => { attachFile(e.target.files?.[0] || null); e.target.value = '' }} />
+        <span className="muted">{tr3('Attached documents are searched together with your courses.', 'Les documents joints sont recherchés avec vos cours.', 'تُبحث المستندات المرفقة مع مقرراتك.')}</span>
+      </div>
+    </>}
     <form className="chat-form" onSubmit={submit}>
       <label className="sr-only" htmlFor="tutor-question">{s.tutorAskLabel}</label>
       <input id="tutor-question" value={question} maxLength={4000} required onChange={(e) => setQuestion(e.target.value)}
@@ -2053,7 +2265,17 @@ export default function App() {
   const [searchResults, setSearchResults] = useState(null)
   const [busy, setBusy] = useState(false)
   const busyCountRef = useRef(0)
-  const [notice, setNotice] = useState('')
+  const [noticeState, setNoticeState] = useState(null)
+  // Accepts a plain string (sanitized at render) or an Error/error-like
+  // object carrying a stable code + details (localized by code at render).
+  const setNotice = (value) => {
+    if (!value) { setNoticeState(null); return }
+    if (typeof value === 'object' && (value instanceof Error || value.code || value.details)) {
+      setNoticeState({ error: value, fileName: value.fileName || '' })
+    } else {
+      setNoticeState({ text: String(value?.message || value) })
+    }
+  }
   const [menuOpen, setMenuOpen] = useState(false)
   const [isMobile, setIsMobile] = useState(false)
   useEffect(() => {
@@ -2163,7 +2385,7 @@ export default function App() {
         if (data.status === 'ready') {
           await refresh()
         } else if (data.status === 'failed') {
-          setNotice(data.message || 'Analysis paused. You can retry without losing your progress.')
+          setNotice({ code: data.error_code || '', message: data.message || '', fileName: '' })
         } else {
           timer = setTimeout(poll, data.retry_after > 10 ? Math.min(data.retry_after * 1000, 30000) : 3000)
         }
@@ -2174,7 +2396,7 @@ export default function App() {
     poll()
     return () => { active = false; clearTimeout(timer) }
   }, [selectedCourse, currentStatus])
-  const task = async (callback) => {
+  const task = async (callback, options = {}) => {
     setNotice(''); busyCountRef.current += 1; setBusy(true)
     let waited = 0
     try {
@@ -2193,7 +2415,11 @@ export default function App() {
           await new Promise((resolve) => setTimeout(resolve, delay * 1000))
         }
       }
-    } catch (error) { setNotice(error.message); return null }
+    } catch (error) {
+      if (options.onError) options.onError(error)
+      else setNotice(error)
+      return null
+    }
     finally { busyCountRef.current = Math.max(0, busyCountRef.current - 1); setBusy(busyCountRef.current > 0) }
   }
   const navigate = (target, options = {}) => {
@@ -2251,11 +2477,12 @@ export default function App() {
     const current = await api('/onboarding/', { method: 'POST', body: data })
     setUser(current); await refresh()
   })
-  const upload = (body) => task(async () => {
+  const upload = (body, onError) => task(async () => {
     const data = await api('/courses/analyze/', { method: 'POST', body })
     await refresh(); openCourse(data.course_id)
-    if (data.status === 'failed') setNotice('This course was saved, but its analysis needs a retry.')
-  })
+    if (data.status === 'failed') setNotice(uiText(lang).analysisFailedBody)
+    return data
+  }, { onError })
   const retry = (id) => task(async () => {
     await api(`/courses/${id}/retry/`, { method: 'POST' })
     await refresh()
@@ -2281,8 +2508,8 @@ export default function App() {
     setUser(null); setCourses([]); setDashboard(null); setSelectedCourse(null); setView('dashboard')
   })
   if (user === undefined) return <div className="loading-screen" role="status"><Brand /><span className="spinner" /> Loading your space...</div>
-  if (!user) return <><a className="skip-link" href="#main">Skip to main content</a><AuthScreen onAuth={auth} busy={busy} /><Notice message={studentText(notice, lang)} lang={lang} clear={() => setNotice('')} /></>
-  if (!user.onboarded) return <><a className="skip-link" href="#main">Skip to main content</a><Onboarding user={user} save={saveOnboarding} busy={busy} /><Notice message={studentText(notice, lang)} lang={lang} clear={() => setNotice('')} /></>
+  if (!user) return <><a className="skip-link" href="#main">Skip to main content</a><AuthScreen onAuth={auth} busy={busy} /><Notice notice={noticeState} lang={lang} clear={() => setNotice('')} /></>
+  if (!user.onboarded) return <><a className="skip-link" href="#main">Skip to main content</a><Onboarding user={user} save={saveOnboarding} busy={busy} /><Notice notice={noticeState} lang={lang} clear={() => setNotice('')} /></>
   const currentCourse = courses.find((course) => course.id === selectedCourse)
   const readyCourses = courses.filter((course) => !course.status || course.status === 'ready')
   const activeNav = view === 'tutor'
@@ -2343,6 +2570,7 @@ export default function App() {
       </header>
       {status?.mode === 'demonstration' && <div className="mode-banner" role="status">{uiText(lang).previewBanner}</div>}
       <main id="main" tabIndex="-1" className={`main-content ${view === 'dashboard' ? 'dash-bleed' : ''}`}>
+        <Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />
         {view === 'dashboard' && <Dashboard data={dashboard ? { ...dashboard, profile: { ...(dashboard.profile || {}), ...user } } : { profile: user, stats: {} }} onNavigate={navigate} onCourse={openCourse} onMistakes={openMistakes} onLanguageChange={(language) => savePreferences({ goals: user.goals, subjects: user.subjects, study_minutes: user.study_minutes, language })} />}
         {view === 'courses' && (currentCourse
           ? <CourseDetail key={currentCourse.id} course={currentCourse} courses={readyCourses} initialTab={selectedCourseTab} back={() => { setSelectedCourse(null); setSelectedCourseTab(0) }}
@@ -2377,6 +2605,5 @@ export default function App() {
       <button type="button" className={`mnav ${view === 'preferences' ? 'active' : ''}`} aria-current={view === 'preferences' ? 'page' : undefined} onClick={() => navigate('preferences')}><span className="mnav-icon"><Settings2 size={20} /></span><span>{t.preferences}</span></button>
     </nav>}
     {busy && <div className="busy-bar" role="status" aria-label="Loading" />}
-    <Notice message={studentText(notice, lang)} lang={lang} clear={() => setNotice('')} />
   </div>
 }

@@ -262,22 +262,29 @@ em{
   margin-top:13px
 }
 .notice{
-  position:fixed;
-  bottom:24px;
-  right:24px;
-  z-index:1000;
   display:flex;
   align-items:center;
   gap:16px;
   background:#fff;
   color:#253653;
   border:1px solid #c9d4e5;
-  box-shadow:0 13px 34px #172b5040;
+  border-inline-start:4px solid #b42318;
   border-radius:14px;
-  padding:10px 12px 10px 19px;
-  max-width:min(480px,calc(100vw - 32px));
+  padding:12px 14px 12px 19px;
+  margin:0 0 18px;
   font-weight:700
 }
+.notice span{flex:1}
+.upload-error{
+  display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;
+  background:#fff4f2;color:#7a271a;border:1px solid #f0b8ad;border-inline-start:4px solid #b42318;
+  border-radius:12px;padding:12px 14px;margin:14px 0;font-weight:700
+}
+.upload-error .button{margin-inline-start:auto}
+.file-drop.has-error{border-color:#b42318;box-shadow:0 0 0 2px #f0b8ad66}
+.attach-row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.attach-chip{display:inline-flex;align-items:center;gap:8px;background:#eef3fb;border:1px solid #c9d4e5;border-radius:999px;padding:6px 8px 6px 14px;font-size:13px;font-weight:700;color:#253653}
+.attach-chip .icon-button{padding:2px}
 .loading-screen{
   min-height:100vh;
   display:flex;

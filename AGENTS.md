@@ -1,0 +1,98 @@
+# StudyPilot AI — permanent development rules
+
+These rules exist because previously fixed defects regressed after unrelated
+changes. Read them before editing backend or frontend code.
+
+## Verification discipline
+
+- Run the **full** backend suite (`backend: .venv/bin/python manage.py test studyai.tests`)
+  and frontend suite (`frontend: npm test -- --run`) plus `npm run build`
+  before committing. Report the exact counts from the run; never claim a
+  suite passed from memory.
+- Tests must never call the real Groq API: mock `run_task` / `get_service`.
+  Live Chrome verification must be quota-conscious: stop the worker
+  (`process_ai_jobs`) while testing uploads so analysis cannot burn quota,
+  count every provider call actually made, and report the count.
+- Delete any test courses/attachments created during live verification
+  (by id/title from that session only) and remove temporary test files
+  from the repo tree before committing. Never delete pre-existing user data.
+- Back up `backend/db.sqlite3` to `/tmp/opencode/` before applying migrations.
+
+## Process discipline
+
+- After backend code changes, restart **exactly one** `runserver` and **one**
+  `process_ai_jobs`; verify the listening pid on port 8000. A stale server
+  serving old code is a recurring source of false failures (e.g. 404 on new
+  endpoints). Confirm with `ps` + `ss -ltnp`, not by assumption.
+
+## Error contract (user-facing errors)
+
+- Backend returns stable machine codes (`studyai/document_extraction.py`,
+  errors envelope `{"error": {"code", "message", "details?", "kind?",
+  "retry_after?"}}`). The frontend localizes **by code**
+  (`localizedError()` in `frontend/src/App.jsx`, copy in en/fr/ar in `STR`).
+- Never expose provider names, model names, API/token details, HTTP codes,
+  URLs or raw exception text to students. Technical detail goes to server
+  logs only (`logging.exception`). `studentText()` is the last-resort
+  sanitizer for legacy string messages — keep its technical filters intact.
+- Messages must say what went wrong, where (name the file/field/action),
+  and how to recover (retry, replace, remove, split, unlock, re-export).
+  Limits shown to students come from server `details`
+  (`MAX_FILE_BYTES`, `MAX_EXTRACTED_CHARS`, `MAX_UNITS` in
+  `document_extraction.py`) — the single source of truth; the frontend
+  constants (`MAX_COURSE_FILE_BYTES`, `ACCEPTED_EXTS`) must match.
+- Duplicate the same information once: inline field/panel errors for upload
+  problems (`upload-error` in the upload panel), global `Notice` inside the
+  top of `<main>` for everything else. No bottom-screen toasts.
+- Temporary quota waits auto-resume (frontend retry budget ~240 s); only
+  show a recovery time when the provider supplied a reliable `retry_after`.
+  Never invent times. Daily-limit wording only for `quota_exceeded` /
+  `kind="daily"`.
+
+## Document pipeline invariants
+
+- Format detection is by **magic bytes first**, extension second
+  (`document_extraction.detect_format`). Never trust the filename alone.
+- Extracted units (PDF pages, slides, sheets, heading sections) are joined
+  with form-feed `\f`, never `\n` — citation page/slide/sheet numbers are
+  derived by counting `\f` (`global_tutor._source_meta_full`). Joining with
+  `\n` silently destroys all page citations.
+- PDF digital-vs-scanned classification is **coverage-based**
+  (`views._pdf_classification`): a few thin/title-only pages with images in
+  an otherwise rich document (the `c2 - NoSQL.pdf` regression: 6 of 48
+  pages <40 chars) must stay on the digital path. Scanned-like means most
+  pages thin/empty. Empty-page markers (`[Page N ...]`) measure as zero
+  length in classification.
+- The 1,000,000-char extracted-text cap applies on **every** path
+  (sync, async, worker) — check new branches against it.
+- Every `Course.objects.create` path must set `source_format`
+  (sync create, async `_execute` create, background stored-file create).
+  A missed path once labelled long DOCX courses as `pdf` (caught live).
+- OCR engines are optional at runtime: system Tesseract preferred,
+  RapidOCR (`rapidocr-onnxruntime`) fallback. The analyze() probe stays
+  OCR-free (`allow_rapidocr=False`); only the worker passes
+  `allow_rapidocr=True`. `ocr_langs=None` must keep meaning "no OCR pass"
+  (see `test_no_ocr_languages_skips_ocr_entirely`).
+- Encryption check uses `is True` identity, not truthiness — mocked
+  readers in tests expose truthy mock attributes.
+
+## Regression tests that must stay green
+
+- `test_documents.py`: all format extractors, detection error codes,
+  PDF classification cases, upload endpoint contract, tutor attachments,
+  Google import (mocked downloader + not-configured path), source metadata.
+- `test_ocr.py`: OCR fallback/marker behavior and probe-skips-OCR.
+- Frontend upload/error tests in `App.features.test.jsx`: accept list,
+  oversized/unsupported inline errors, failed-upload input preservation,
+  coded errors localized inside `<main>`, tutor attach lifecycle,
+  slide/row source labels.
+
+## Citations and honesty
+
+- Never fabricate a `source_quote`, page, slide or row. Page/unit numbers
+  are reported only when stored text actually contains `\f` separators.
+- Previously uploaded courses keep their old stored content; new page
+  citations apply to documents uploaded after the `\f` change.
+- In reports, distinguish what was verified live (Chrome/DB/server log)
+  from what is covered only by automated tests or code inspection, and
+  state the actual number of provider calls made.

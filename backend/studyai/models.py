@@ -526,8 +526,14 @@ class Course(models.Model):
     analysis_retry_at = models.DateTimeField(default=timezone.now)
     analysis_retry_count = models.PositiveSmallIntegerField(default=0)
     analysis_error = models.CharField(max_length=250, blank=True)
-    # Background-extraction pipeline: uploaded PDF kept on disk until its
-    # text is extracted by the worker (content stays empty until then).
+    # Stable machine-readable failure code (see document_extraction codes);
+    # the frontend localizes it, raw exception text stays in server logs.
+    analysis_error_code = models.CharField(max_length=64, blank=True, default="")
+    # Input format that produced ``content`` (pdf, docx, pptx, xlsx, odt,
+    # ods, odp, txt, markdown, csv, image); drives citation unit labels.
+    source_format = models.CharField(max_length=16, default="pdf")
+    # Background-extraction pipeline: uploaded PDF/image kept on disk until
+    # its text is extracted by the worker (content stays empty until then).
     source_pdf_path = models.CharField(max_length=255, blank=True, default="")
     source_file_hash = models.CharField(max_length=64, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -662,6 +668,18 @@ class TutorMessage(models.Model):
     source_quote = models.TextField(blank=True, default="")
     sources = models.JSONField(default=list, blank=True)
     basis = models.CharField(max_length=16, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class TutorAttachment(models.Model):
+    """A document a student attached directly in AI Tutor. Its extracted
+    text is searched alongside the course library by the global tutor;
+    extraction happens on upload (no analysis/provider call)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="tutor_attachments")
+    title = models.CharField(max_length=180, default="Attachment")
+    content = models.TextField()
+    source_format = models.CharField(max_length=16, default="txt")
     created_at = models.DateTimeField(auto_now_add=True)
 
 

@@ -883,12 +883,19 @@ def _global_tutor_prompt(language, details, passages, web_results, shared_contex
     if passages:
         source_lines = []
         for passage in passages:
-            meta = [f"Course: {passage.get('course_title', '')}"]
+            label = "Attachment" if passage.get("kind") == "attachment" else "Course"
+            meta = [f"{label}: {passage.get('course_title', '')}"]
             if passage.get("chapter"):
                 meta.append(f"Chapter: {passage['chapter']}")
+            unit = passage.get("unit") or "page"
+            unit_label = {"page": "Page", "slide": "Slide", "sheet": "Sheet",
+                          "section": "Section"}.get(unit, "Page")
             if passage.get("page"):
-                meta.append(f"Page: {passage['page']}")
-            source_lines.append(f"[{passage['ref']}] ({'; '.join(meta)}) {passage.get('excerpt', '')}")
+                meta.append(f"{unit_label}: {passage['page']}")
+            if passage.get("row"):
+                meta.append(f"Row: {passage['row']}")
+            excerpt_text = (passage.get('excerpt', '') or "").replace("\f", " ")
+            source_lines.append(f"[{passage['ref']}] ({'; '.join(meta)}) {excerpt_text}")
         course_block = "\n".join(source_lines)
     else:
         course_block = "No relevant course passages were retrieved from the student's library."

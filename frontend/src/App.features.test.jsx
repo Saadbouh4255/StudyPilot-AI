@@ -335,4 +335,128 @@ describe('Phase C-G UI integration', () => {
     expect(screen.getByRole('button', { name: /تدريب تصحيحي/ })).toBeInTheDocument()
     expect(document.documentElement).toHaveAttribute('dir', 'rtl')
   })
+
+  it('upload supports all documented formats and blocks oversized files inline', async () => {
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add course' }))
+    const input = document.getElementById('course-file')
+    expect(input.accept).toContain('.pdf')
+    expect(input.accept).toContain('.docx')
+    expect(input.accept).toContain('.pptx')
+    expect(input.accept).toContain('.xlsx')
+    expect(input.accept).toContain('.odt')
+    expect(input.accept).toContain('.csv')
+    expect(input.accept).toContain('.png')
+    const huge = new File(['x'], 'huge.pdf', { type: 'application/pdf' })
+    Object.defineProperty(huge, 'size', { value: 21 * 1024 * 1024 })
+    fireEvent.change(input, { target: { files: [huge] } })
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('huge.pdf')
+    expect(alert.textContent).toContain('20 MB')
+    expect(alert.closest('main')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /Analyze course/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove file' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+  })
+
+  it('unsupported file shows the supported formats and names the file', async () => {
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add course' }))
+    const input = document.getElementById('course-file')
+    fireEvent.change(input, { target: { files: [new File(['x'], 'song.mp3')] } })
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('song.mp3')
+    expect(alert.textContent).toContain('Word (.docx)')
+    expect(alert.textContent).toContain('PowerPoint (.pptx)')
+  })
+
+  it('failed upload keeps the chosen file and title and hides technical detail', async () => {
+    mockBackend({
+      '/courses/analyze/': async () => {
+        const err = new Error('Groq exploded at https://api.groq.com/v1 500 tokens')
+        err.code = 'corrupted_document'
+        err.details = {}
+        throw err
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add course' }))
+    fireEvent.change(document.getElementById('course-file'), {
+      target: { files: [new File(['pdf-bytes'], 'MyDoc.pdf', { type: 'application/pdf' })] },
+    })
+    fireEvent.change(screen.getByLabelText('Course title'), { target: { value: 'Keep me' } })
+    fireEvent.click(screen.getByRole('button', { name: /Analyze course/ }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('MyDoc.pdf')
+    expect(alert.textContent).toContain('damaged')
+    expect(alert.textContent).not.toContain('Groq')
+    expect(alert.textContent).not.toContain('500')
+    expect(screen.getByLabelText('Course title')).toHaveValue('Keep me')
+    expect(screen.getByText('MyDoc.pdf')).toBeInTheDocument()
+    expect(api.mock.calls.filter(([path]) => path === '/courses/analyze/')).toHaveLength(1)
+  })
+
+  it('shows coded server errors in French inside main content', async () => {
+    const frenchProfile = { ...profile, language: 'fr' }
+    mockBackend({
+      '/auth/me/': async () => frenchProfile,
+      '/dashboard/': async () => ({ profile: frenchProfile, stats, recent_courses: [], recent_results: [] }),
+      '/weaknesses/': async () => {
+        const err = new Error('Groq exploded 500')
+        err.code = 'unsupported_format'
+        err.details = { formats: 'PDF, Word (.docx), PowerPoint (.pptx)', max_file_mb: 20, max_chars: 1000000, max_units: 500 }
+        throw err
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Plan de révision' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Analyser les points faibles/ }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('format pris en charge')
+    expect(alert.textContent).toContain('Word (.docx)')
+    expect(alert.textContent).not.toContain('Groq')
+    expect(alert.closest('main')).not.toBeNull()
+  })
+
+  it('AI Tutor attaches a document, shows a chip, and removes it', async () => {
+    mockBackend({
+      '/tutor/attachments/': async (options = {}) => (options.method === 'POST'
+        ? { id: 'att-1', title: 'notes.txt', format: 'txt', chars: 42 }
+        : { items: [] }),
+      '/tutor/attachments/att-1/': async () => ({ ok: true }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'AI Tutor' }))
+    expect(await screen.findByRole('heading', { name: 'AI Tutor' })).toBeInTheDocument()
+    fireEvent.change(document.getElementById('tutor-attach'), {
+      target: { files: [new File(['hello'], 'notes.txt', { type: 'text/plain' })] },
+    })
+    expect(await screen.findByText('notes.txt')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove notes.txt' }))
+    await waitFor(() => expect(screen.queryByText('notes.txt')).not.toBeInTheDocument())
+    expect(api.mock.calls.filter(([path, o]) => path.startsWith('/tutor/attachments/') && o?.method === 'DELETE')).toHaveLength(1)
+  })
+
+  it('tutor sources label slides and rows', async () => {
+    let resolveTutor
+    mockBackend({ '/tutor/': async () => new Promise((resolve) => { resolveTutor = resolve }) })
+    const { container } = render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'AI Tutor' }))
+    fireEvent.change(screen.getByLabelText('Ask your tutor'), { target: { value: 'Deck question?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send question' }))
+    await waitFor(() => expect(typeof resolveTutor).toBe('function'))
+    resolveTutor({
+      answer: 'Slide answer.',
+      source_quote: 'Orbit text.',
+      sources: [{ ref: 'S1', kind: 'course', course_id: 'course-1', course_title: 'Deck', unit: 'slide', page: 2, row: 5, excerpt: 'Orbit text.' }],
+      web_sources: [], basis: 'course', web_search: { attempted: false, available: false },
+    })
+    expect(await screen.findByText(/Slide answer/)).toBeInTheDocument()
+    const summary = container.querySelector('details.source-ref summary')
+    expect(summary.textContent).toContain('Slide 2')
+    expect(summary.textContent).toContain('Row 5')
+  })
 })

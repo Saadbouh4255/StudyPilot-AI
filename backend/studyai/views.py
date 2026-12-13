@@ -1,4 +1,5 @@
 import hashlib
+import io
 import logging
 import json
 import math
@@ -22,10 +23,14 @@ from .groq import GroqError, get_service
 from .course_processing import SECTION_CHARS, course_context, course_sections
 from django.db import transaction
 from .models import (
-    Course, Quiz, QuizAttempt, QuizGenerationJob, TutorMessage,
+    Course, Quiz, QuizAttempt, QuizGenerationJob, TutorMessage, TutorAttachment,
     CourseConcept, ConceptRelation, LearningEvidence, ConceptMastery,
     MistakeCase, MistakeObservation, TeachBackSession, TeachBackTurn,
     ExamPlan, ExamPlanTask, OfflinePack, OfflineAttemptReceipt, RecommendationCache,
+)
+from .document_extraction import (
+    MAX_FILE_BYTES, DocumentError, detect_format, extract_document,
+    ocr_available, supported_details,
 )
 from .premium import authenticated, award, owned_course, profile_for, public_questions
 from .workflows import MAX_COURSE_CHARS, MAX_DOCUMENT_CHARS, LANGUAGES, run_smart_plan, run_task, detect_course_language
@@ -33,8 +38,24 @@ from .global_tutor import retrieve_library_passages
 from .web_search import needs_web_search, search_web
 
 
-def _error(code, message, status):
-    return JsonResponse({"error": {"code": code, "message": message}}, status=status)
+def _error(code, message, status, details=None):
+    payload = {"code": code, "message": message}
+    if details:
+        payload["details"] = details
+    return JsonResponse({"error": payload}, status=status)
+
+
+def _document_error_response(exc):
+    """Map a DocumentError to an HTTP response. The frontend localizes by
+    ``code``; ``message`` here is the English log/fallback wording."""
+    status = {
+        "unsupported_format": 400, "file_too_large": 413, "document_too_large": 413,
+        "corrupted_document": 400, "protected_document": 400,
+        "empty_document": 400, "unreadable_document": 400,
+        "ocr_unavailable": 400, "google_not_configured": 400,
+        "google_import_failed": 502, "missing_file": 400,
+    }.get(exc.code, 400)
+    return _error(exc.code, exc.message, status, exc.details or supported_details())
 
 
 def _course_progress(course):
@@ -44,6 +65,8 @@ def _course_progress(course):
         "message": course.analysis_error,
         "retry_after": max(0, math.ceil((course.analysis_retry_at - timezone.now()).total_seconds()))
         if course.analysis_state == "queued" else 0,
+        "error_code": getattr(course, "analysis_error_code", ""),
+        "format": getattr(course, "source_format", "pdf"),
     }
 
 
@@ -360,7 +383,7 @@ def _compact_progress_context(user, course):
     return brief[:3500]
 
 
-def _execute(request, kind, course_text=None, course_title=None, force_async=False):
+def _execute(request, kind, course_text=None, course_title=None, force_async=False, source_format="pdf"):
     if request.content_type != "application/json" and course_text is None:
         return _error("invalid_input", "Send a JSON body.", 400)
     progress_flight_key = None
@@ -417,6 +440,7 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
                     content_hash=content_hash, language=language, analysis_state="queued",
                     analysis_progress=0, analysis_total=len(course_sections(course_text)),
                     analysis_chunk_chars=SECTION_CHARS,
+                    source_format=source_format or "pdf",
                 )
             except IntegrityError:
                 course = Course.objects.get(owner=request.user, content_hash=content_hash)
@@ -530,7 +554,8 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
             try:
                 course = Course.objects.create(owner=request.user, title=course_title.strip(),
                                                content=course_text, content_hash=content_hash,
-                                               language=language, analysis=result)
+                                               language=language, analysis=result,
+                                               source_format=source_format or "pdf")
             except IntegrityError:
                 course = Course.objects.get(owner=request.user, content_hash=content_hash)
                 return JsonResponse({**course.analysis, "course_id": str(course.id), "already_exists": True})
@@ -716,6 +741,7 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
         response = JsonResponse({"error": {
             "code": exc.code, "message": str(exc),
             **({"retry_after": exc.retry_after} if exc.retry_after is not None else {}),
+            **({"kind": exc.rate_limit_kind} if getattr(exc, "rate_limit_kind", None) else {}),
         }}, status=exc.status)
         if exc.retry_after is not None:
             response["Retry-After"] = str(exc.retry_after)
@@ -1049,6 +1075,7 @@ def mistake_diagnosis(request):
         response = JsonResponse({"error": {
             "code": exc.code, "message": str(exc),
             **({"retry_after": exc.retry_after} if exc.retry_after is not None else {}),
+            **({"kind": exc.rate_limit_kind} if getattr(exc, "rate_limit_kind", None) else {}),
         }}, status=exc.status)
         if exc.retry_after is not None:
             response["Retry-After"] = str(exc.retry_after)
@@ -1391,16 +1418,25 @@ def _ocr_page_text(pdf_path, page_no, langs, dpi=250):
             image_path = prefix + ".png"
             if not os.path.exists(image_path):
                 return ""
-            out = subprocess.run(
-                [_tesseract_cmd(), image_path, "stdout", "-l", langs, "--psm", "3"],
-                capture_output=True, text=True, timeout=180,
-            )
-            return out.stdout or ""
+            if langs:
+                try:
+                    out = subprocess.run(
+                        [_tesseract_cmd(), image_path, "stdout", "-l", langs, "--psm", "3"],
+                        capture_output=True, text=True, timeout=180,
+                    )
+                    if out.returncode == 0 and out.stdout:
+                        return out.stdout
+                except Exception:
+                    pass
+            # Fallback: RapidOCR (pure-pip engine) when Tesseract is absent.
+            from .document_extraction import _ocr_with_rapidocr
+
+            return _ocr_with_rapidocr(image_path) or ""
         except Exception:
             return ""
 
 
-def _extract_pdf_sections(reader, pdf_path, ocr_langs, on_progress=None):
+def _extract_pdf_sections(reader, pdf_path, ocr_langs, on_progress=None, allow_rapidocr=False):
     """Extract per-page text in order. Pages whose digital text layer is
     missing/too thin are OCR'd (only those pages, in parallel); pages that
     remain unreadable get an explicit marker instead of being silently
@@ -1410,12 +1446,16 @@ def _extract_pdf_sections(reader, pdf_path, ocr_langs, on_progress=None):
     unreadable = []
     ocr_pages = []
     needs_ocr = []
+    # OCR runs when Tesseract langs exist. The RapidOCR fallback is opt-in
+    # (worker only): the analyze() probe passes ocr_langs=None/default and
+    # must stay a fast digital-only pass (see test_no_ocr_languages_*).
+    use_ocr = bool(ocr_langs) or (allow_rapidocr and ocr_available())
     total_pages = len(reader.pages)
     done_pages = 0
     for index, page in enumerate(reader.pages):
         section = _clean_pdf_text(_extract_page_text(page))
         sections.append(section)
-        if len(section.strip()) < OCR_MIN_PAGE_CHARS and ocr_langs:
+        if len(section.strip()) < OCR_MIN_PAGE_CHARS and use_ocr:
             needs_ocr.append(index)
         else:
             done_pages += 1
@@ -1454,56 +1494,367 @@ def _page_has_images(page):
         return False
 
 
+def _pdf_classification(sections, has_images):
+    """Decide digital vs background-OCR handling from probe results.
+
+    Regression guard (c2 - NoSQL.pdf): a slide deck whose title/diagram
+    pages have <40 readable chars must NOT be classified as a scanned
+    document and rejected — classification uses overall text coverage:
+    scanned-like means almost no readable text overall, or most pages
+    thin/empty. A few empty image pages in an otherwise rich document go
+    to the background OCR path, but only when an OCR engine exists;
+    otherwise the digital path keeps them as visible markers.
+    Returns (needs_background, scanned_like).
+    """
+    total = len(sections)
+    if total == 0:
+        return True, True
+    # Empty pages were replaced by "[Page N ...]" markers during probing;
+    # measure those as zero-length or the marker text itself (~53 chars)
+    # would disguise a scanned page as a thin-but-readable one.
+    lengths = [0 if (s or "").strip().startswith("[Page ") else len((s or "").strip())
+               for s in sections]
+    readable = sum(lengths)
+    empty_image = sum(1 for ln, img in zip(lengths, has_images) if ln == 0 and img)
+    thin_or_empty = sum(1 for ln, img in zip(lengths, has_images)
+                        if ln < OCR_MIN_PAGE_CHARS and img)
+    # Scanned-like is a proportion, not an absolute char count: a tiny
+    # legitimate one-page document must stay on the digital path.
+    scanned_like = (thin_or_empty / total) > 0.5
+    return bool(scanned_like or empty_image > 0), bool(scanned_like)
+
+
+def _store_image_course_background(request, uploaded, data, title_stem):
+    """Image uploads are OCR'd by the worker (can be slow); store queued."""
+    if not ocr_available():
+        return _document_error_response(DocumentError(
+            "ocr_unavailable",
+            "No OCR engine is available on the server to read this image.",
+            supported_details()))
+    from django.conf import settings as dj_settings
+
+    upload_dir = dj_settings.UPLOAD_DIR
+    os.makedirs(upload_dir, exist_ok=True)
+    file_hash = hashlib.sha256(data).hexdigest()
+    existing = Course.objects.filter(owner=request.user, source_file_hash=file_hash).first()
+    if existing:
+        if existing.analysis_state != "ready":
+            return JsonResponse(_course_progress(existing), status=202)
+        return JsonResponse({**existing.analysis, "course_id": str(existing.id), "already_exists": True})
+    ext = os.path.splitext(uploaded.name or "")[1].lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"):
+        ext = ".png"
+    stored_path = os.path.join(upload_dir, f"{uuid.uuid4()}{ext}")
+    with open(stored_path, "wb") as fh:
+        fh.write(data)
+    language = request.POST.get("language") or profile_for(request.user).language
+    if language not in LANGUAGES:
+        language = "en"
+    course = Course.objects.create(
+        owner=request.user,
+        title=(request.POST.get("title") or title_stem)[:180],
+        content="", content_hash=file_hash, language=language,
+        analysis_state="queued", analysis_progress=0, analysis_total=1,
+        analysis_chunk_chars=SECTION_CHARS,
+        source_pdf_path=stored_path, source_file_hash=file_hash,
+        source_format="image",
+    )
+    return JsonResponse(_course_progress(course), status=202)
+
+
+def _pdf_text_simple(data):
+    """Digital text-layer extraction for Drive PDFs / tutor attachments."""
+    try:
+        reader = PdfReader(io.BytesIO(data))
+    except Exception as exc:
+        raise DocumentError(
+            "corrupted_document", "This PDF could not be read.", supported_details()) from exc
+    if getattr(reader, "is_encrypted", False) is True:
+        raise DocumentError(
+            "protected_document", "This PDF is password-protected.", supported_details())
+    if len(reader.pages) > 500:
+        raise DocumentError(
+            "document_too_large", "This PDF exceeds 500 pages.", supported_details())
+    sections = [_clean_pdf_text(_extract_page_text(p)) for p in reader.pages]
+    readable = [s for s in sections if s.strip()]
+    if not readable:
+        raise DocumentError(
+            "unreadable_document",
+            "This PDF has no readable text layer (it may be a scan). "
+            "Upload it as a course so its pages can be OCR'd.",
+            supported_details())
+    return "\f".join(sections)
+
+
+_GOOGLE_ID_RE = re.compile(r"/d/([A-Za-z0-9_-]{10,})")
+
+
+def _google_file_id(value):
+    text = str(value or "").strip()
+    match = _GOOGLE_ID_RE.search(text)
+    if match:
+        return match.group(1)
+    if re.fullmatch(r"[A-Za-z0-9_-]{10,}", text):
+        return text
+    return None
+
+
+_GOOGLE_EXPORTS = {
+    "application/vnd.google-apps.document": (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"),
+    "application/vnd.google-apps.spreadsheet": (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"),
+    "application/vnd.google-apps.presentation": (
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx"),
+}
+
+
+def _google_export_downloader(file_id):
+    """Download a Google Drive/Docs/Sheets/Slides file via a service account.
+
+    Requires env GOOGLE_SERVICE_ACCOUNT_JSON pointing at a service-account
+    key whose account has been shared on the file. Returns (bytes, name).
+    """
+    creds_path = (os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
+                  or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") or "")
+    if not creds_path or not os.path.exists(creds_path):
+        raise DocumentError(
+            "google_not_configured",
+            "Google import is not configured on this server. "
+            "Export the file (File > Download) and upload it instead.",
+            supported_details())
+    from google.auth.transport.requests import AuthorizedSession
+    from google.oauth2 import service_account
+
+    creds = service_account.Credentials.from_service_account_file(
+        creds_path, scopes=["https://www.googleapis.com/auth/drive.readonly"])
+    session = AuthorizedSession(creds)
+    base = "https://www.googleapis.com/drive/v3/files"
+    try:
+        meta = session.get(f"{base}/{file_id}",
+                           params={"fields": "name,mimeType"}, timeout=30)
+        if meta.status_code == 404:
+            raise DocumentError(
+                "google_import_failed",
+                "This Google file was not found, or it is not shared with the "
+                "import account. Check the link and sharing settings.",
+                supported_details())
+        meta.raise_for_status()
+        info = meta.json()
+        mime = info.get("mimeType") or ""
+        name = info.get("name") or "google-file"
+        export = _GOOGLE_EXPORTS.get(mime)
+        if export:
+            url = f"{base}/{file_id}/export"
+            params = {"mimeType": export[0]}
+            suffix = export[1]
+        else:
+            url = f"{base}/{file_id}"
+            params = {"alt": "media"}
+            suffix = ".pdf" if mime == "application/pdf" else ""
+        resp = session.get(url, params=params, timeout=120)
+        resp.raise_for_status()
+    except DocumentError:
+        raise
+    except Exception as exc:
+        raise DocumentError(
+            "google_import_failed",
+            "Google import failed. Check the link and sharing settings, "
+            "or export the file and upload it instead.",
+            supported_details()) from exc
+    if not os.path.splitext(name)[1] and suffix:
+        name = name + suffix
+    return resp.content, name
+
+
+def _google_import_course(request, payload):
+    file_id = _google_file_id(payload.get("drive_url"))
+    if not file_id:
+        return _error("invalid_input",
+                      "Enter a valid Google Drive, Docs, Sheets or Slides link.", 400)
+    try:
+        data, filename = _google_export_downloader(file_id)
+    except DocumentError as exc:
+        return _document_error_response(exc)
+    except Exception:
+        logging.getLogger(__name__).exception("Google import failed")
+        return _document_error_response(DocumentError(
+            "google_import_failed",
+            "Google import failed. Export the file and upload it instead.",
+            supported_details()))
+    if len(data) > MAX_FILE_BYTES:
+        return _document_error_response(DocumentError(
+            "file_too_large",
+            f"This file exceeds the {MAX_FILE_BYTES // (1024 * 1024)} MB limit.",
+            supported_details()))
+    try:
+        detected = detect_format(data, filename)
+        if detected == "pdf":
+            text, fmt = _pdf_text_simple(data), "pdf"
+        elif detected == "image":
+            text, fmt = extract_document(data, filename)["text"], "image"
+        else:
+            result = extract_document(data, filename)
+            text, fmt = result["text"], result["format"]
+    except DocumentError as exc:
+        return _document_error_response(exc)
+    stem = os.path.splitext(filename)[0] or "Google document"
+    return _execute(
+        request, "analysis", course_text=text,
+        course_title=str(payload.get("title") or stem)[:180], source_format=fmt)
+
+
+MAX_TUTOR_ATTACHMENTS = 20
+
+
+@require_http_methods(["GET", "POST"])
+@authenticated
+def tutor_attachments(request):
+    if request.method == "GET":
+        items = [
+            {"id": str(a.id), "title": a.title, "format": a.source_format,
+             "chars": len(a.content or ""), "created_at": a.created_at.isoformat()}
+            for a in TutorAttachment.objects.filter(user=request.user).order_by("-created_at")
+        ]
+        return JsonResponse({"items": items})
+    uploaded = request.FILES.get("file")
+    if not uploaded:
+        return _document_error_response(DocumentError(
+            "missing_file", "No file was received.", supported_details()))
+    if uploaded.size > MAX_FILE_BYTES:
+        return _document_error_response(DocumentError(
+            "file_too_large",
+            f"This file exceeds the {MAX_FILE_BYTES // (1024 * 1024)} MB limit.",
+            supported_details()))
+    if TutorAttachment.objects.filter(user=request.user).count() >= MAX_TUTOR_ATTACHMENTS:
+        return _error("too_many_attachments",
+                      f"You can attach at most {MAX_TUTOR_ATTACHMENTS} documents. "
+                      "Remove one before attaching another.", 400)
+    data = uploaded.read()
+    try:
+        detected = detect_format(data, uploaded.name)
+        if detected == "pdf":
+            text, fmt = _pdf_text_simple(data), "pdf"
+        else:
+            result = extract_document(data, uploaded.name)
+            text, fmt = result["text"], result["format"]
+    except DocumentError as exc:
+        return _document_error_response(exc)
+    stem = os.path.splitext(uploaded.name or "attachment")[0] or "Attachment"
+    attachment = TutorAttachment.objects.create(
+        user=request.user,
+        title=(request.POST.get("title") or stem)[:180],
+        content=text, source_format=fmt)
+    return JsonResponse({
+        "id": str(attachment.id), "title": attachment.title,
+        "format": attachment.source_format, "chars": len(text),
+    }, status=201)
+
+
+@require_http_methods(["DELETE"])
+@authenticated
+def tutor_attachment_delete(request, attachment_id):
+    deleted, _ = TutorAttachment.objects.filter(
+        user=request.user, id=attachment_id).delete()
+    if not deleted:
+        return _error("not_found", "Attachment not found.", 404)
+    return JsonResponse({"ok": True})
+
+
 @require_POST
 @authenticated
 def analyze(request):
     if request.content_type == "application/json":
+        try:
+            payload = json.loads(request.body or b"{}")
+        except (ValueError, TypeError):
+            payload = {}
+        if isinstance(payload, dict) and payload.get("drive_url"):
+            return _google_import_course(request, payload)
         return _execute(request, "analysis")
     pdf = request.FILES.get("file")
-    if not pdf or not pdf.name.lower().endswith(".pdf"):
-        return _error("invalid_input", "Upload a PDF as the file field.", 400)
-    if pdf.size > 20 * 1024 * 1024:
-        return _error("invalid_input", "PDF exceeds 20 MB.", 400)
+    if not pdf:
+        return _document_error_response(
+            DocumentError("missing_file", "No file was received.", supported_details()))
+    if pdf.size > MAX_FILE_BYTES:
+        return _document_error_response(DocumentError(
+            "file_too_large",
+            f"This file exceeds the {MAX_FILE_BYTES // (1024 * 1024)} MB limit.",
+            supported_details()))
     sync_text = None
+    sync_format = "pdf"
+    title_stem = "course"
     try:
         pdf.seek(0)
         data = pdf.read()
+        try:
+            detected = detect_format(data, pdf.name)
+        except DocumentError as exc:
+            return _document_error_response(exc)
+        title_stem = os.path.splitext(pdf.name)[0]
+        if detected == "image":
+            return _store_image_course_background(request, pdf, data, title_stem)
+        if detected != "pdf":
+            try:
+                extracted = extract_document(data, pdf.name)
+            except DocumentError as exc:
+                return _document_error_response(exc)
+            return _execute(
+                request, "analysis", course_text=extracted["text"],
+                course_title=request.POST.get("title") or title_stem,
+                source_format=detected)
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
             tmp.write(data)
             tmp_path = tmp.name
         try:
             reader = PdfReader(tmp_path)
+            if getattr(reader, "is_encrypted", False) is True:
+                return _document_error_response(DocumentError(
+                    "protected_document",
+                    "This PDF is password-protected and cannot be opened.",
+                    supported_details()))
             page_count = len(reader.pages)
             if page_count > 500:
-                return _error("invalid_input", "PDF exceeds 500 pages.", 400)
+                return _document_error_response(DocumentError(
+                    "document_too_large",
+                    "This PDF exceeds 500 pages.", supported_details()))
             requested_lang = request.POST.get("language") or profile_for(request.user).language
             # Fast digital probe first: purely digital PDFs keep the instant
             # synchronous path; scanned/mixed PDFs go to the background
             # worker (extraction + analysis with real progress, resumable).
             digital, digital_unreadable, _ = _extract_pdf_sections(reader, tmp_path, None)
-            needs_ocr = bool(digital_unreadable) or any(
-                0 < len(s.strip()) < OCR_MIN_PAGE_CHARS and _page_has_images(pg)
-                for s, pg in zip(digital, reader.pages)
-            )
-            if not needs_ocr:
+            has_images = [_page_has_images(pg) for pg in reader.pages]
+            needs_background, scanned_like = _pdf_classification(digital, has_images)
+            ocr_ready = bool(_ocr_languages(requested_lang)) or ocr_available()
+            if needs_background and not ocr_ready and not scanned_like:
+                # Rich text layer with a few image-only pages, but no OCR
+                # engine: keep the readable document (empty pages stay as
+                # visible markers) instead of rejecting the whole upload.
+                needs_background = False
+            if not needs_background:
                 length = sum(len(s) + 1 for s in digital)
                 if length > MAX_DOCUMENT_CHARS:
-                    return _error("course_too_large", "PDF exceeds 1,000,000 extracted characters.", 413)
-                text = "\n".join(digital)
-                if not text.strip():
-                    return _error(
-                        "invalid_input",
-                        "We couldn't read any text in this PDF. If it is a scanned document, try a clearer scan.",
-                        400,
-                    )
+                    return _document_error_response(DocumentError(
+                        "document_too_large",
+                        "This document exceeds 1,000,000 extracted characters.",
+                        supported_details()))
+                text = "\f".join(digital)
+                readable = [s for s in digital
+                            if s.strip() and not s.strip().startswith("[Page ")]
+                if not readable:
+                    return _document_error_response(DocumentError(
+                        "unreadable_document",
+                        "No readable text could be found in this PDF. "
+                        "If it is a scan, try a clearer scan or a text-based PDF.",
+                        supported_details()))
                 sync_text = text
             else:
-                if not _ocr_languages(requested_lang):
-                    return _error(
-                        "invalid_input",
-                        "We couldn't read any text in this PDF. If it is a scanned document, try a clearer scan.",
-                        400,
-                    )
+                if not ocr_ready:
+                    return _document_error_response(DocumentError(
+                        "unreadable_document",
+                        "This PDF looks like a scan and no OCR engine is available "
+                        "on the server to read it.",
+                        supported_details()))
                 from django.conf import settings as dj_settings
 
                 upload_dir = dj_settings.UPLOAD_DIR
@@ -1522,7 +1873,7 @@ def analyze(request):
                     language = detect_course_language("\n".join(digital), profile_for(request.user).language)
                 course = Course.objects.create(
                     owner=request.user,
-                    title=(request.POST.get("title") or pdf.name[:-4])[:180],
+                    title=(request.POST.get("title") or title_stem)[:180],
                     content="",
                     content_hash=file_hash,
                     language=language,
@@ -1532,6 +1883,7 @@ def analyze(request):
                     analysis_chunk_chars=SECTION_CHARS,
                     source_pdf_path=stored_path,
                     source_file_hash=file_hash,
+                    source_format="pdf",
                 )
                 return JsonResponse(_course_progress(course), status=202)
         finally:
@@ -1539,12 +1891,18 @@ def analyze(request):
                 os.unlink(tmp_path)
             except OSError:
                 pass
+    except DocumentError as exc:
+        return _document_error_response(exc)
     except Exception:
         logging.getLogger(__name__).exception("PDF extraction failed")
-        return _error("invalid_input", "Unable to extract text from this PDF.", 400)
+        return _document_error_response(DocumentError(
+            "corrupted_document",
+            "This PDF could not be read. It may be damaged or incomplete.",
+            supported_details()))
     return _execute(
         request, "analysis", course_text=sync_text,
-        course_title=request.POST.get("title") or pdf.name[:-4],
+        course_title=request.POST.get("title") or title_stem,
+        source_format=sync_format,
     )
 
 
@@ -1578,6 +1936,7 @@ def reanalyze_course(request, course_id):
         course.analysis_retry_at = timezone.now()
         course.analysis_retry_count = 0
         course.analysis_error = ""
+        course.analysis_error_code = ""
         course.save(update_fields=[
             "analysis_state", "analysis_parts", "analysis_progress", "analysis_total",
             "analysis_chunk_chars", "analysis_retry_at", "analysis_retry_count", "analysis_error",
@@ -1592,6 +1951,7 @@ def reanalyze_course(request, course_id):
         response = JsonResponse({"error": {
             "code": exc.code, "message": str(exc),
             **({"retry_after": exc.retry_after} if exc.retry_after is not None else {}),
+            **({"kind": exc.rate_limit_kind} if getattr(exc, "rate_limit_kind", None) else {}),
         }}, status=exc.status)
         if exc.retry_after is not None:
             response["Retry-After"] = str(exc.retry_after)
@@ -1601,7 +1961,8 @@ def reanalyze_course(request, course_id):
     course.analysis = result
     course.analysis_state = "ready"
     course.analysis_error = ""
-    course.save(update_fields=["analysis", "analysis_state", "analysis_error"])
+    course.analysis_error_code = ""
+    course.save(update_fields=["analysis", "analysis_state", "analysis_error", "analysis_error_code"])
     return JsonResponse({**result, "course_id": str(course.id)})
 
 
@@ -1617,7 +1978,8 @@ def retry_course(request, course_id):
     course.analysis_retry_at = timezone.now()
     course.analysis_retry_count = 0
     course.analysis_error = ""
-    course.save(update_fields=["analysis_state", "analysis_retry_at", "analysis_retry_count", "analysis_error"])
+    course.analysis_error_code = ""
+    course.save(update_fields=["analysis_state", "analysis_retry_at", "analysis_retry_count", "analysis_error", "analysis_error_code"])
     return JsonResponse(_course_progress(course), status=202)
 
 
@@ -1719,7 +2081,7 @@ def _web_results_for(details):
 
 def _persist_global_tutor_message(user, details, result):
     sources = [
-        {**source, "kind": "course"} for source in (result.get("sources") or [])
+        {**source, "kind": source.get("kind") or "course"} for source in (result.get("sources") or [])
     ] + [
         {**source, "kind": "web"} for source in (result.get("web_sources") or [])
     ]
@@ -1750,6 +2112,8 @@ def _groq_error_response(exc):
     response = JsonResponse({"error": {
         "code": exc.code, "message": str(exc),
         **({"retry_after": exc.retry_after} if exc.retry_after is not None else {}),
+            **({"kind": exc.rate_limit_kind} if getattr(exc, "rate_limit_kind", None) else {}),
+        **({"kind": exc.rate_limit_kind} if getattr(exc, "rate_limit_kind", None) else {}),
     }}, status=exc.status)
     if exc.retry_after is not None:
         response["Retry-After"] = str(exc.retry_after)
@@ -1899,7 +2263,7 @@ def tutor_stream(request):
             if not client_gone:
                 yield ("data: " + json.dumps({
                     "type": "error", "code": exc.code, "message": str(exc),
-                    "retry_after": exc.retry_after,
+                    "retry_after": exc.retry_after, "kind": exc.rate_limit_kind,
                 }, ensure_ascii=False) + "\n\n")
             return
         except (ValueError, TypeError) as exc:
@@ -1931,10 +2295,17 @@ def tutor_stream(request):
             sources = []
             if validated.get("source_quote"):
                 refs = validated.get("source_refs") or []
+                from .global_tutor import _source_meta_full, unit_kind_for_format
+
+                meta = _source_meta_full(
+                    course.content or "", validated["source_quote"],
+                    unit_kind_for_format(getattr(course, "source_format", "pdf")))
                 sources.append({
                     "kind": "course", "ref": refs[0] if refs else "",
                     "course_id": str(course.id), "course_title": course.title,
-                    "chapter": None, "page": None, "excerpt": validated["source_quote"],
+                    "chapter": meta["chapter"], "page": meta["page"],
+                    "unit": meta["unit"], "row": meta["row"],
+                    "excerpt": validated["source_quote"],
                 })
             payload = {
                 "type": "done", "answer": validated.get("answer", ""),
