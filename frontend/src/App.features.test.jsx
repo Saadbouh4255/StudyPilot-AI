@@ -148,10 +148,11 @@ describe('Phase C-G UI integration', () => {
     expect(localStorage.getItem('studypilot.offline.learner')).toContain('Physics')
   })
 
-  const mistakeAttempt = { id: 'attempt-1', quiz_id: 'quiz-1', course_id: course.id, course_title: 'Physics', correct: 0, total: 1, wrong_count: 1, completed_at: '2026-01-02T00:00:00Z' }
+  const mistakeAttempt = { id: 'attempt-1', quiz_id: 'quiz-1', course_id: course.id, course_title: 'Physics', correct: 0, total: 1, wrong_count: 1, completed_at: '2026-01-02T00:00:00Z', is_corrective: false, quiz_type: 'original', quiz_title: 'Quiz 1', quiz_created_at: '2026-01-01T00:00:00Z' }
+  const correctiveAttempt = { id: 'attempt-corrective', quiz_id: 'quiz-corrective', course_id: course.id, course_title: 'Physics', correct: 2, total: 4, wrong_count: 2, completed_at: '2026-01-03T00:00:00Z', is_corrective: true, quiz_type: 'corrective', quiz_title: 'Quiz 2', quiz_created_at: '2026-01-03T00:00:00Z', corrective_for: { attempt_id: 'attempt-1', question_index: 0 } }
   const mistakeData = {
-    courses: [{ id: course.id, title: 'Physics', attempt_count: 1, wrong_count: 1, latest_attempt_id: 'attempt-1' }],
-    attempts: [mistakeAttempt],
+    courses: [{ id: course.id, title: 'Physics', attempt_count: 2, wrong_count: 1, latest_attempt_id: 'attempt-corrective' }],
+    attempts: [correctiveAttempt, mistakeAttempt],
     selected_attempt: mistakeAttempt,
     wrong_items: [{
       question_index: 0, question: 'What keeps planets in orbit?', options: ['Wind', 'Gravity', 'Rain', 'Sound'],
@@ -168,6 +169,13 @@ describe('Phase C-G UI integration', () => {
     '/mistake-detective/': async () => mistakeData,
     '/mistake-detective/?course_id=course-1': async () => mistakeData,
     '/mistake-detective/?attempt_id=attempt-1&course_id=course-1': async () => mistakeData,
+    '/mistake-detective/?attempt_id=attempt-corrective&course_id=course-1': async () => ({ ...mistakeData, selected_attempt: correctiveAttempt }),
+    '/quiz/submit/': async () => ({
+      attempt_id: 'attempt-corrective', correct: 1, total: 1, answers: [0],
+      questions: [{ question: 'Which force keeps planets in orbit?', options: ['Gravity', 'Wind', 'Rain', 'Sound'], correct_index: 0, explanation: 'Gravity keeps planets in orbit.' }],
+      corrective_for: { attempt_id: 'attempt-1', question_index: 0, mistake_case_id: 'case-1' },
+      mistake_status: 'corrected',
+    }),
     '/mistake-diagnosis/': async () => ({
       hypothesis: 'Wind may have seemed strong enough to hold planets.',
       misconceptions: [{ title: 'Wind', detail: 'Wind may have seemed strong enough to hold planets.', source_quote: 'Gravity keeps planets in orbit.' }],
@@ -215,6 +223,29 @@ describe('Phase C-G UI integration', () => {
         course_id: 'course-1', attempt_id: 'attempt-1', question_index: 0, mistake_case_id: 'case-1',
       }),
     }))
+
+    // Complete the corrective quiz: its own result stays visible first…
+    fireEvent.click(screen.getByText('Gravity'))
+    fireEvent.click(screen.getByRole('button', { name: /Submit answers/ }))
+    expect(await screen.findByText(/The original mistake is now corrected/)).toBeInTheDocument()
+
+    // …then "Back to original quiz" returns to the ORIGINAL attempt.
+    fireEvent.click(screen.getByRole('button', { name: /Back to original quiz/ }))
+    expect(await screen.findByRole('heading', { name: 'Mistake Detective' })).toBeInTheDocument()
+    expect(await screen.findByText('What keeps planets in orbit?')).toBeInTheDocument()
+    expect(api.mock.calls.some(([path]) => path === '/mistake-detective/?attempt_id=attempt-1&course_id=course-1')).toBe(true)
+    // The original attempt is the selected one, not the corrective quiz.
+    expect(screen.getByLabelText('Completed quiz attempt')).toHaveValue('attempt-1')
+    // Selector labels show title · type · date · score for every attempt.
+    expect(screen.getByRole('option', { name: /Quiz 1 · original quiz/ })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Quiz 2 · corrective practice/ })).toBeInTheDocument()
+
+    // Selecting the corrective attempt shows its own Back button, which
+    // returns to the original attempt with its statuses preserved.
+    fireEvent.change(screen.getByLabelText('Completed quiz attempt'), { target: { value: 'attempt-corrective' } })
+    fireEvent.click(await screen.findByRole('button', { name: /Back to original quiz/ }))
+    expect(await screen.findByText('What keeps planets in orbit?')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText('Completed quiz attempt')).toHaveValue('attempt-1'))
   })
 
   it('opens the preselected attempt from Progress and from a dashboard review task', async () => {

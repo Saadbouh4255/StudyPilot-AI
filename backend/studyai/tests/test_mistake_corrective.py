@@ -195,6 +195,37 @@ class MistakeCorrectiveTests(TestCase):
         self.assertEqual(self.original_attempt.answers, [0, 2, 0, 3])
         self.assertEqual(QuizAttempt.objects.filter(user=self.user).count(), 4)
 
+    def test_attempt_payload_labels_quiz_title_type_and_date(self):
+        # Original quiz is the first created for this course → "Quiz 1".
+        data = self._detective()
+        selected = data["selected_attempt"]
+        self.assertEqual(selected["quiz_title"], "Quiz 1")
+        self.assertEqual(selected["quiz_type"], "original")
+        self.assertEqual(selected["quiz_created_at"],
+                         self.original_quiz.created_at.isoformat())
+        self.assertEqual(selected["correct"], 1)
+
+        generated = self._generate_corrective(0, case_id=self.case_q0.id)
+        result = self._submit(generated["quiz_id"], [1, 1, 0, 0])
+        corrective_quiz = Quiz.objects.get(id=generated["quiz_id"])
+
+        # Default selection is STILL the original quiz, and each attempt
+        # is labelled with title/type/date/score for the selector.
+        data = self._detective()
+        self.assertEqual(data["selected_attempt"]["id"], str(self.original_attempt.id))
+        attempts = {a["id"]: a for a in data["attempts"]}
+        corrective = attempts[result["attempt_id"]]
+        self.assertEqual(corrective["quiz_title"], "Quiz 2")
+        self.assertEqual(corrective["quiz_type"], "corrective")
+        self.assertEqual(corrective["quiz_created_at"], corrective_quiz.created_at.isoformat())
+        self.assertEqual((corrective["correct"], corrective["total"]), (2, 4))
+        self.assertEqual(corrective["corrective_for"], {
+            "attempt_id": str(self.original_attempt.id), "question_index": 0})
+
+        # Explicitly selecting the corrective attempt still works.
+        data = self._detective(attempt_id=result["attempt_id"])
+        self.assertEqual(data["selected_attempt"]["quiz_type"], "corrective")
+
     def test_invalid_corrective_links_rejected_without_provider_call(self):
         other_attempt = QuizAttempt.objects.create(
             user=self.other, quiz=self.original_quiz, answers=[0, 2, 0, 3],

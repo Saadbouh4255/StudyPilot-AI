@@ -990,7 +990,7 @@ def _serialize_mistake_case(case):
     }
 
 
-def _attempt_payload(attempt):
+def _attempt_payload(attempt, quiz_index=None):
     questions = attempt.quiz.questions or []
     answers = attempt.answers or []
     wrong_count = sum(
@@ -1004,6 +1004,12 @@ def _attempt_payload(attempt):
         "course_id": str(attempt.quiz.course_id), "course_title": attempt.quiz.course.title,
         "correct": attempt.correct, "total": attempt.total, "wrong_count": wrong_count,
         "is_corrective": is_corrective,
+        # Quizzes have no stored title; the detective derives a stable
+        # chronological "Quiz N" title per course plus its type/date so
+        # original and corrective attempts are distinguishable at a glance.
+        "quiz_type": "corrective" if is_corrective else "original",
+        "quiz_title": f"Quiz {quiz_index}" if quiz_index else None,
+        "quiz_created_at": attempt.quiz.created_at.isoformat() if attempt.quiz.created_at else None,
         "corrective_for": {
             "attempt_id": str(attempt.quiz.corrective_origin_attempt_id),
             "question_index": attempt.quiz.corrective_question_index,
@@ -1025,7 +1031,15 @@ def mistake_detective(request):
         QuizAttempt.objects.filter(user=request.user, quiz__course__owner=request.user)
         .select_related("quiz__course").order_by("-completed_at", "-id")
     )
-    attempt_payloads = [_attempt_payload(attempt) for attempt in attempts]
+    quiz_index_by_id = {}
+    for course_id in {attempt.quiz.course_id for attempt in attempts}:
+        for position, quiz in enumerate(
+                Quiz.objects.filter(course_id=course_id).order_by("created_at", "id"), start=1):
+            quiz_index_by_id[quiz.id] = position
+    attempt_payloads = [
+        _attempt_payload(attempt, quiz_index_by_id.get(attempt.quiz_id))
+        for attempt in attempts
+    ]
     courses, courses_by_id = [], {}
     for payload in attempt_payloads:
         entry = courses_by_id.get(payload["course_id"])
@@ -1125,7 +1139,9 @@ def mistake_detective(request):
                     "best_total": corrective["best_total"],
                 } if corrective is not None else None),
             })
-    selected_payload = _attempt_payload(selected) if selected is not None else None
+    selected_payload = (
+        _attempt_payload(selected, quiz_index_by_id.get(selected.quiz_id))
+        if selected is not None else None)
     return JsonResponse({
         "courses": courses,
         "attempts": attempt_payloads,

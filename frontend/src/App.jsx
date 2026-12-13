@@ -890,6 +890,9 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
   const stored = course.quizzes.find((quiz) => quiz.id === quizId) || course.quizzes.at(-1)
   const active = generated || stored
   const questions = result?.questions || active?.questions || []
+  // Mistake Detective always opens on the ORIGINAL attempt: for a linked
+  // corrective result that is corrective_for.attempt_id, not this attempt.
+  const detectiveAttemptId = result?.corrective_for?.attempt_id || result?.attempt_id
   const answeredCount = questions.filter((_, i) => answers[i] !== undefined).length
   const [quizMode, setQuizMode] = useState('smart')
   const [countPreset, setCountPreset] = useState('10')
@@ -1153,7 +1156,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
             if (data) setMistakes((m) => ({ ...m, [index]: data }))
           }}>{tr3('Understand my mistake', 'Comprendre mon erreur', 'افهم خطئي')}</button>
           <button type="button" className="button primary small" disabled={busy} onClick={() => generateCorrective(question, index)}><Target size={15} /> {tr3('Corrective practice', 'Exercice correctif', 'تدريب تصحيحي')}</button>
-          {onOpenMistakes && <button type="button" className="button outline small" onClick={() => onOpenMistakes(course.id, result.attempt_id)}><FileQuestion size={15} /> {tr3('Open in Mistake Detective', "Ouvrir dans le Détective d'erreurs", 'افتح في محقق الأخطاء')}</button>}
+          {onOpenMistakes && <button type="button" className="button outline small" onClick={() => onOpenMistakes(course.id, detectiveAttemptId)}><FileQuestion size={15} /> {tr3('Open in Mistake Detective', "Ouvrir dans le Détective d'erreurs", 'افتح في محقق الأخطاء')}</button>}
           </div>
           {mistakes[index] && <div className="answer-explanation top-gap"><strong>{tr3('Possible misconception (hypothesis):', 'Idée reçue possible (hypothèse) :', 'تصور خاطئ محتمل (فرضية):')}</strong> {mistakes[index].misconceptions?.[0]?.detail || mistakes[index].mistake?.[0]?.explanation || tr3('Review the course source.', 'Revoir la source du cours.', 'راجع مصدر المقرر.')}
             {mistakes[index].misconceptions?.[0]?.source_quote && <small> Source: “{mistakes[index].misconceptions[0].source_quote}”</small>}
@@ -1174,7 +1177,8 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
         <div className="rail-row"><span>{tr3('Incorrect answers', 'Réponses incorrectes', 'إجابات خاطئة')}</span><strong>{result.total - result.correct}</strong></div>
         <div className="rail-row"><span>{tr3('Score', 'Score', 'النتيجة')}</span><strong>{result.total ? Math.round((result.correct / result.total) * 100) : 0}%</strong></div>
         <p className="muted">{tr3('This result was graded by the server and recorded as learning evidence.', 'Ce résultat a été corrigé par le serveur et enregistré comme preuve d’apprentissage.', 'تم تصحيح هذه النتيجة بواسطة الخادم وتسجيلها كدليل تعلم.')}</p>
-        {onOpenMistakes && result.total > result.correct && <button className="button outline small" type="button" onClick={() => onOpenMistakes(course.id, result.attempt_id)}><FileQuestion size={15} /> {tr3('Open in Mistake Detective', "Ouvrir dans le Détective d'erreurs", 'افتح في محقق الأخطاء')}</button>}
+        {onOpenMistakes && result.corrective_for?.attempt_id && <button className="button primary small" type="button" onClick={() => onOpenMistakes(course.id, result.corrective_for.attempt_id)}><ArrowLeft size={16} /> {tr3('Back to original quiz', 'Retour au quiz original', 'عودة إلى الاختبار الأصلي')}</button>}
+        {onOpenMistakes && !result.corrective_for?.attempt_id && result.total > result.correct && <button className="button outline small" type="button" onClick={() => onOpenMistakes(course.id, detectiveAttemptId)}><FileQuestion size={15} /> {tr3('Open in Mistake Detective', "Ouvrir dans le Détective d'erreurs", 'افتح في محقق الأخطاء')}</button>}
         <button className="button primary small" type="button" disabled={busy} onClick={generate}><Plus size={15} /> {tr3('Practice again', 'S’entraîner encore', 'تدرّب مجدداً')}</button>
       </> : <p className="muted">{tr3('Answer every question, then submit. Your score and explanations will appear here.', 'Répondez à toutes les questions, puis envoyez. Votre score et les explications apparaîtront ici.', 'أجب عن كل الأسئلة ثم أرسل. ستظهر نتيجتك والشروحات هنا.')}</p>}
     </aside>
@@ -1768,7 +1772,7 @@ function MistakeDetectivePage({ lang = 'en', run, busy, notify, initialCourseId 
       chooseCourse: 'Course', chooseAttempt: 'Completed quiz attempt', loading: 'Loading your saved quiz analysis…', loadError: 'We could not load this analysis. Please try again.', retry: 'Try again',
       noAttemptsTitle: 'No completed quiz yet', noAttemptsBody: 'Complete a quiz first. Your incorrect answers will then appear here for review.', openCourses: 'Open my courses',
       score: 'Quiz score', correct: 'correct', mistakes: 'mistakes to review', diagnosed: 'with a saved diagnosis', noWrongTitle: 'No mistakes in this attempt', noWrongBody: 'Every answer in this attempt was correct. Choose another attempt to review its mistakes.',
-      corrected: 'corrected', remaining: 'remaining', statusUnresolved: 'Unresolved', statusInProgress: 'In progress', statusCorrected: 'Corrected', correctiveAttempt: 'corrective practice',
+      corrected: 'corrected', remaining: 'remaining', statusUnresolved: 'Unresolved', statusInProgress: 'In progress', statusCorrected: 'Corrected', correctiveAttempt: 'corrective practice', originalAttempt: 'original quiz', backToOriginal: 'Back to original quiz',
       question: 'Question', yourAnswer: 'Your answer', correctAnswer: 'Correct answer', why: 'Why this is correct', source: 'Course source',
       misconception: 'Possible misconception', diagnosisMissing: 'No diagnosis saved yet', diagnosisMissingBody: 'The explanation and source below come from your saved quiz. Generate a provisional hypothesis only when you want one.',
       diagnose: 'Diagnose this mistake', diagnosing: 'Diagnosing…', savedDiagnosis: 'Saved diagnosis loaded.', diagnosisReady: 'Diagnosis ready and saved.',
@@ -1780,7 +1784,7 @@ function MistakeDetectivePage({ lang = 'en', run, busy, notify, initialCourseId 
       chooseCourse: 'Cours', chooseAttempt: 'Tentative de quiz terminée', loading: 'Chargement de l’analyse de votre quiz enregistré…', loadError: 'Nous n’avons pas pu charger cette analyse. Veuillez réessayer.', retry: 'Réessayer',
       noAttemptsTitle: 'Aucun quiz terminé pour le moment', noAttemptsBody: 'Terminez d’abord un quiz. Vos réponses incorrectes apparaîtront ensuite ici pour révision.', openCourses: 'Ouvrir mes cours',
       score: 'Score du quiz', correct: 'correctes', mistakes: 'erreurs à revoir', diagnosed: 'avec un diagnostic enregistré', noWrongTitle: 'Aucune erreur dans cette tentative', noWrongBody: 'Toutes les réponses de cette tentative sont correctes. Choisissez une autre tentative pour revoir ses erreurs.',
-      corrected: 'corrigées', remaining: 'restantes', statusUnresolved: 'Non résolue', statusInProgress: 'En cours', statusCorrected: 'Corrigée', correctiveAttempt: 'exercice correctif',
+      corrected: 'corrigées', remaining: 'restantes', statusUnresolved: 'Non résolue', statusInProgress: 'En cours', statusCorrected: 'Corrigée', correctiveAttempt: 'exercice correctif', originalAttempt: 'quiz original', backToOriginal: 'Retour au quiz original',
       question: 'Question', yourAnswer: 'Votre réponse', correctAnswer: 'Bonne réponse', why: 'Pourquoi c’est correct', source: 'Source du cours',
       misconception: 'Idée reçue possible', diagnosisMissing: 'Aucun diagnostic enregistré', diagnosisMissingBody: 'L’explication et la source ci-dessous proviennent de votre quiz enregistré. Générez une hypothèse provisoire seulement si vous le souhaitez.',
       diagnose: 'Analyser cette erreur', diagnosing: 'Analyse…', savedDiagnosis: 'Diagnostic enregistré chargé.', diagnosisReady: 'Diagnostic prêt et enregistré.',
@@ -1792,7 +1796,7 @@ function MistakeDetectivePage({ lang = 'en', run, busy, notify, initialCourseId 
       chooseCourse: 'المقرر', chooseAttempt: 'محاولة اختبار مكتملة', loading: 'جارٍ تحميل تحليل الاختبار المحفوظ…', loadError: 'تعذر تحميل هذا التحليل. يرجى المحاولة مجدداً.', retry: 'حاول مجدداً',
       noAttemptsTitle: 'لا يوجد اختبار مكتمل بعد', noAttemptsBody: 'أكمل اختباراً أولاً. ستظهر إجاباتك الخاطئة هنا بعد ذلك للمراجعة.', openCourses: 'افتح مقرراتي',
       score: 'نتيجة الاختبار', correct: 'صحيحة', mistakes: 'أخطاء للمراجعة', diagnosed: 'بتشخيص محفوظ', noWrongTitle: 'لا أخطاء في هذه المحاولة', noWrongBody: 'كل إجابات هذه المحاولة صحيحة. اختر محاولة أخرى لمراجعة أخطائها.',
-      corrected: 'تم تصحيحها', remaining: 'المتبقية', statusUnresolved: 'غير محلولة', statusInProgress: 'قيد التدريب', statusCorrected: 'تم تصحيحها', correctiveAttempt: 'تدريب تصحيحي',
+      corrected: 'تم تصحيحها', remaining: 'المتبقية', statusUnresolved: 'غير محلولة', statusInProgress: 'قيد التدريب', statusCorrected: 'تم تصحيحها', correctiveAttempt: 'تدريب تصحيحي', originalAttempt: 'اختبار أصلي', backToOriginal: 'عودة إلى الاختبار الأصلي',
       question: 'سؤال', yourAnswer: 'إجابتك', correctAnswer: 'الإجابة الصحيحة', why: 'لماذا هذه هي الإجابة الصحيحة', source: 'مصدر المقرر',
       misconception: 'تصور خاطئ محتمل', diagnosisMissing: 'لا يوجد تشخيص محفوظ بعد', diagnosisMissingBody: 'الشرح والمصدر أدناه محفوظان من اختبارك. أنشئ فرضية مؤقتة فقط عند الحاجة إليها.',
       diagnose: 'شخّص هذا الخطأ', diagnosing: 'جارٍ التشخيص…', savedDiagnosis: 'تم تحميل التشخيص المحفوظ.', diagnosisReady: 'التشخيص جاهز ومحفوظ.',
@@ -1805,7 +1809,7 @@ function MistakeDetectivePage({ lang = 'en', run, busy, notify, initialCourseId 
     chooseCourse: 'Course', chooseAttempt: 'Completed quiz attempt', loading: 'Loading your saved quiz analysis…', loadError: 'We could not load this analysis. Please try again.', retry: 'Try again',
     noAttemptsTitle: 'No completed quiz yet', noAttemptsBody: 'Complete a quiz first. Your incorrect answers will then appear here for review.', openCourses: 'Open my courses',
     score: 'Quiz score', correct: 'correct', mistakes: 'mistakes to review', diagnosed: 'with a saved diagnosis', noWrongTitle: 'No mistakes in this attempt', noWrongBody: 'Every answer in this attempt was correct. Choose another attempt to review its mistakes.',
-    corrected: 'corrected', remaining: 'remaining', statusUnresolved: 'Unresolved', statusInProgress: 'In progress', statusCorrected: 'Corrected', correctiveAttempt: 'corrective practice',
+    corrected: 'corrected', remaining: 'remaining', statusUnresolved: 'Unresolved', statusInProgress: 'In progress', statusCorrected: 'Corrected', correctiveAttempt: 'corrective practice', originalAttempt: 'original quiz', backToOriginal: 'Back to original quiz',
     question: 'Question', yourAnswer: 'Your answer', correctAnswer: 'Correct answer', why: 'Why this is correct', source: 'Course source',
     misconception: 'Possible misconception', diagnosisMissing: 'No diagnosis saved yet', diagnosisMissingBody: 'The explanation and source below come from your saved quiz. Generate a provisional hypothesis only when you want one.',
     diagnose: 'Diagnose this mistake', diagnosing: 'Diagnosing…', savedDiagnosis: 'Saved diagnosis loaded.', diagnosisReady: 'Diagnosis ready and saved.',
@@ -1909,7 +1913,7 @@ function MistakeDetectivePage({ lang = 'en', run, busy, notify, initialCourseId 
           <div className="field"><label htmlFor="mistake-attempt">{c('chooseAttempt')}</label>
             <select id="mistake-attempt" value={selectedAttemptId} onChange={(event) => chooseAttempt(event.target.value)}>
               {courseAttempts.map((attempt) => <option key={attempt.id} value={attempt.id}>
-                {c('attempt')} · {attempt.completed_at ? new Date(attempt.completed_at).toLocaleDateString(lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr-FR' : 'en') : ''} · {attempt.correct}/{attempt.total} · {attempt.wrong_count} {c('mistakes')}{attempt.is_corrective ? ` · ${c('correctiveAttempt')}` : ''}
+                {attempt.quiz_title || c('attempt')} · {attempt.quiz_type === 'corrective' || attempt.is_corrective ? c('correctiveAttempt') : c('originalAttempt')} · {attempt.completed_at ? new Date(attempt.completed_at).toLocaleDateString(lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr-FR' : 'en') : ''} · {attempt.correct}/{attempt.total} · {attempt.wrong_count} {c('mistakes')}
               </option>)}
             </select></div>
         </div>
@@ -1923,6 +1927,11 @@ function MistakeDetectivePage({ lang = 'en', run, busy, notify, initialCourseId 
         <div className="rail-bar mistake-score-bar" role="progressbar" aria-label={c('score')} aria-valuemin={0} aria-valuemax={selectedAttempt.total || 1} aria-valuenow={selectedAttempt.correct}>
           <span style={{ width: `${selectedAttempt.total ? Math.round((selectedAttempt.correct / selectedAttempt.total) * 100) : 0}%` }} />
         </div>
+        {selectedAttempt.is_corrective && selectedAttempt.corrective_for?.attempt_id && (
+          <button type="button" className="button primary small top-gap" onClick={() => load(selectedAttempt.corrective_for.attempt_id, selectedAttempt.course_id)}>
+            <ArrowLeft size={16} /> {c('backToOriginal')}
+          </button>
+        )}
       </section>
       {data.wrong_items?.length ? <div className="mistake-list">{data.wrong_items.map((item) => {
         const diagnosis = diagnoses[item.question_index] || item.diagnosis
