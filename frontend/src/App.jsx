@@ -58,6 +58,7 @@ const STR = {
     webUnavailable: 'Web search was unavailable; this answer uses course material or general knowledge.',
     responseInterrupted: 'Response interrupted. Your message is preserved above.', tutorFailed: 'Your tutor could not answer right now. Your message is preserved above.',
     offlineLocked: 'Your offline pack is locked. Unlock it before saving attempts offline.', unlockOffline: 'Unlock your offline pack to sync pending attempts.',
+    contextTooLarge: 'This request is too large for the selected AI model. Please try again with a shorter course or question.',
     quizTakingLonger: 'Quiz generation is taking longer than expected — check back shortly.',
     tutorPlaceholder: 'Ask a question about this course...', tutorAskLabel: 'Ask your tutor',
     savedOnDevice: 'saved on this device', smartMode: 'Smart', customMode: 'Custom', smartQuizLabel: 'Smart quiz',
@@ -98,6 +99,7 @@ const STR = {
     webUnavailable: 'La recherche web est indisponible ; cette réponse utilise le cours ou des connaissances générales.',
     responseInterrupted: 'Réponse interrompue. Votre message est conservé ci-dessus.', tutorFailed: 'Votre tuteur ne peut pas répondre pour le moment. Votre message est conservé ci-dessus.',
     offlineLocked: 'Votre pack hors ligne est verrouillé. Déverrouillez-le avant d’enregistrer des tentatives hors ligne.', unlockOffline: 'Déverrouillez votre pack hors ligne pour synchroniser les tentatives en attente.',
+    contextTooLarge: 'Cette demande est trop volumineuse pour le modèle IA sélectionné. Veuillez réessayer avec un cours ou une question plus courts.',
     quizTakingLonger: 'La génération du quiz prend plus de temps que prévu — revenez dans un instant.',
     tutorPlaceholder: 'Posez une question sur ce cours...', tutorAskLabel: 'Demandez à votre tuteur',
     savedOnDevice: 'enregistré sur cet appareil', smartMode: 'Intelligent', customMode: 'Personnalisé', smartQuizLabel: 'Quiz intelligent',
@@ -138,6 +140,7 @@ const STR = {
     webUnavailable: 'تعذر البحث على الويب؛ تعتمد هذه الإجابة على المقرر أو المعرفة العامة.',
     responseInterrupted: 'انقطعت الإجابة. رسالتك محفوظة أعلاه.', tutorFailed: 'تعذر على المدرّس الإجابة الآن. رسالتك محفوظة أعلاه.',
     offlineLocked: 'حزمة عدم الاتصال مقفلة. افتحها قبل حفظ المحاولات دون اتصال.', unlockOffline: 'افتح حزمة عدم الاتصال لمزامنة المحاولات المعلقة.',
+    contextTooLarge: 'هذا الطلب كبير جداً بالنسبة لنموذج الذكاء الاصطناعي المحدد. يرجى المحاولة بمقرر أو سؤال أقصر.',
     quizTakingLonger: 'يستغرق إنشاء الاختبار وقتاً أطول من المتوقع — عد بعد قليل.',
     tutorPlaceholder: 'اسأل سؤالاً حول هذا المقرر...', tutorAskLabel: 'اسأل مدرّسك',
     savedOnDevice: 'محفوظ على هذا الجهاز', smartMode: 'ذكي', customMode: 'مخصص', smartQuizLabel: 'اختبار ذكي',
@@ -159,6 +162,7 @@ function studentText(raw, lang = 'en') {
   if (/offline pack is locked|pack is locked|unlock it before saving/i.test(raw)) return s.offlineLocked
   if (/pending offline attempts are encrypted|unlock your offline pack to sync/i.test(raw)) return s.unlockOffline
   if (/quiz generation is taking longer|taking longer than expected/i.test(raw)) return s.quizTakingLonger
+  if (/context_too_large|context length|context window|too large for the selected AI model|maximum context/i.test(raw)) return s.contextTooLarge
   if (/rate.?limit|quota|429|too many requests|busy/i.test(raw)) return s.busyAssistant
   if (/timeout|timed out|network|reach the server|could not be reached|failed to fetch|connection/i.test(raw)) return s.connectionError
   if (/groq|api key|credential|authentication failed|unsupported.*model|model.*unavailable|configure.*server|provider|missing_api_key|demo|demonstration/i.test(raw)) return s.unavailable
@@ -1680,13 +1684,21 @@ function PlanPage({ courses, profile, results, run, busy, initialMode = 'regular
   const [doneTasks, setDoneTasks] = useState([])
   const lang = profile?.language || 'en'
   const tr3 = (en, fr, ar) => (lang === 'fr' ? fr : lang === 'ar' ? ar : en)
-  const study = async (path, setter) => {
+  useEffect(() => {
+    if (!selected) return undefined
+    let active = true
+    api(`/recommendations/?course_id=${selected}&language=${lang}`)
+      .then((data) => { if (active && data?.items?.length) setRecommendations(data.items) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [selected, lang])
+  const study = async (path, setter, extra = {}) => {
     const history = results.filter((r) => courses.find((c) => c.id === selected)?.quizzes.some((q) => q.id === r.quiz_id))
     const details = `Student goal: ${profile.goals}. Available study time: ${profile.study_minutes} minutes/day. Quiz results: ${
       JSON.stringify(history.map((r) => ({ correct: r.correct, total: r.total, wrong_questions: r.questions.filter(
         (question, index) => question.correct_index !== r.answers[index]).map((q) => q.question),
-      }))).slice(0, 2500) || 'None yet'}.`
-    const data = await run(path, { course_id: selected, details })
+      }))).slice(0, 1800) || 'None yet'}.`
+    const data = await run(path, { course_id: selected, details, ...extra })
     if (data) setter(data.items)
   }
   const createExamRescue = async () => {
@@ -1709,7 +1721,7 @@ function PlanPage({ courses, profile, results, run, busy, initialMode = 'regular
       {courses.length ? <div className="action-row">
         <button className="button primary" onClick={() => study('/study-plan/', setPlan)}><Target size={17} /> {tr3('Create study plan', 'Créer le plan d’étude', 'أنشئ خطة الدراسة')}</button>
         <button className="button outline" onClick={() => study('/weaknesses/', setWeaknesses)}>{tr3('Analyze weaknesses', 'Analyser les points faibles', 'حلّل نقاط الضعف')}</button>
-        <button className="button outline" onClick={() => study('/recommendations/', setRecommendations)}>{tr3('Get recommendations', 'Obtenir des recommandations', 'احصل على توصيات')}</button>
+        <button className="button outline" onClick={() => study('/recommendations/', setRecommendations, { regenerate: true })}>{tr3('Get recommendations', 'Obtenir des recommandations', 'احصل على توصيات')}</button>
       </div> : <p className="muted top-gap">{tr3('Add a course to start planning your learning.', 'Ajoutez un cours pour commencer à planifier.', 'أضف مقرراً للبدء في التخطيط.')}</p>}
       {mode === 'exam_rescue' && courses.length > 0 && <div className="top-gap stack">
         <label htmlFor="exam-at">{tr3('Exam date and time', 'Date et heure de l’examen', 'تاريخ ووقت الامتحان')}</label>

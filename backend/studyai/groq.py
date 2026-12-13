@@ -47,6 +47,20 @@ DEFAULT_FALLBACKS = {
     "allam-2-7b": ["openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
 }
 
+# Provider-verified context/completion windows for the known chain models.
+# Catalog verification (_verify_for) refreshes these when available; unknown
+# models keep the conservative defaults below.
+MODEL_LIMITS = {
+    "allam-2-7b": {"context_window": 4096, "max_completion_tokens": 4096},
+    "openai/gpt-oss-20b": {"context_window": 131072, "max_completion_tokens": 65536},
+    "openai/gpt-oss-120b": {"context_window": 131072, "max_completion_tokens": 65536},
+    "qwen/qwen3.8-27b": {"context_window": 131072, "max_completion_tokens": 16384},
+}
+_DEFAULT_CONTEXT_WINDOW = 8192
+_DEFAULT_MAX_COMPLETION = 8192
+_CONTEXT_SAFETY_TOKENS = 256
+_MIN_COMPLETION_TOKENS = 256
+
 _feature_slots = {}
 _request_budget = ContextVar("groq_request_budget", default=None)
 
@@ -124,15 +138,19 @@ class GroqService:
         self.sleep = sleep
         self._verified_until = 0
         self._json_verified_until = 0
-        self._max_completion_tokens = 8192
+        self._max_completion_tokens = MODEL_LIMITS.get(
+            self.model, {}).get("max_completion_tokens", _DEFAULT_MAX_COMPLETION)
         self._rate_limited_until = 0
         self._last_rate_limit_kind = None
         self._lock = Lock()
         self._model_states = {}
 
     def _state(self, model):
+        limits = MODEL_LIMITS.get(model or "", {})
         return self._model_states.setdefault(model or "", {
-            "max_tokens": 8192, "verified_until": 0, "json_until": 0,
+            "max_tokens": limits.get("max_completion_tokens", _DEFAULT_MAX_COMPLETION),
+            "context_window": limits.get("context_window", _DEFAULT_CONTEXT_WINDOW),
+            "verified_until": 0, "json_until": 0,
             "cooldown_until": 0, "cooldown_est": 0, "last_kind": None,
         })
 
@@ -288,6 +306,32 @@ class GroqService:
                 total += int(len(str(message.get("content") or "")) / 3.5)
         return max(50, total)
 
+    def _input_token_estimate(self, messages):
+        total = 0
+        for message in messages or []:
+            if isinstance(message, dict):
+                total += int(len(str(message.get("content") or "")) / 3.5)
+        return total
+
+    def _fit_completion_budget(self, model, messages, requested):
+        """Cap ``max_tokens`` so input + completion fits the model window.
+
+        Raises a distinct ``context_too_large`` error before any HTTP call
+        when even a minimal completion cannot fit, instead of spending a
+        provider request on a predictable 400.
+        """
+        state = self._state(model)
+        context_window = int(state.get("context_window") or _DEFAULT_CONTEXT_WINDOW)
+        max_allowed = int(state.get("max_tokens") or _DEFAULT_MAX_COMPLETION)
+        remaining = context_window - self._input_token_estimate(messages) - _CONTEXT_SAFETY_TOKENS
+        if remaining < _MIN_COMPLETION_TOKENS:
+            raise GroqError(
+                "context_too_large",
+                "This request is too large for the selected AI model. Please try a shorter course or question.",
+                400,
+            )
+        return max(_MIN_COMPLETION_TOKENS, min(int(requested or 1800), max_allowed, remaining))
+
     def _request(self, method, path, *, payload=None, model_override=None):
         self._configured()
         effective_model = model_override or (payload or {}).get("model") or self.model
@@ -356,6 +400,16 @@ class GroqService:
                 self.sleep(min(8, 0.5 * 2**attempt + random.uniform(0, 0.2)))
                 continue
             if not response.ok:
+                if response.status_code in (400, 413):
+                    provider_text = self._provider_message(response).casefold()
+                    if any(term in provider_text for term in (
+                            "context_length", "context length", "context window",
+                            "maximum context", "too many tokens", "max_tokens")):
+                        raise GroqError(
+                            "context_too_large",
+                            "This request is too large for the selected AI model. Please try a shorter course or question.",
+                            400,
+                        )
                 codes = {
                     400: ("provider_rejected", "The AI provider rejected this request.", 502),
                     401: ("invalid_api_key", "Groq authentication failed. Contact the administrator.", 503),
@@ -393,6 +447,12 @@ class GroqService:
                     state["max_tokens"] = limit if limit > 0 else 8192
                 except (ValueError, TypeError):
                     state["max_tokens"] = 8192
+                try:
+                    window = int(entry.get("context_window") or 0)
+                    if window > 0:
+                        state["context_window"] = window
+                except (ValueError, TypeError):
+                    pass
                 if model == self.model:
                     self._max_completion_tokens = state["max_tokens"]
                 state["verified_until"] = time.monotonic() + 3600
@@ -426,7 +486,8 @@ class GroqService:
         max_allowed = self._state(model)["max_tokens"]
         budget = min(max_tokens, max_allowed)
         for attempt in range(3):
-            payload = {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": budget}
+            effective_budget = self._fit_completion_budget(model, messages, budget)
+            payload = {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": effective_budget}
             if json_mode:
                 payload["response_format"] = {"type": "json_object"}
             try:
@@ -486,7 +547,7 @@ class GroqService:
                 # Quota exhaustion and structured-output rejection (JSON-mode
                 # validation or unsupported model) fall through to the next
                 # quality-compatible model; genuine errors still surface.
-                if exc.code in ("rate_limited", "quota_deferred", "provider_rejected", "unsupported_model") and index < len(chain) - 1:
+                if exc.code in ("rate_limited", "quota_deferred", "provider_rejected", "unsupported_model", "context_too_large") and index < len(chain) - 1:
                     last_exc = exc
                     continue
                 raise
@@ -546,7 +607,7 @@ class GroqService:
             except GroqError as exc:
                 if exc.code == "request_budget_exhausted" and last_exc is not None:
                     raise last_exc
-                if not yielded and exc.code in ("rate_limited", "quota_deferred", "provider_rejected", "unsupported_model") and index < len(chain) - 1:
+                if not yielded and exc.code in ("rate_limited", "quota_deferred", "provider_rejected", "unsupported_model", "context_too_large") and index < len(chain) - 1:
                     last_exc = exc
                     continue
                 raise
@@ -554,7 +615,7 @@ class GroqService:
 
     def _stream_with_model(self, model, messages, *, structured=True, max_tokens=None):
         payload = {"model": model, "messages": messages, "temperature": 0.2,
-                   "max_tokens": min(max_tokens or 1800, self._state(model)["max_tokens"]), "stream": True}
+                   "max_tokens": self._fit_completion_budget(model, messages, max_tokens or 1800), "stream": True}
         if structured:
             payload["response_format"] = {"type": "json_object"}
         est = self._estimated_tokens(payload)
@@ -595,6 +656,16 @@ class GroqService:
             if response.status_code == 429:
                 raise self._rate_error(self._retry_after(response) or 10, self._rate_limit_kind(response), model=model, est=est)
             if not response.ok:
+                if response.status_code in (400, 413):
+                    provider_text = self._provider_message(response).casefold()
+                    if any(term in provider_text for term in (
+                            "context_length", "context length", "context window",
+                            "maximum context", "too many tokens", "max_tokens")):
+                        raise GroqError(
+                            "context_too_large",
+                            "This request is too large for the selected AI model. Please try a shorter course or question.",
+                            400,
+                        )
                 codes = {
                     400: ("provider_rejected", "The AI provider rejected this request.", 502),
                     401: ("invalid_api_key", "Groq authentication failed. Contact the administrator.", 503),

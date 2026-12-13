@@ -1,5 +1,5 @@
 import json
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import requests
 from django.test import SimpleTestCase, override_settings
@@ -90,6 +90,38 @@ class GroqServiceTests(SimpleTestCase):
         with self.assertRaises(GroqError) as context:
             service.verify_model()
         self.assertGreater(context.exception.retry_after, 0)
+        self.assertEqual(session.request.call_count, 1)
+
+    def test_oversized_request_is_blocked_before_any_http_for_allam(self):
+        session = Mock()
+        service = GroqService(key="k", model="allam-2-7b", feature="recommendations",
+                              session=session, sleep=lambda _: None)
+        with patch.object(service, "_model_chain", return_value=["allam-2-7b"]):
+            with self.assertRaises(GroqError) as context:
+                service.chat("System", "x" * 30000)
+        self.assertEqual(context.exception.code, "context_too_large")
+        self.assertEqual(context.exception.status, 400)
+        session.request.assert_not_called()
+
+    def test_completion_budget_is_capped_to_remaining_context_window(self):
+        service, session = self.make_service(completion({"answer": "ok"}))
+        service.model = "allam-2-7b"
+        result = service.chat("System", "y" * 10000, structured=False)
+        self.assertIn("ok", result)
+        sent = session.request.call_args.kwargs["json"]
+        self.assertLess(sent["max_tokens"], 1800)
+        self.assertLessEqual(sent["max_tokens"], 4096)
+
+    def test_context_length_400_is_distinguished_from_rate_limit(self):
+        limited = response(
+            {"error": {"code": "context_length_exceeded",
+                       "message": "This model's maximum context length is 4096 tokens."}},
+            status=400)
+        service, session = self.make_service(limited)
+        with self.assertRaises(GroqError) as context:
+            service.chat("System", "hello")
+        self.assertEqual(context.exception.code, "context_too_large")
+        self.assertNotIn("maximum context length is 4096", str(context.exception))
         self.assertEqual(session.request.call_count, 1)
 
     def test_cooldown_also_blocks_smaller_requests_and_other_feature_keys(self):

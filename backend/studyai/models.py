@@ -628,6 +628,30 @@ class AiQuotaState(models.Model):
         return f"AiQuotaState({self.scope}, tokens={self.remaining_tokens}/{self.limit_tokens})"
 
 
+class RecommendationCache(models.Model):
+    """Latest generated recommendations per student/course/learning-state.
+
+    The fingerprint covers attempts, mastery evidence, course analysis and
+    profile settings, so cached items are reused only while the inputs that
+    produced them remain unchanged.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="recommendation_caches")
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="recommendation_caches")
+    fingerprint = models.CharField(max_length=64, db_index=True)
+    items = models.JSONField(default=list, blank=True)
+    language = models.CharField(max_length=2, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "course", "fingerprint"], name="uniq_recommendation_cache"),
+        ]
+
+
 class TutorMessage(models.Model):
     course = models.ForeignKey(
         Course, on_delete=models.CASCADE, related_name="messages", null=True, blank=True)

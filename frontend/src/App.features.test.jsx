@@ -79,6 +79,25 @@ describe('Phase C-G UI integration', () => {
     expect(api).toHaveBeenCalledWith('/exam-rescue/', expect.objectContaining({ method: 'POST' }))
   })
 
+  it('loads cached recommendations without a generation request and regenerates only on explicit click', async () => {
+    mockBackend({
+      '/recommendations/?course_id=course-1&language=en': async () => ({
+        items: [{ title: 'Cached gravity recommendation', detail: 'Revisit gravity.', source_quote: 'Gravity keeps planets in orbit.' }],
+        cached: true,
+      }),
+      '/recommendations/': async ({ body }) => {
+        expect(body.regenerate).toBe(true)
+        return { items: [{ title: 'Fresh recommendation', detail: 'Practice orbits.', source_quote: 'Gravity keeps planets in orbit.' }], cached: false }
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Study plan' }))
+    expect(await screen.findByRole('heading', { name: 'Cached gravity recommendation' })).toBeInTheDocument()
+    expect(api.mock.calls.some(([path, options]) => path === '/recommendations/' && options?.method === 'POST')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: /Get recommendations/ }))
+    expect(await screen.findByRole('heading', { name: 'Fresh recommendation' })).toBeInTheDocument()
+  })
+
   it('saves offline study pack from export center', async () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Export center' }))

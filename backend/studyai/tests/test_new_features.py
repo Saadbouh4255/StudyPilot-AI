@@ -161,6 +161,46 @@ class FeatureApiTests(TestCase):
         res = self.client.get('/api/mistake-detective/')
         self.assertEqual([c['id'] for c in res.json()['courses']], [str(attempt.quiz.course_id)])
 
+    @patch('studyai.views.run_task')
+    def test_recommendations_are_compact_context_and_cached_until_regenerated(self, mock_run):
+        self.auth()
+        course = make_course(self.user)
+        course.analysis = {
+            'summary': 'Gravity summary', 'source_quote': 'Gravity keeps planets in orbit.',
+            'concepts': [{'title': 'Gravity', 'detail': 'Mass attracts mass across distance.',
+                          'source_quote': 'Gravity keeps planets in orbit.'}],
+            'revision_notes': [{'title': 'Rockets', 'detail': 'A rocket uses thrust.',
+                                'source_quote': 'Mass attracts mass.'}],
+            'key_definitions': [{'term': 'Orbit', 'definition': 'A curved path around a mass.',
+                                 'source_quote': 'Gravity keeps planets in orbit.'}],
+        }
+        course.save(update_fields=['analysis'])
+        mock_run.return_value = {'items': [{
+            'title': 'Review gravity', 'detail': 'Revisit orbits for 15 minutes.',
+            'source_quote': 'Gravity keeps planets in orbit.'}]}
+        payload = {'course_id': str(course.id), 'details': 'Progress 1/3'}
+        first = self.client.post('/api/recommendations/', data=json.dumps(payload), content_type='application/json')
+        self.assertEqual(first.status_code, 200, first.content)
+        self.assertFalse(first.json()['cached'])
+        sent_course_text = mock_run.call_args.args[1]
+        self.assertLessEqual(len(sent_course_text), 3500)
+        self.assertIn('Concept: Gravity', sent_course_text)
+        second = self.client.post('/api/recommendations/', data=json.dumps(payload), content_type='application/json')
+        self.assertTrue(second.json()['cached'])
+        self.assertEqual(mock_run.call_count, 1)
+
+        cached = self.client.get('/api/recommendations/', {'course_id': str(course.id)})
+        self.assertEqual(cached.status_code, 200)
+        self.assertTrue(cached.json()['cached'])
+        self.assertEqual(cached.json()['items'], first.json()['items'])
+        self.assertEqual(mock_run.call_count, 1)
+
+        regenerated = self.client.post(
+            '/api/recommendations/', data=json.dumps({**payload, 'regenerate': True}),
+            content_type='application/json')
+        self.assertFalse(regenerated.json()['cached'])
+        self.assertEqual(mock_run.call_count, 2)
+
     @patch('studyai.views.get_service')
     @patch('studyai.views.run_task')
     def test_attempt_mistake_diagnosis_links_case_and_reuses_it(self, mock_run, mock_get_service):

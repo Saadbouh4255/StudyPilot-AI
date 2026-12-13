@@ -13,7 +13,7 @@ from django.http import JsonResponse
 from django.db import IntegrityError
 from django.db import connection
 from django.utils import timezone
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
 from pypdf import PdfReader
 
 from .groq import GroqError, get_service
@@ -23,7 +23,7 @@ from .models import (
     Course, Quiz, QuizAttempt, QuizGenerationJob, TutorMessage,
     CourseConcept, ConceptRelation, LearningEvidence, ConceptMastery,
     MistakeCase, MistakeObservation, TeachBackSession, TeachBackTurn,
-    ExamPlan, ExamPlanTask, OfflinePack, OfflineAttemptReceipt,
+    ExamPlan, ExamPlanTask, OfflinePack, OfflineAttemptReceipt, RecommendationCache,
 )
 from .premium import authenticated, award, owned_course, profile_for, public_questions
 from .workflows import MAX_COURSE_CHARS, MAX_DOCUMENT_CHARS, LANGUAGES, run_smart_plan, run_task, detect_course_language
@@ -227,6 +227,59 @@ def _job_payload(job):
     return payload
 
 
+def _recommendations_fingerprint(user, course, language):
+    """Hash of every input that should invalidate cached recommendations."""
+    attempts = list(
+        QuizAttempt.objects.filter(user=user, quiz__course=course)
+        .order_by("id").values("id", "answers", "correct", "total")
+    )
+    evidence = LearningEvidence.objects.filter(user=user, concept__course=course)
+    profile = profile_for(user)
+    payload = {
+        "course_hash": course.content_hash,
+        "analysis": course.analysis or {},
+        "attempts": attempts,
+        "evidence_count": evidence.count(),
+        "evidence_max_id": evidence.order_by("-id").values_list("id", flat=True).first(),
+        "goals": profile.goals, "study_minutes": profile.study_minutes,
+        "language": language or "",
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _compact_recommendations_context(user, course):
+    """Relevant saved analysis + weak concepts only — never the full course."""
+    from .learning import weak_concept_titles
+
+    analysis = course.analysis if isinstance(course.analysis, dict) else {}
+    lines = [f"Course: {course.title}"]
+    if isinstance(analysis.get("summary"), str) and analysis["summary"].strip():
+        lines.append(f"Summary: {analysis['summary'].strip()[:700]}")
+    weak = weak_concept_titles(user, course)
+    if weak:
+        lines.append("Weak concepts: " + ", ".join(weak[:12]))
+    for item in (analysis.get("concepts") or [])[:8]:
+        if isinstance(item, dict) and item.get("title"):
+            lines.append(
+                f"Concept: {item['title']} — {item.get('detail', '')} "
+                f"Source: {item.get('source_quote', '')}")
+    for item in (analysis.get("key_definitions") or [])[:10]:
+        if isinstance(item, dict) and item.get("term"):
+            lines.append(
+                f"Definition: {item['term']} — {item.get('definition', '')} "
+                f"Source: {item.get('source_quote', '')}")
+    for item in (analysis.get("revision_notes") or [])[:8]:
+        if isinstance(item, dict) and item.get("title"):
+            lines.append(
+                f"Revision note: {item['title']} — {item.get('detail', '')} "
+                f"Source: {item.get('source_quote', '')}")
+    brief = "\n".join(lines)
+    if len(brief) < 200:
+        brief = course_context(course, "recommendations", "")[:3500]
+    return brief[:3500]
+
+
 def _execute(request, kind, course_text=None, course_title=None, force_async=False):
     if request.content_type != "application/json" and course_text is None:
         return _error("invalid_input", "Send a JSON body.", 400)
@@ -250,7 +303,11 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
                 return _error("invalid_input", "Provide a valid course_id from course analysis.", 400)
             if course.analysis_state != "ready":
                 return _error("course_not_ready", "This course is still being analyzed. Check its progress.", 409)
-            course_text = course_context(course, kind, details)
+            course_text = (
+                _compact_recommendations_context(request.user, course)
+                if kind == "recommendations"
+                else course_context(course, kind, details)
+            )
         else:
             course_text = course_text if course_text is not None else data.get("course_text")
             if not isinstance(course_text, str) or not course_text.strip() or len(course_text) > MAX_DOCUMENT_CHARS:
@@ -291,6 +348,24 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
             from .learning import shared_learning_context
 
             shared_context = shared_learning_context(request.user, course) or None
+        recommendation_fingerprint = None
+        if kind == "recommendations":
+            # Personalized recommendations need only progress evidence, not a
+            # full course dump: cap the free-form details and shared context.
+            details = details[:1800]
+            shared_context = (shared_context or "")[:1200] or None
+            recommendation_fingerprint = _recommendations_fingerprint(
+                request.user, course, language)
+            if not data.get("regenerate"):
+                cached = RecommendationCache.objects.filter(
+                    user=request.user, course=course,
+                    fingerprint=recommendation_fingerprint).first()
+                if cached is not None:
+                    return JsonResponse({
+                        "items": cached.items, "cached": True,
+                        "generated_at": cached.updated_at.isoformat(),
+                        "course_id": str(course.id), "language": language,
+                    })
         if kind == "quiz":
             # Never duplicate an active generation for the same course: the
             # quiz tab auto-generates on mount, so re-entering it while a job
@@ -491,6 +566,13 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
                 result["question_count"] = quiz_count
                 result["difficulty"] = quiz_difficulty
                 result["coverage"] = quiz_coverage
+        elif kind == "recommendations":
+            result["cached"] = False
+            result["course_id"] = str(course.id)
+            if recommendation_fingerprint:
+                RecommendationCache.objects.update_or_create(
+                    user=request.user, course=course, fingerprint=recommendation_fingerprint,
+                    defaults={"items": result.get("items", []), "language": language})
         elif kind == "tutor":
             TutorMessage.objects.create(course=course, user=request.user, question=details,
                                         answer=result["answer"], source_quote=result["source_quote"])
@@ -1713,7 +1795,25 @@ def follow_ups(request):
     return _execute(request, "follow_ups")
 
 
-@require_POST
+@require_http_methods(["GET", "POST"])
 @authenticated
 def recommendations(request):
+    if request.method == "GET":
+        try:
+            course = owned_course(request.user, uuid.UUID(request.GET.get("course_id", "")))
+        except (ValueError, TypeError, AttributeError):
+            course = None
+        if course is None:
+            return _error("invalid_input", "Provide a valid course_id from course analysis.", 400)
+        language = request.GET.get("language") or profile_for(request.user).language
+        fingerprint = _recommendations_fingerprint(request.user, course, language)
+        cached = RecommendationCache.objects.filter(
+            user=request.user, course=course, fingerprint=fingerprint).first()
+        if cached is None:
+            return JsonResponse({"items": None, "cached": False, "course_id": str(course.id)})
+        return JsonResponse({
+            "items": cached.items, "cached": True,
+            "generated_at": cached.updated_at.isoformat(),
+            "course_id": str(course.id), "language": language,
+        })
     return _execute(request, "recommendations")
