@@ -458,6 +458,7 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
         quiz_difficulty = "mixed"
         quiz_coverage = "entire_course"
         quiz_plan_titles = []
+        corrective_link = None
         if kind != "analysis":
             from .learning import shared_learning_context
 
@@ -549,6 +550,10 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
                 )
                 return JsonResponse(_job_payload(job), status=202)
         history_value = data.get("history")
+        if kind == "corrective_practice":
+            # Validate the original-mistake link BEFORE any provider call:
+            # an invalid link must not burn a generation.
+            corrective_link = _resolve_corrective_link(request.user, course, data)
         if kind == "teach_back":
             history_value = _teachback_history(
                 _resolve_teachback_session(request.user, data.get("session_id")), history_value)
@@ -704,7 +709,22 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
             result["revoked"] = pack.revoked
             result["expires_at"] = pack.expires_at.isoformat() if pack.expires_at else None
         elif kind in ("quiz", "corrective_practice"):
-            result["quiz_id"] = str(Quiz.objects.create(course=course, questions=result["questions"]).id)
+            link_fields = {}
+            if corrective_link is not None:
+                link_fields = {
+                    "corrective_origin_attempt": corrective_link["attempt"],
+                    "corrective_question_index": corrective_link["question_index"],
+                    "corrective_mistake_case": corrective_link["case"],
+                }
+            created_quiz = Quiz.objects.create(
+                course=course, questions=result["questions"], **link_fields)
+            result["quiz_id"] = str(created_quiz.id)
+            if corrective_link is not None:
+                result["corrective_for"] = {
+                    "attempt_id": str(corrective_link["attempt"].id),
+                    "question_index": corrective_link["question_index"],
+                    "mistake_case_id": str(corrective_link["case"].id) if corrective_link["case"] else None,
+                }
             result["questions"] = public_questions(result["questions"])
             if data.get("smart") is True:
                 result["smart"] = True
@@ -862,6 +882,96 @@ def _related_recommendations(course, question):
     return recommendations
 
 
+# A linked corrective attempt marks its original mistake as corrected
+# only at or above this share of correct answers (3/4 for the standard
+# 4-question practice). Below it the mistake stays "in progress".
+CORRECTIVE_CORRECTED_RATIO = 0.75
+
+
+def _resolve_corrective_link(user, course, data):
+    """Validate an optional corrective-practice link to an original mistake.
+
+    Returns None for legacy text-only requests (unlinked practice stays
+    supported). Raises ValueError (→ invalid_input) when a link is
+    supplied but does not point at an owned, incorrect answer of this
+    course, so a bad link never spends a provider call.
+    """
+    attempt_raw = data.get("attempt_id")
+    question_index = data.get("question_index")
+    case_raw = data.get("mistake_case_id")
+    if attempt_raw is None and question_index is None and case_raw is None:
+        return None
+    if attempt_raw is None or question_index is None:
+        raise ValueError("Corrective practice needs both the original attempt and the question it practices.")
+    if isinstance(question_index, bool) or not isinstance(question_index, int):
+        raise ValueError("Corrective practice must target one incorrect answer from the original attempt.")
+    try:
+        attempt = (
+            QuizAttempt.objects.filter(
+                id=uuid.UUID(str(attempt_raw)), user=user, quiz__course=course)
+            .select_related("quiz").first()
+        )
+    except (ValueError, TypeError, AttributeError):
+        attempt = None
+    if attempt is None:
+        raise ValueError("The original attempt for this corrective practice was not found in this course.")
+    questions = attempt.quiz.questions or []
+    answers = attempt.answers or []
+    if not (0 <= question_index < len(questions) and question_index < len(answers)) \
+            or not isinstance(questions[question_index], dict) \
+            or answers[question_index] == questions[question_index].get("correct_index"):
+        raise ValueError("Corrective practice must target an incorrect answer from that attempt.")
+    case = None
+    cases = MistakeCase.objects.filter(
+        user=user, originating_attempt=attempt, question_index=question_index)
+    if case_raw is not None:
+        try:
+            case = cases.filter(id=uuid.UUID(str(case_raw))).first()
+        except (ValueError, TypeError, AttributeError):
+            case = None
+        if case is None:
+            raise ValueError("The diagnosed mistake for this corrective practice was not found.")
+    else:
+        case = cases.order_by("-created_at").first()
+    return {"attempt": attempt, "question_index": question_index, "case": case}
+
+
+def _corrective_progress(attempt):
+    """Per-question corrective status for one ORIGINAL attempt.
+
+    Maps question_index → {"status", "corrective_attempts",
+    "best_correct", "best_total"} from attempts of quizzes linked to
+    this attempt. Pure read path: no provider calls. A mistake is
+    "corrected" once ANY linked corrective attempt reaches the ratio
+    threshold; a later weaker attempt never un-corrects it.
+    """
+    progress = {}
+    linked_quizzes = Quiz.objects.filter(
+        corrective_origin_attempt=attempt).exclude(corrective_question_index__isnull=True)
+    if not linked_quizzes.exists():
+        return progress
+    for linked_attempt in QuizAttempt.objects.filter(
+            user=attempt.user, quiz__in=linked_quizzes).select_related("quiz"):
+        index = linked_attempt.quiz.corrective_question_index
+        entry = progress.setdefault(index, {
+            "status": "in_progress", "corrective_attempts": 0,
+            "best_correct": 0, "best_total": 0, "_best_ratio": -1.0,
+        })
+        total = linked_attempt.total or 0
+        correct = linked_attempt.correct or 0
+        ratio = (correct / total) if total else 0.0
+        entry["corrective_attempts"] += 1
+        if ratio > entry["_best_ratio"]:
+            entry["_best_ratio"] = ratio
+            entry["best_correct"] = correct
+            entry["best_total"] = total
+        if ratio >= CORRECTIVE_CORRECTED_RATIO:
+            entry["status"] = "corrected"
+    for entry in progress.values():
+        entry.pop("_best_ratio", None)
+    return progress
+
+
 def _serialize_mistake_case(case):
     quotes = [str(q) for q in (case.supporting_quotes or []) if isinstance(q, str) and q.strip()]
     misconceptions = []
@@ -873,6 +983,8 @@ def _serialize_mistake_case(case):
     return {
         "id": str(case.id), "hypothesis": case.hypothesis, "confidence": case.confidence,
         "supporting_quotes": quotes, "source_quotes": quotes,
+        "resolved": bool(case.resolved),
+        "verified_attempt_id": str(case.verified_attempt_id) if case.verified_attempt_id else None,
         "resolution": case.resolution, "created_at": case.created_at.isoformat() if case.created_at else None,
         "misconceptions": misconceptions,
     }
@@ -886,10 +998,16 @@ def _attempt_payload(attempt):
         if index < len(answers) and isinstance(question, dict)
         and answers[index] != question.get("correct_index")
     )
+    is_corrective = attempt.quiz.corrective_origin_attempt_id is not None
     return {
         "id": str(attempt.id), "quiz_id": str(attempt.quiz_id),
         "course_id": str(attempt.quiz.course_id), "course_title": attempt.quiz.course.title,
         "correct": attempt.correct, "total": attempt.total, "wrong_count": wrong_count,
+        "is_corrective": is_corrective,
+        "corrective_for": {
+            "attempt_id": str(attempt.quiz.corrective_origin_attempt_id),
+            "question_index": attempt.quiz.corrective_question_index,
+        } if is_corrective else None,
         "completed_at": attempt.completed_at.isoformat() if attempt.completed_at else None,
     }
 
@@ -919,7 +1037,11 @@ def mistake_detective(request):
             courses_by_id[payload["course_id"]] = entry
             courses.append(entry)
         entry["attempt_count"] += 1
-        entry["wrong_count"] += payload["wrong_count"]
+        # Course mistake totals count ORIGINAL attempts only: errors made
+        # while practicing a correction must not inflate (or replace)
+        # the original mistake totals.
+        if not payload["is_corrective"]:
+            entry["wrong_count"] += payload["wrong_count"]
 
     def parse_uuid(name):
         raw = request.GET.get(name)
@@ -944,7 +1066,16 @@ def mistake_detective(request):
             return _error("not_found", "The requested attempt was not found.", 404)
     else:
         candidates = [a for a in attempts if course_id is None or a.quiz.course_id == course_id]
-        selected = next((a for a in candidates if _attempt_payload(a)["wrong_count"]), None)
+        # Default to the latest ORIGINAL (non-corrective) attempt with
+        # mistakes: completing corrective practice must never replace
+        # the original mistakes in this view. Corrective attempts stay
+        # explicitly selectable via attempt_id.
+        originals = [a for a in candidates if a.quiz.corrective_origin_attempt_id is None]
+        selected = next((a for a in originals if _attempt_payload(a)["wrong_count"]), None)
+        if selected is None and originals:
+            selected = originals[0]
+        if selected is None:
+            selected = next((a for a in candidates if _attempt_payload(a)["wrong_count"]), None)
         if selected is None and candidates:
             selected = candidates[0]
 
@@ -958,6 +1089,7 @@ def mistake_detective(request):
             if case.question_index is not None
         }
         answers = selected.answers or []
+        progress = _corrective_progress(selected)
         for index, question in enumerate(selected.quiz.questions or []):
             if index >= len(answers) or not isinstance(question, dict):
                 continue
@@ -967,6 +1099,13 @@ def mistake_detective(request):
                 continue
             options = question.get("options") if isinstance(question.get("options"), list) else []
             case = cases.get(index)
+            corrective = progress.get(index)
+            if case is not None and case.resolved:
+                status = "corrected"
+            elif corrective is not None:
+                status = corrective["status"]
+            else:
+                status = "unresolved"
             wrong_items.append({
                 "question_index": index,
                 "question": question.get("question", ""),
@@ -979,6 +1118,12 @@ def mistake_detective(request):
                 "source_quote": question.get("source_quote", ""),
                 "recommendations": _related_recommendations(selected.quiz.course, question),
                 "diagnosis": _serialize_mistake_case(case) if case else None,
+                "status": status,
+                "corrective": ({
+                    "attempts": corrective["corrective_attempts"],
+                    "best_correct": corrective["best_correct"],
+                    "best_total": corrective["best_total"],
+                } if corrective is not None else None),
             })
     selected_payload = _attempt_payload(selected) if selected is not None else None
     return JsonResponse({
@@ -987,6 +1132,9 @@ def mistake_detective(request):
         "selected_attempt": selected_payload,
         "wrong_items": wrong_items,
         "wrong_count": len(wrong_items),
+        "corrected_count": sum(1 for item in wrong_items if item["status"] == "corrected"),
+        "in_progress_count": sum(1 for item in wrong_items if item["status"] == "in_progress"),
+        "remaining_count": sum(1 for item in wrong_items if item["status"] != "corrected"),
         "diagnosed_count": sum(1 for item in wrong_items if item["diagnosis"]),
     })
 

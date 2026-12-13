@@ -16,7 +16,10 @@ from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
-from .models import Course, LearningActivity, Quiz, QuizAttempt, StudentProfile, TutorMessage
+from .models import (
+    Course, LearningActivity, MistakeCase, MistakeObservation, Quiz, QuizAttempt,
+    StudentProfile, TutorMessage,
+)
 from .learning import record_quiz_evidence
 
 
@@ -264,6 +267,12 @@ def submit_quiz(request):
             raise ValueError("Submit one answer (0–3) per question.")
         correct = sum(answer == q["correct_index"] for answer, q in zip(answers, quiz.questions))
         evidence = {"created_evidence": 0, "affected_concepts": 0}
+        # Linked corrective practice: this attempt re-practices one wrong
+        # answer of an earlier attempt. The ratio threshold mirrors
+        # views.CORRECTIVE_CORRECTED_RATIO (kept local to avoid a
+        # premium↔views import cycle).
+        corrective_for = None
+        mistake_status = None
         with transaction.atomic():
             attempt, created = QuizAttempt.objects.get_or_create(
                 quiz=quiz, user=request.user, defaults={
@@ -281,12 +290,51 @@ def submit_quiz(request):
                 evidence = record_quiz_evidence(
                     user=request.user, quiz=quiz, attempt=attempt, answers=attempt.answers, questions=quiz.questions,
                 )
-        return JsonResponse({
+            if quiz.corrective_origin_attempt_id is not None:
+                ratio = (attempt.correct / attempt.total) if attempt.total else 0.0
+                mistake_status = "corrected" if ratio >= 0.75 else "in_progress"
+                corrective_for = {
+                    "attempt_id": str(quiz.corrective_origin_attempt_id),
+                    "question_index": quiz.corrective_question_index,
+                    "mistake_case_id": str(quiz.corrective_mistake_case_id) if quiz.corrective_mistake_case_id else None,
+                }
+                if created:
+                    case = quiz.corrective_mistake_case \
+                        or MistakeCase.objects.filter(
+                            user=request.user,
+                            originating_attempt_id=quiz.corrective_origin_attempt_id,
+                            question_index=quiz.corrective_question_index,
+                        ).order_by("-created_at").first()
+                    if case is not None:
+                        corrective_for["mistake_case_id"] = str(case.id)
+                        MistakeObservation.objects.bulk_create([
+                            MistakeObservation(
+                                case=case, attempt=attempt, question_index=index,
+                                selected_option=answer,
+                                is_correct=answer == question.get("correct_index"),
+                            )
+                            for index, (answer, question) in enumerate(
+                                zip(attempt.answers or [], quiz.questions or []))
+                        ])
+                        if mistake_status == "corrected" and not case.resolved:
+                            case.resolved = True
+                            case.verified_attempt = attempt
+                            case.resolution = (
+                                f"Corrected through corrective practice "
+                                f"({attempt.correct}/{attempt.total})."
+                            )
+                            case.save(update_fields=[
+                                "resolved", "verified_attempt", "resolution"])
+        payload = {
             "attempt_id": str(attempt.id), "correct": attempt.correct, "total": attempt.total,
             "answers": attempt.answers, "questions": quiz.questions, "already_submitted": not created,
             "stats": statistics(request.user),
             "evidence": evidence,
-        })
+        }
+        if corrective_for is not None:
+            payload["corrective_for"] = corrective_for
+            payload["mistake_status"] = mistake_status
+        return JsonResponse(payload)
     except (ValueError, TypeError) as exc:
         return error("invalid_input", str(exc))
 

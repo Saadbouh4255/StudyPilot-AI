@@ -563,6 +563,18 @@ class Quiz(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="quizzes")
     questions = models.JSONField()
+    # Corrective-practice provenance: quiz generated to re-practice one
+    # specific wrong answer of an original attempt. All null for regular
+    # quizzes (and legacy unlinked corrective quizzes).
+    corrective_origin_attempt = models.ForeignKey(
+        "QuizAttempt", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="corrective_quizzes",
+    )
+    corrective_question_index = models.PositiveSmallIntegerField(null=True, blank=True)
+    corrective_mistake_case = models.ForeignKey(
+        "MistakeCase", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="corrective_quizzes",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
 

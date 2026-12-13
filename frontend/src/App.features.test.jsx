@@ -159,9 +159,10 @@ describe('Phase C-G UI integration', () => {
       explanation: 'Gravity is responsible for orbital motion.',
       source_quote: 'Gravity keeps planets in orbit.',
       recommendations: [{ kind: 'concept', title: 'Gravity', detail: 'It attracts objects.', source_quote: 'Gravity keeps planets in orbit.' }],
-      diagnosis: null,
+      diagnosis: null, status: 'in_progress',
+      corrective: { attempts: 1, best_correct: 2, best_total: 4 },
     }],
-    wrong_count: 1, diagnosed_count: 0,
+    wrong_count: 1, diagnosed_count: 0, corrected_count: 0, in_progress_count: 1, remaining_count: 1,
   }
   const mistakeOverrides = {
     '/mistake-detective/': async () => mistakeData,
@@ -198,9 +199,22 @@ describe('Phase C-G UI integration', () => {
       body: expect.objectContaining({ course_id: 'course-1', attempt_id: 'attempt-1', question_index: 0 }),
     }))
 
+    // Status tracking: this mistake was practiced once (2/4) → in progress,
+    // with corrected/remaining totals shown alongside the original tiles.
+    expect(screen.getByText('In progress')).toBeInTheDocument()
+    expect(screen.getByText('corrected')).toBeInTheDocument()
+    expect(screen.getByText('remaining')).toBeInTheDocument()
+
     fireEvent.click(screen.getByRole('button', { name: /Corrective practice/ }))
     expect(await screen.findByText('Which force keeps planets in orbit?')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Practice quiz' })).toHaveAttribute('aria-selected', 'true')
+    // The practice quiz is linked to the exact original mistake.
+    expect(api).toHaveBeenCalledWith('/quiz/corrective/', expect.objectContaining({
+      method: 'POST',
+      body: expect.objectContaining({
+        course_id: 'course-1', attempt_id: 'attempt-1', question_index: 0, mistake_case_id: 'case-1',
+      }),
+    }))
   })
 
   it('opens the preselected attempt from Progress and from a dashboard review task', async () => {
