@@ -305,6 +305,26 @@ describe('StudyPilot interface', () => {
     expect(screen.queryByText(/Picking up where we left off/i)).not.toBeInTheDocument()
   })
 
+  it('failed sign-in shows a localized credentials message inside the auth main area', async () => {
+    mockBackend({
+      '/auth/me/': async () => { throw new Error('Unauthorized') },
+      '/auth/login/': async () => {
+        const err = new Error('Incorrect username or password.')
+        err.code = 'invalid_credentials'
+        err.status = 401
+        throw err
+      },
+    })
+    render(<App />)
+    fireEvent.change(await screen.findByLabelText('Username'), { target: { value: 'toto' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrong-password' } })
+    fireEvent.click(screen.getByRole('button', { name: /Sign in/i }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Incorrect username or password. Please check them and try again')
+    expect(alert.textContent).not.toContain('invalid_credentials')
+    expect(alert.closest('main')).not.toBeNull()
+  })
+
   it('ships the favicon and manifest icons every page references (no 404s)', () => {
     const root = process.cwd()
     const html = readFileSync(join(root, 'index.html'), 'utf8')

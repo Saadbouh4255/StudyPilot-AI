@@ -84,6 +84,10 @@ const STR = {
     errDailyLimitAt: "You've reached today's study service limit. Your work is saved — it will be available again at {time}.",
     errRetryAt: 'You can try again at {time}.',
     errCourseNotReady: 'This course is still being prepared. Please wait for it to finish, then try again.',
+    errInvalidCredentials: 'Incorrect username or password. Please check them and try again, or create an account.',
+    usernameTaken: 'This username is already taken. Please choose another one.',
+    usernameRules: 'Please use a username of 3–50 letters, numbers or underscores.',
+    passwordRules: 'Please choose a stronger password — at least 8 characters, and not a common or purely numeric one.',
   },
   fr: {
     busyAssistant: "Notre assistant d'étude est très sollicité en ce moment. Veuillez patienter un instant puis réessayer — votre travail est en sécurité.",
@@ -145,6 +149,10 @@ const STR = {
     errDailyLimitAt: 'Vous avez atteint la limite quotidienne du service d’étude. Votre travail est enregistré — il sera à nouveau disponible à {time}.',
     errRetryAt: 'Vous pourrez réessayer à {time}.',
     errCourseNotReady: 'Ce cours est encore en préparation. Veuillez attendre la fin, puis réessayer.',
+    errInvalidCredentials: 'Nom d’utilisateur ou mot de passe incorrect. Vérifiez-les et réessayez, ou créez un compte.',
+    usernameTaken: 'Ce nom d’utilisateur est déjà pris. Veuillez en choisir un autre.',
+    usernameRules: 'Veuillez utiliser un nom d’utilisateur de 3 à 50 lettres, chiffres ou tirets bas.',
+    passwordRules: 'Veuillez choisir un mot de passe plus sûr — au moins 8 caractères, ni courant ni purement numérique.',
   },
   ar: {
     busyAssistant: 'مساعد الدراسة منشغل مع طلاب كثيرين الآن. يرجى الانتظار قليلاً ثم المحاولة مجدداً — عملك محفوظ بأمان.',
@@ -206,6 +214,10 @@ const STR = {
     errDailyLimitAt: 'لقد بلغت حد الخدمة اليومي للدراسة. عملك محفوظ — سيكون متاحاً مجدداً في {time}.',
     errRetryAt: 'يمكنك المحاولة مجدداً في {time}.',
     errCourseNotReady: 'ما زال هذا المقرر قيد التجهيز. يرجى انتظار اكتماله ثم المحاولة مجدداً.',
+    errInvalidCredentials: 'اسم المستخدم أو كلمة المرور غير صحيحة. يرجى التحقق منهما والمحاولة مجدداً، أو إنشاء حساب.',
+    usernameTaken: 'اسم المستخدم هذا مستخدم بالفعل. يرجى اختيار اسم آخر.',
+    usernameRules: 'يرجى استخدام اسم مستخدم من ٣ إلى ٥٠ حرفاً أو رقماً أو شرطة سفلية.',
+    passwordRules: 'يرجى اختيار كلمة مرور أقوى — ٨ أحرف على الأقل، وليست شائعة أو رقمية بالكامل.',
   },
 }
 const uiText = (lang) => STR[lang] || STR.en
@@ -222,6 +234,10 @@ function studentText(raw, lang = 'en') {
   if (/offline pack is locked|pack is locked|unlock it before saving/i.test(raw)) return s.offlineLocked
   if (/pending offline attempts are encrypted|unlock your offline pack to sync/i.test(raw)) return s.unlockOffline
   if (/still being analyzed|still being prepared/i.test(raw)) return s.errCourseNotReady
+  if (/incorrect username or password/i.test(raw)) return s.errInvalidCredentials
+  if (/username is already taken|already exists/i.test(raw) && /username/i.test(raw)) return s.usernameTaken
+  if (/username of 3|letters, numbers or underscores/i.test(raw)) return s.usernameRules
+  if (/password.*too|too short|too common|entirely numeric|password must/i.test(raw)) return s.passwordRules
   if (/quiz generation is taking longer|taking longer than expected/i.test(raw)) return s.quizTakingLonger
   if (/context_too_large|context length|context window|too large for the selected AI model|maximum context/i.test(raw)) return s.contextTooLarge
   if (/cited a passage|could not cite|does not exist in the course/i.test(raw)) return s.unavailable
@@ -275,6 +291,7 @@ function localizedError(error, lang = 'en', fileName = '') {
     case 'google_import_failed': return s.errGoogleFailed
     case 'too_many_attachments': return fill(s.errTooManyAttachments)
     case 'course_not_ready': return s.errCourseNotReady
+    case 'invalid_credentials': return s.errInvalidCredentials
     case 'context_too_large': return s.contextTooLarge
     case 'quota_exceeded': {
       const at = retryTime()
@@ -472,7 +489,7 @@ function RichText({ text }) {
   </div>
 }
 
-function AuthScreen({ onAuth, notify, busy }) {
+function AuthScreen({ onAuth, notify, busy, notice = null }) {
   const authLang = (typeof navigator !== 'undefined' && navigator.language || 'en').toLowerCase()
   const tr3 = (en, fr, ar) => (authLang.startsWith('fr') ? fr : authLang.startsWith('ar') ? ar : en)
   const [register, setRegister] = useState(false)
@@ -498,6 +515,7 @@ function AuthScreen({ onAuth, notify, busy }) {
       <span className="auth-caption">{tr3('LEARN WITH DIRECTION. GROW WITH PURPOSE.', 'APPRENDRE AVEC DIRECTION. PROGRESSER AVEC BUT.', 'تعلّم باتجاه. تقدّم بهدف.')}</span>
     </aside>
     <main className="auth-form-area" id="main">
+      {notice}
       <div className="auth-mobile-logo"><Brand /></div>
       <div className="auth-card">
         <div className="auth-icon"><GraduationCap size={26} /></div>
@@ -523,7 +541,7 @@ function AuthScreen({ onAuth, notify, busy }) {
   </div>
 }
 
-function Onboarding({ user, save, busy }) {
+function Onboarding({ user, save, busy, notice = null }) {
   const [step, setStep] = useState(0)
   const [goals, setGoals] = useState(user.goals || '')
   const [language, setLanguage] = useState(user.language || 'en')
@@ -535,6 +553,7 @@ function Onboarding({ user, save, busy }) {
   return <div className="onboarding-shell" id="main">
     <header className="onboarding-header"><Brand /><span>YOUR SPACE, YOUR PACE</span></header>
     <main className="onboarding-card">
+      {notice}
       <div className="step-dots" aria-label={`Onboarding step ${step + 1} of 4`}>
         {[0, 1, 2, 3].map((item) => <span key={item} className={item <= step ? 'active' : ''} />)}
       </div>
@@ -2362,7 +2381,10 @@ export default function App() {
     return () => mq.removeEventListener?.('change', update)
   }, [])
   const currentStatus = courses.find((course) => course.id === selectedCourse)?.status
-  const lang = user?.language || 'en'
+  // Pre-login there is no profile language yet: fall back to the browser
+  // language (as AuthScreen does) so auth errors are localized too.
+  const lang = user?.language
+    || (navigator.language?.startsWith('fr') ? 'fr' : navigator.language?.startsWith('ar') ? 'ar' : 'en')
   const t = words[lang] || words.en
 
   const refresh = async () => {
@@ -2583,8 +2605,8 @@ export default function App() {
     setUser(null); setCourses([]); setDashboard(null); setSelectedCourse(null); setView('dashboard')
   })
   if (user === undefined) return <div className="loading-screen" role="status"><Brand /><span className="spinner" /> Loading your space...</div>
-  if (!user) return <><a className="skip-link" href="#main">Skip to main content</a><AuthScreen onAuth={auth} busy={busy} /><Notice notice={noticeState} lang={lang} clear={() => setNotice('')} /></>
-  if (!user.onboarded) return <><a className="skip-link" href="#main">Skip to main content</a><Onboarding user={user} save={saveOnboarding} busy={busy} /><Notice notice={noticeState} lang={lang} clear={() => setNotice('')} /></>
+  if (!user) return <><a className="skip-link" href="#main">Skip to main content</a><AuthScreen onAuth={auth} busy={busy} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
+  if (!user.onboarded) return <><a className="skip-link" href="#main">Skip to main content</a><Onboarding user={user} save={saveOnboarding} busy={busy} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
   const currentCourse = courses.find((course) => course.id === selectedCourse)
   const readyCourses = courses.filter((course) => !course.status || course.status === 'ready')
   const activeNav = view === 'tutor'
