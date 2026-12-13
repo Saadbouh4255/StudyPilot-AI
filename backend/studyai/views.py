@@ -35,6 +35,7 @@ from .document_extraction import (
 from .premium import authenticated, award, owned_course, profile_for, public_questions
 from .workflows import MAX_COURSE_CHARS, MAX_DOCUMENT_CHARS, LANGUAGES, run_smart_plan, run_task, detect_course_language
 from .global_tutor import retrieve_library_passages
+from .tutor_intent import detect_social_reply, is_course_relevant
 from .web_search import needs_web_search, search_web
 
 
@@ -2129,6 +2130,24 @@ def _web_results_for(details):
     ], status
 
 
+def _persist_social_tutor_message(user, details, answer, course=None):
+    """Persist a conversational (greeting/social) exchange: no sources,
+    no basis badge, linked to the course when one was selected."""
+    return TutorMessage.objects.create(
+        course=course, user=user, question=details,
+        answer=answer, source_quote="", sources=[], basis="")
+
+
+def _social_tutor_result(user, details, course=None):
+    """Localized social reply dict, or None when the message is not purely
+    social. Persists the exchange exactly once when it fires."""
+    reply = detect_social_reply(details)
+    if not reply:
+        return None
+    _persist_social_tutor_message(user, details, reply, course)
+    return {"answer": reply, "source_quote": "", "sources": [], "web_sources": [], "basis": ""}
+
+
 def _persist_global_tutor_message(user, details, result):
     sources = [
         {**source, "kind": source.get("kind") or "course"} for source in (result.get("sources") or [])
@@ -2191,6 +2210,15 @@ def _global_tutor_json(request, data):
         if course.analysis_state != "ready":
             return _error("course_not_ready", "This course is still being analyzed. Check its progress.", 409)
     scope = data.get("scope") or ("course" if course is not None else "all")
+    social = _social_tutor_result(request.user, details, course)
+    if social is not None:
+        return JsonResponse(_tutor_done_payload(
+            social, {"attempted": False, "available": False, "provider": "Yahoo Search"}))
+    if scope == "course" and course is not None and not is_course_relevant(
+            details, data.get("history"), course.content or ""):
+        # Unrelated to the selected course: search the whole library
+        # (and general/web knowledge) instead of forcing this course.
+        scope = "all"
     passages = retrieve_library_passages(
         request.user, details, current_course=course, history=data.get("history"),
         only_course=course if scope == "course" else None,
@@ -2222,6 +2250,24 @@ def tutor(request):
         return _error("invalid_input", "Send a JSON body.", 400)
     if data.get("scope") == "all" or not data.get("course_id"):
         return _global_tutor_json(request, data)
+    # Course-scoped JSON path: social messages get a conversational reply
+    # with no model call; course-unrelated questions fall back to global
+    # retrieval instead of forcing this course's context.
+    details = data.get("details", "")
+    if isinstance(details, str) and details.strip():
+        resolved = None
+        try:
+            resolved = owned_course(request.user, uuid.UUID(str(data["course_id"])))
+        except (ValueError, TypeError, AttributeError):
+            resolved = None
+        if resolved is not None:
+            social = _social_tutor_result(request.user, details, resolved)
+            if social is not None:
+                return JsonResponse(_tutor_done_payload(
+                    social, {"attempted": False, "available": False, "provider": "Yahoo Search"}))
+            if data.get("scope") != "all" and not is_course_relevant(
+                    details, data.get("history"), resolved.content or ""):
+                return _global_tutor_json(request, data)
     return _execute(request, "tutor")
 
 
@@ -2265,6 +2311,31 @@ def tutor_stream(request):
     if language != "auto" and language not in LANGUAGES:
         return _error("invalid_input", "language must be en, fr, ar, or auto", 400)
     history = data.get("history")
+    if mode == "tutor":
+        # Intent before retrieval: pure greetings/social messages get a
+        # localized conversational reply with no model call, no course
+        # retrieval and no citations.
+        social = detect_social_reply(details)
+        if social:
+            def social_events():
+                _persist_social_tutor_message(request.user, details, social, course)
+                payload = {
+                    "type": "done", "answer": social, "source_quote": "",
+                    "sources": [], "web_sources": [], "basis": "",
+                    "web_search": {"attempted": False, "available": False, "provider": "Yahoo Search"},
+                }
+                yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+            response = StreamingHttpResponse(social_events(), content_type="text/event-stream")
+            response["Cache-Control"] = "no-cache"
+            response["X-Accel-Buffering"] = "no"
+            return response
+    effective_only_course = course
+    if (course is not None and mode == "tutor" and scope == "course"
+            and not is_course_relevant(details, history, course.content or "")):
+        # Question unrelated to the selected course: search the whole
+        # library (+ general/web) instead of forcing this course.
+        effective_only_course = None
     shared = None
     course_text = None
     if mode == "teach_back":
@@ -2286,7 +2357,7 @@ def tutor_stream(request):
             else:
                 passages = retrieve_library_passages(
                     request.user, details, current_course=course, history=history,
-                    only_course=course if scope == "course" else None,
+                    only_course=effective_only_course if scope == "course" else None,
                 )
                 web_results, web_status = _web_results_for(details)
                 stream = run_global_tutor_stream(
