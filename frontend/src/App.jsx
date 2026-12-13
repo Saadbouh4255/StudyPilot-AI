@@ -1607,8 +1607,13 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
     finally { setDnaLoading(false) }
   }
   const generateDna = async () => {
-    const data = await run('/knowledge-dna/', { course_id: course.id, details: 'Extract key concepts and prerequisite relationships for this course.' })
-    if (data) { await loadDna() }
+    // Show the mapping skeleton for the whole generation (including any
+    // quota waits inside run()'s bounded retry), not just the reload.
+    setDnaLoading(true)
+    try {
+      const data = await run('/knowledge-dna/', { course_id: course.id, details: 'Extract key concepts and prerequisite relationships for this course.' })
+      if (data) { await loadDna() }
+    } finally { setDnaLoading(false) }
   }
   useEffect(() => { if (tab === 'dna' && !dna && !dnaLoading) loadDna() }, [tab])
   const onTabKey = (event, id) => {
@@ -1700,7 +1705,8 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
         <button className="button outline small" onClick={generateDna} disabled={busy || dnaLoading}><Sparkles size={16} /> {dna?.concepts?.length ? tr3('Refresh Knowledge DNA', 'Actualiser l’ADN des connaissances', 'تحديث خريطة المعرفة') : tr3('Generate Knowledge DNA', 'Générer l’ADN des connaissances', 'أنشئ خريطة المعرفة')}</button></div>
       <p className="muted">{tr3('Concepts and prerequisites are grounded in this course. Mastery is based on recorded evidence only.', 'Les concepts et prérequis sont fondés sur ce cours. La maîtrise repose uniquement sur des preuves enregistrées.', 'المفاهيم والمتطلبات مستندة إلى هذا المقرر. يعتمد الإتقان على الأدلة المسجلة فقط.')}</p>
       {dnaLoading && <div role="status"><p className="muted">{uiText(user?.language || 'en').dnaLoading}</p><SkeletonLines count={4} /></div>}
-      {!dnaLoading && !dna?.concepts?.length && <div className="empty-small"><Brain size={27} /><p>No Knowledge DNA yet. Generate it to see concepts, prerequisites, and evidence-based mastery.</p></div>}
+      {!dnaLoading && !dna?.concepts?.length && <div className="empty-small"><Brain size={27} /><p>{tr3('No Knowledge DNA yet. Generate it to see concepts and prerequisites. Mastery levels appear after you complete a quiz.', 'Aucun ADN des connaissances pour le moment. Générez-le pour voir les concepts et prérequis. Les niveaux de maîtrise apparaîtront après un quiz.', 'لا توجد خريطة معرفة بعد. أنشئها لترى المفاهيم والمتطلبات. ستظهر مستويات الإتقان بعد إكمال اختبار.')}</p></div>}
+      {!!dna?.concepts?.length && dna.concepts.every((c) => !(c.mastery?.evidence_count)) && <p className="muted">{tr3('Mastery levels appear after you complete a quiz on this course.', 'Les niveaux de maîtrise apparaîtront après un quiz sur ce cours.', 'ستظهر مستويات الإتقان بعد إكمال اختبار في هذا المقرر.')}</p>}
       {!!dna?.concepts?.length && <><svg className="dna-big-graph" viewBox="0 0 400 212" role="img" aria-label="Knowledge DNA concept graph">
         {dnaNodes.flatMap(({ c, x, y }) => (c.relations || []).map((r, ri) => { const t = dnaNodes.find((n) => n.c.title === r.to_title); return t ? <line key={`${c.title}-${ri}`} x1={x} y1={y} x2={t.x} y2={t.y} stroke="#7dd3fc" strokeWidth="2" opacity="0.7" /> : null }))}
         {dnaNodes.map(({ c, x, y }) => <circle key={c.id || c.title} cx={x} cy={y} r="23" fill={dnaColors[c.mastery?.category] || dnaColors.unassessed} stroke="#fff" strokeWidth="2.5" />)}
@@ -1711,10 +1717,14 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
         <div>
           <h4>{concept.title}</h4>
           <p>{concept.detail}</p>
-          <small>Source: “{concept.source_quote}”</small>
-          <p className="muted"><strong>Mastery:</strong> {concept.mastery?.category || 'unassessed'} · Evidence: {concept.mastery?.evidence_count || 0} · Correct: {concept.mastery?.observed_correct || 0}</p>
-          {['needs_practice', 'developing'].includes(concept.mastery?.category) && <button type="button" className="button outline small top-gap" onClick={() => changeTab('quiz')}><Target size={14} /> Practice {concept.title}</button>}
-          {concept.relations?.length > 0 && <p className="muted"><strong>Prerequisites/links:</strong> {concept.relations.map(r => `${r.to_title} (${r.type})`).join(', ')}</p>}
+          <small>{tr3('Source', 'Source', 'المصدر')}: “{concept.source_quote}”</small>
+          <p className="muted"><strong>{tr3('Mastery', 'Maîtrise', 'الإتقان')}:</strong> {tr3(
+            { consistent_recent_practice: 'consistent recent practice', developing: 'developing', needs_practice: 'needs practice', unassessed: 'not assessed yet' }[concept.mastery?.category || 'unassessed'] || (concept.mastery?.category || 'unassessed'),
+            { consistent_recent_practice: 'pratique récente régulière', developing: 'en développement', needs_practice: 'à pratiquer', unassessed: 'pas encore évaluée' }[concept.mastery?.category || 'unassessed'] || (concept.mastery?.category || 'unassessed'),
+            { consistent_recent_practice: 'ممارسة حديثة منتظمة', developing: 'قيد التطور', needs_practice: 'يحتاج إلى تدريب', unassessed: 'لم يُقيَّم بعد' }[concept.mastery?.category || 'unassessed'] || (concept.mastery?.category || 'unassessed'),
+          )} · {tr3('Evidence', 'Preuves', 'الأدلة')}: {concept.mastery?.evidence_count || 0} · {tr3('Correct', 'Correctes', 'صحيحة')}: {concept.mastery?.observed_correct || 0}</p>
+          {['needs_practice', 'developing'].includes(concept.mastery?.category) && <button type="button" className="button outline small top-gap" onClick={() => changeTab('quiz')}><Target size={14} /> {tr3('Practice', 'Pratiquer', 'تدرّب على')} {concept.title}</button>}
+          {concept.relations?.length > 0 && <p className="muted"><strong>{tr3('Prerequisites/links', 'Prérequis/liens', 'المتطلبات/الروابط')}:</strong> {concept.relations.map(r => `${r.to_title} (${r.type})`).join(', ')}</p>}
         </div>
       </article>)}</div></>}
     </section>}

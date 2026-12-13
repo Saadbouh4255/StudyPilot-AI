@@ -545,6 +545,33 @@ describe('Phase C-G UI integration', () => {
     } finally { dateSpy.mockRestore() }
   }, 20000)
 
+  it('Knowledge DNA opens without a generation request and shows a skeleton while generating', async () => {
+    let resolveGenerate
+    let generated = false
+    mockBackend({
+      '/courses/course-1/knowledge-dna/': async () => (generated
+        ? { course_id: 'course-1', concepts: [{ id: 'c1', title: 'Gravity', detail: 'Mass attracts mass.', source_quote: 'Gravity keeps planets in orbit.', mastery: { category: 'unassessed', evidence_count: 0, observed_correct: 0 }, relations: [] }] }
+        : { course_id: 'course-1', concepts: [] }),
+      '/knowledge-dna/': async () => new Promise((resolve) => {
+        resolveGenerate = () => { generated = true; resolve({ concepts: [] }) }
+      }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue learning' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Knowledge DNA' }))
+    // Opening the tab is a pure read: no generation request, no waiting.
+    expect(await screen.findByText(/No Knowledge DNA yet/)).toBeInTheDocument()
+    expect(api.mock.calls.filter(([path]) => path === '/knowledge-dna/')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: /Generate Knowledge DNA/ }))
+    // The mapping skeleton covers the whole generation wait.
+    expect(await screen.findByText(/Mapping your concepts/)).toBeInTheDocument()
+    resolveGenerate()
+    expect(await screen.findByText('Gravity')).toBeInTheDocument()
+    // No quiz evidence yet: mastery inference explains what is missing.
+    expect(screen.getByText(/Mastery levels appear after you complete a quiz/)).toBeInTheDocument()
+    expect(api.mock.calls.filter(([path]) => path === '/knowledge-dna/')).toHaveLength(1)
+  })
+
   it('AI Tutor attaches a document, shows a chip, and removes it', async () => {
     mockBackend({
       '/tutor/attachments/': async (options = {}) => (options.method === 'POST'
