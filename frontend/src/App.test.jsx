@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App.jsx'
 import { api, downloadReport } from './api'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 vi.mock('./api', () => ({ api: vi.fn(), downloadReport: vi.fn() }))
 
@@ -301,5 +303,21 @@ describe('StudyPilot interface', () => {
     await waitFor(() => expect(api).toHaveBeenCalledWith('/courses/long-1/retry/', { method: 'POST' }))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByText(/Picking up where we left off/i)).not.toBeInTheDocument()
+  })
+
+  it('ships the favicon and manifest icons every page references (no 404s)', () => {
+    const root = process.cwd()
+    const html = readFileSync(join(root, 'index.html'), 'utf8')
+    expect(html).toContain('rel="icon"')
+    expect(html).toContain('/favicon.svg')
+    expect(html).toContain('/favicon.ico')
+    expect(html).toContain('/manifest.json')
+    for (const asset of ['favicon.svg', 'favicon.ico', 'logo192.png', 'logo512.png', 'manifest.json']) {
+      expect(existsSync(join(root, 'public', asset)), asset).toBe(true)
+    }
+    const manifest = JSON.parse(readFileSync(join(root, 'public', 'manifest.json'), 'utf8'))
+    for (const icon of manifest.icons) {
+      expect(existsSync(join(root, 'public', icon.src)), icon.src).toBe(true)
+    }
   })
 })
