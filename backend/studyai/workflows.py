@@ -790,8 +790,14 @@ def run_task(kind, course_text, language="en", *, details="", history=None, serv
     # Model-level fallback: if one model repeatedly fails grounding or
     # returns incomplete structured output, the next model in the chain
     # gets its own attempt cycle (quota fallback already applies inside
-    # each completion). An explicit ``service`` always stays single-model.
-    if service is not None:
+    # each completion). Background analysis supplies a cached GroqService:
+    # keep its transport/key, but allow ONE alternate model on invalid
+    # grounding instead of retrying the same model indefinitely on relaunch.
+    # Total validation calls remain two; explicit test transports stay local.
+    background_analysis = kind == "analysis" and isinstance(service, GroqService)
+    if background_analysis:
+        clients = [service] + [service.with_model(m) for m in service._model_chain()[1:2]]
+    elif service is not None:
         clients = [service]
     else:
         primary = get_service(kind)
@@ -804,7 +810,8 @@ def run_task(kind, course_text, language="en", *, details="", history=None, serv
         clients = [primary] + [primary.with_model(m) for m in chain[1:] if isinstance(m, str) and m]
     for client_index, client in enumerate(clients):
         retry_hint = ""
-        for attempt in range(2):
+        attempts = 1 if background_analysis and len(clients) > 1 else 2
+        for attempt in range(attempts):
             instructions = system if attempt == 0 else (system + retry_hint)
             # Analysis outputs are the longest; give them a larger budget so
             # reasoning models don't truncate into invalid structured output.
@@ -813,8 +820,8 @@ def run_task(kind, course_text, language="en", *, details="", history=None, serv
                 result = client.chat(instructions, prompt, context=history, structured=True, **extra)
                 validated = _validate(result, kind, course_text, passages)
             except GroqError as exc:
-                if exc.code not in ("ungrounded_citation", "invalid_response", "invalid_json") or attempt == 1:
-                    if attempt == 1 and exc.code in ("ungrounded_citation", "invalid_response", "invalid_json") and client_index < len(clients) - 1:
+                if exc.code not in ("ungrounded_citation", "invalid_response", "invalid_json") or attempt == attempts - 1:
+                    if attempt == attempts - 1 and exc.code in ("ungrounded_citation", "invalid_response", "invalid_json") and client_index < len(clients) - 1:
                         break  # next model in the chain gets a fresh attempt
                     raise
                 retry_hint = (
@@ -826,7 +833,7 @@ def run_task(kind, course_text, language="en", *, details="", history=None, serv
                 )
                 continue
             if kind == "analysis" and not validated.get("key_definitions"):
-                if attempt == 0:
+                if attempt < attempts - 1:
                     retry_hint = (
                         " Your previous answer omitted key_definitions. Regenerate the complete answer "
                         "including ALL important definitions from this section as key_definitions "

@@ -117,7 +117,8 @@ class LongCourseTests(TestCase):
 
         course = self.queued_course()
         course.analysis_retry_at = timezone.now() + timedelta(hours=1)
-        course.save(update_fields=["analysis_retry_at"])
+        course.analysis_error = "Waiting for scheduler reserve; retry in about 3600 seconds."
+        course.save(update_fields=["analysis_retry_at", "analysis_error"])
         model = (dj_settings.GROQ_FEATURE_MODELS or {}).get("analysis") or dj_settings.GROQ_MODEL
         AiQuotaState.objects.update_or_create(
             scope=model, defaults={"remaining_tokens": 8000, "limit_tokens": 8000,
@@ -125,6 +126,38 @@ class LongCourseTests(TestCase):
         call_command("process_ai_jobs", once=True)
         mock_process.assert_called_once()
         self.assertEqual(mock_process.call_args.args[0].id, course.id)
+
+    @patch("studyai.management.commands.process_ai_jobs.process_course")
+    @patch("studyai.management.commands.process_ai_jobs.Command._quota_available", return_value=True)
+    def test_worker_does_not_override_provider_or_failure_backoff(self, quota, process):
+        course = self.queued_course()
+        for error in ("Waiting for provider rate limit; retry in about 3600 seconds.",
+                      "Temporary Groq interruption; the saved sections will be resumed."):
+            course.analysis_retry_at = timezone.now() + timedelta(hours=1)
+            course.analysis_error = error
+            course.save(update_fields=["analysis_retry_at", "analysis_error"])
+            call_command("process_ai_jobs", once=True)
+        process.assert_not_called()
+
+    @patch("studyai.course_processing.run_task")
+    def test_worker_saves_before_next_call_and_stops_at_first_failure(self, task):
+        course = self.queued_course()
+        first_part = grounded_reply("", f"<course>\n{course_sections(self.text)[0]}\n</course>")
+
+        def reply(*args, **kwargs):
+            course.refresh_from_db()
+            if task.call_count == 1:
+                return first_part
+            self.assertEqual(course.analysis_parts, [first_part])
+            self.assertEqual(course.analysis_progress, 1)
+            raise GroqError("ungrounded_citation", "Unsupported citation.")
+
+        task.side_effect = reply
+        process_course(course, service=Mock())
+        course.refresh_from_db()
+        self.assertEqual(task.call_count, 2)
+        self.assertEqual(course.analysis_state, "failed")
+        self.assertEqual(course.analysis_parts, [first_part])
 
     @patch("studyai.course_processing.get_service")
     def test_worker_restart_recovers_interrupted_course_without_repeating_saved_sections(self, get_service):

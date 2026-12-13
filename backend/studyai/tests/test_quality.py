@@ -197,6 +197,38 @@ class ExamRescueFillTests(TestCase):
 
 
 class PassageCitationTests(TestCase):
+    def test_background_analysis_uses_one_alternate_without_extra_validation_calls(self):
+        from studyai.groq import GroqService
+
+        primary = GroqService(key="test", model="primary", feature="analysis")
+        alternate = Mock()
+        alternate.chat.return_value = {
+            "summary": "Gravity summary.", "source_quote": QUOTE,
+            "concepts": [{"title": "Gravity", "detail": "Attraction.", "source_quote": QUOTE}],
+            "revision_notes": [{"title": "Gravity", "detail": "Review gravity.", "source_quote": QUOTE}],
+            "key_definitions": [{"term": "Gravity", "definition": "Attraction.", "source_quote": QUOTE}],
+        }
+        with patch.object(primary, "_model_chain", return_value=["primary", "alternate", "third"]), \
+                patch.object(primary, "with_model", return_value=alternate) as sibling, \
+                patch.object(primary, "chat", side_effect=GroqError("ungrounded_citation", "Unsupported.")) as chat:
+            result = run_task("analysis", SOURCE, "en", service=primary)
+        self.assertEqual(result["summary"], "Gravity summary.")
+        sibling.assert_called_once_with("alternate")
+        self.assertEqual(chat.call_count + alternate.chat.call_count, 2)
+
+    def test_background_analysis_stops_after_two_invalid_responses(self):
+        from studyai.groq import GroqService
+
+        primary = GroqService(key="test", model="primary", feature="analysis")
+        alternate = Mock()
+        alternate.chat.side_effect = GroqError("ungrounded_citation", "Unsupported.")
+        with patch.object(primary, "_model_chain", return_value=["primary", "alternate", "third"]), \
+                patch.object(primary, "with_model", return_value=alternate), \
+                patch.object(primary, "chat", side_effect=GroqError("ungrounded_citation", "Unsupported.")) as chat:
+            with self.assertRaises(GroqError):
+                run_task("analysis", SOURCE, "en", service=primary)
+        self.assertEqual(chat.call_count + alternate.chat.call_count, 2)
+
     def test_passage_index_splits_lines_and_resolves_verbatim(self):
         from studyai.workflows import _passage_index
 

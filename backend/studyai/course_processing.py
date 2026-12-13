@@ -95,9 +95,6 @@ def assemble_analysis(parts):
     }
 
 
-SECTION_CONCURRENCY = 2
-
-
 def _extract_course_text(course):
     """Background extraction stage for uploaded PDFs awaiting text:
     digital extraction plus OCR for scanned pages, with per-page progress.
@@ -177,15 +174,11 @@ def _remove_source_file(course):
 def process_course(course, *, service=None):
     """Process one queued course, persisting progress after each validated batch.
 
-    Independent sections run up to SECTION_CONCURRENCY at a time; the shared
-    quota scheduler gates every request, so concurrency only happens when
-    provider quota safely permits. Only the contiguous completed prefix is
-    persisted, so interruptions resume without duplicating saved work.
+    Process and persist one section at a time. A later failure must never
+    discard a successful section or spend quota on work that cannot be saved.
     Courses uploaded as PDFs first pass through the extraction stage
     (digital text + OCR for scanned pages) with per-page progress.
     """
-    from concurrent.futures import ThreadPoolExecutor
-
     if not course.content and course.source_pdf_path:
         if not _extract_course_text(course):
             return
@@ -193,40 +186,15 @@ def process_course(course, *, service=None):
     client = service or get_service("analysis")
     completed = list(course.analysis_parts or [])
     while len(completed) < len(parts):
-        batch_indexes = list(range(len(completed), min(len(completed) + SECTION_CONCURRENCY, len(parts))))
-
-        def work(index):
-            try:
-                return index, run_task("analysis", parts[index], course.language, service=client)
-            except GroqError as exc:
-                return index, exc
-
-        results = {}
-        with ThreadPoolExecutor(max_workers=SECTION_CONCURRENCY) as executor:
-            for index, outcome in executor.map(work, batch_indexes):
-                results[index] = outcome
-        # Persist contiguous successes first (resume-safe progress).
-        added = False
-        for index in batch_indexes:
-            outcome = results[index]
-            if isinstance(outcome, GroqError):
-                break
-            completed.append(outcome)
-            added = True
-        if added:
-            course.analysis_parts = completed
-            course.analysis_progress = len(completed)
-            course.analysis_retry_count = 0
-            course.analysis_error = ""
-            course.save(update_fields=["analysis_parts", "analysis_progress", "analysis_retry_count", "analysis_error"])
-        errors = [results[i] for i in batch_indexes if isinstance(results[i], GroqError)]
-        if errors:
-            exc = errors[0]
+        try:
+            outcome = run_task("analysis", parts[len(completed)], course.language, service=client)
+        except GroqError as exc:
             if exc.code in ("rate_limited", "quota_deferred"):
                 delay = exc.retry_after or 30
                 course.analysis_state = "queued"
                 course.analysis_retry_at = timezone.now() + timedelta(seconds=delay)
-                course.analysis_error = f"Waiting for Groq quota; retry in about {delay} seconds."
+                reason = "provider rate limit" if exc.code == "rate_limited" else "scheduler reserve"
+                course.analysis_error = f"Waiting for {reason}; retry in about {delay} seconds."
             elif exc.code in TRANSIENT_ERRORS and course.analysis_retry_count < 3:
                 course.analysis_retry_count += 1
                 course.analysis_state = "queued"
@@ -237,6 +205,12 @@ def process_course(course, *, service=None):
                 course.analysis_error = str(exc)[:250]
             course.save(update_fields=["analysis_state", "analysis_retry_at", "analysis_error", "analysis_retry_count"])
             return
+        completed.append(outcome)
+        course.analysis_parts = completed
+        course.analysis_progress = len(completed)
+        course.analysis_retry_count = 0
+        course.analysis_error = ""
+        course.save(update_fields=["analysis_parts", "analysis_progress", "analysis_retry_count", "analysis_error"])
 
     course.analysis = assemble_analysis(course.analysis_parts)
     course.analysis_state = "ready"

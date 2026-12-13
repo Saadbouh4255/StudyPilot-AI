@@ -56,9 +56,13 @@ class Command(BaseCommand):
                 analysis_state="queued", analysis_retry_at__lte=timezone.now(),
             ).order_by("created_at").first()
             if candidate is None:
-                # Early resume: a future retry_at may be stale when the
-                # shared quota snapshot shows the bucket already refilled.
-                for waiting in Course.objects.filter(analysis_state="queued").order_by("created_at")[:5]:
+                # Only internal reserve deferrals may resume early. Provider
+                # Retry-After can describe a different (e.g. daily) limit;
+                # a healthy minute-bucket snapshot cannot override it.
+                for waiting in Course.objects.filter(
+                    analysis_state="queued",
+                    analysis_error__startswith="Waiting for scheduler reserve",
+                ).order_by("created_at")[:5]:
                     if self._quota_available("analysis"):
                         candidate = waiting
                         break
