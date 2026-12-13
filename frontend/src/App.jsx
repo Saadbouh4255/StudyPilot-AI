@@ -941,6 +941,34 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
     const feed = feedRef.current
     if (feed) feed.scrollTop = feed.scrollHeight
   }, [messages.length, live?.question, live?.answer])
+  useEffect(() => {
+    // Returning to this panel (navigation or refresh) reloads conversations
+    // so server-persisted exchanges reappear without a new AI request.
+    if (typeof refresh === 'function') refresh().catch(() => {})
+  }, [])
+  useEffect(() => {
+    if (mode !== 'teach_back' || !teachCourse?.id) return undefined
+    let active = true
+    api(`/teach-back/latest/?course_id=${teachCourse.id}`)
+      .then((data) => {
+        if (!active || !data?.session_id) return
+        setTeachBackSession(data.session_id)
+        const turns = data.turns || []
+        const lastAi = [...turns].reverse().find((turn) => turn.role === 'ai')
+        const lastStudent = [...turns].reverse().find((turn) => turn.role === 'student')
+        if (lastAi && lastStudent) {
+          const restored = {
+            question: lastStudent.content, answer: lastAi.content,
+            feedback: data.evaluation?.feedback || '', follow_up_question: data.evaluation?.follow_up_question || '',
+            session_id: data.session_id, source_quote: '', sources: [], web_sources: [], basis: '', interrupted: false,
+          }
+          setLive(restored)
+          setResponse(restored)
+        }
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [mode, teachCourse?.id])
   const streamChat = async ({ courseId, details, historyPayload, streamMode, sessionId }) => {
     // Genuine SSE streaming. true = validated done event, false = the stream
     // started but was interrupted/failed (never fall back: that would spend a
@@ -1720,14 +1748,21 @@ function PlanPage({ courses, profile, results, run, busy, initialMode = 'regular
     })
     return () => { active = false }
   }, [selected, lang])
+  const [pendingKinds, setPendingKinds] = useState({})
   const study = async (path, setter, extra = {}) => {
+    if (pendingKinds[path]) return
+    setPendingKinds((prev) => ({ ...prev, [path]: true }))
     const history = results.filter((r) => courses.find((c) => c.id === selected)?.quizzes.some((q) => q.id === r.quiz_id))
     const details = `Student goal: ${profile.goals}. Available study time: ${profile.study_minutes} minutes/day. Quiz results: ${
       JSON.stringify(history.map((r) => ({ correct: r.correct, total: r.total, wrong_questions: r.questions.filter(
         (question, index) => question.correct_index !== r.answers[index]).map((q) => q.question),
       }))).slice(0, 1800) || 'None yet'}.`
-    const data = await run(path, { course_id: selected, details, ...extra })
-    if (data) setter(data.items)
+    try {
+      const data = await run(path, { course_id: selected, details, ...extra })
+      if (data) setter(data.items)
+    } finally {
+      setPendingKinds((prev) => ({ ...prev, [path]: false }))
+    }
   }
   const createExamRescue = async () => {
     const history = results.filter((r) => courses.find((c) => c.id === selected)?.quizzes.some((q) => q.id === r.quiz_id))
@@ -1747,9 +1782,9 @@ function PlanPage({ courses, profile, results, run, busy, initialMode = 'regular
       <select id="plan-course" value={selected} onChange={(e) => { setSelected(e.target.value); setPlan(null); setWeaknesses(null); setRecommendations(null) }}>
         {courses.map((course) => <option key={course.id} value={course.id}>{course.title}</option>)}</select>
       {courses.length ? <div className="action-row">
-        <button className="button primary" disabled={busy} onClick={() => study('/study-plan/', setPlan, { regenerate: true })}><Target size={17} /> {tr3('Create study plan', 'Créer le plan d’étude', 'أنشئ خطة الدراسة')}</button>
-        <button className="button outline" disabled={busy} onClick={() => study('/weaknesses/', setWeaknesses, { regenerate: true })}>{tr3('Analyze weaknesses', 'Analyser les points faibles', 'حلّل نقاط الضعف')}</button>
-        <button className="button outline" disabled={busy} onClick={() => study('/recommendations/', setRecommendations, { regenerate: true })}>{tr3('Get recommendations', 'Obtenir des recommandations', 'احصل على توصيات')}</button>
+        <button className="button primary" disabled={!!pendingKinds['/study-plan/']} onClick={() => study('/study-plan/', setPlan, { regenerate: true })}><Target size={17} /> {tr3('Create study plan', 'Créer le plan d’étude', 'أنشئ خطة الدراسة')}</button>
+        <button className="button outline" disabled={!!pendingKinds['/weaknesses/']} onClick={() => study('/weaknesses/', setWeaknesses, { regenerate: true })}>{tr3('Analyze weaknesses', 'Analyser les points faibles', 'حلّل نقاط الضعف')}</button>
+        <button className="button outline" disabled={!!pendingKinds['/recommendations/']} onClick={() => study('/recommendations/', setRecommendations, { regenerate: true })}>{tr3('Get recommendations', 'Obtenir des recommandations', 'احصل على توصيات')}</button>
       </div> : <p className="muted top-gap">{tr3('Add a course to start planning your learning.', 'Ajoutez un cours pour commencer à planifier.', 'أضف مقرراً للبدء في التخطيط.')}</p>}
       {mode === 'exam_rescue' && courses.length > 0 && <div className="top-gap stack">
         <label htmlFor="exam-at">{tr3('Exam date and time', 'Date et heure de l’examen', 'تاريخ ووقت الامتحان')}</label>
@@ -2017,6 +2052,7 @@ export default function App() {
   const [query, setQuery] = useState('')
   const [searchResults, setSearchResults] = useState(null)
   const [busy, setBusy] = useState(false)
+  const busyCountRef = useRef(0)
   const [notice, setNotice] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
   const [isMobile, setIsMobile] = useState(false)
@@ -2139,7 +2175,7 @@ export default function App() {
     return () => { active = false; clearTimeout(timer) }
   }, [selectedCourse, currentStatus])
   const task = async (callback) => {
-    setNotice(''); setBusy(true)
+    setNotice(''); busyCountRef.current += 1; setBusy(true)
     let waited = 0
     try {
       for (;;) {
@@ -2158,7 +2194,7 @@ export default function App() {
         }
       }
     } catch (error) { setNotice(error.message); return null }
-    finally { setBusy(false) }
+    finally { busyCountRef.current = Math.max(0, busyCountRef.current - 1); setBusy(busyCountRef.current > 0) }
   }
   const navigate = (target, options = {}) => {
     setPlanModeIntent(options.planMode || 'regular')

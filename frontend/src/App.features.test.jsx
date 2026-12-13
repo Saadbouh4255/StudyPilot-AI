@@ -120,6 +120,25 @@ describe('Phase C-G UI integration', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('allows a different AI action while another is still running, without duplicating either', async () => {
+    let resolveWeaknesses
+    mockBackend({
+      '/weaknesses/': async () => new Promise((resolve) => { resolveWeaknesses = resolve }),
+      '/recommendations/': async () => ({ items: [{ title: 'Simultaneous recommendation', detail: 'Practice orbits.', source_quote: 'Gravity keeps planets in orbit.' }], cached: false }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Study plan' }))
+    fireEvent.click(screen.getByRole('button', { name: /Analyze weaknesses/ }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /Get recommendations/ })).not.toBeDisabled())
+    fireEvent.click(screen.getByRole('button', { name: /Get recommendations/ }))
+    expect(await screen.findByRole('heading', { name: 'Simultaneous recommendation' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Analyze weaknesses/ })).toBeDisabled()
+    resolveWeaknesses({ items: [{ title: 'Simultaneous weakness', detail: 'Review gravity.', source_quote: 'Gravity keeps planets in orbit.' }] })
+    expect(await screen.findByRole('heading', { name: 'Simultaneous weakness' })).toBeInTheDocument()
+    expect(api.mock.calls.filter(([path]) => path === '/weaknesses/')).toHaveLength(1)
+    expect(api.mock.calls.filter(([path]) => path === '/recommendations/')).toHaveLength(1)
+  })
+
   it('saves offline study pack from export center', async () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Export center' }))

@@ -160,6 +160,20 @@ def _support_tokens(text):
     return tokens
 
 
+def _best_supporting_passage(claim, passages):
+    """(ref, coverage, overlap) of the passage sharing most claim tokens."""
+    claim_tokens = _support_tokens(claim)
+    if not claim_tokens or not passages:
+        return None
+    best = None
+    for ref, text in passages.items():
+        overlap = len(claim_tokens & _support_tokens(text))
+        coverage = overlap / len(claim_tokens)
+        if best is None or coverage > best[1]:
+            best = (ref, coverage, overlap)
+    return best
+
+
 def _validate_item(item, fields, source, passages=None):
     if not isinstance(item, dict):
         raise GroqError("invalid_response", "AI returned incomplete course material.")
@@ -200,6 +214,18 @@ def _validate_item(item, fields, source, passages=None):
             if recovered is None:
                 raise GroqError("ungrounded_citation", "AI cited a passage that does not exist in the course.")
             item["source_quote"], item["source_refs"] = recovered
+            resolved_from_passages = True
+    if not resolved_from_passages and passages and not (
+            isinstance(item.get("source_quote"), str) and item["source_quote"].strip()):
+        # No citation at all: deterministically recover only when one passage
+        # clearly supports the claim (≥50% of claim tokens, at least three).
+        claim = " ".join(str(v) for k, v in item.items()
+                         if k not in ("source_quote", "source_refs", "source_ref", "sourceRefs")
+                         and isinstance(v, str))
+        best = _best_supporting_passage(claim, passages)
+        if best is not None and best[1] >= 0.5 and best[2] >= 3:
+            item["source_refs"] = [best[0]]
+            item["source_quote"] = passages[best[0]]
             resolved_from_passages = True
     for field in fields:
         if not isinstance(item.get(field), str) or not item[field].strip():
@@ -395,11 +421,30 @@ def _validate(result, kind, source, passages=None):
         else:
             _validate_item(result, ("answer", "source_quote"), source, passages)
     elif kind == "teach_back":
-        _validate_item(result, ("answer", "source_quote"), source, passages)
-        if not isinstance(result.get("feedback", ""), str):
-            raise GroqError("invalid_response", "AI returned invalid teach-back feedback.")
-        if not isinstance(result.get("follow_up_question", ""), str):
-            raise GroqError("invalid_response", "AI returned invalid teach-back follow-up question.")
+        # A complete evaluation requires feedback and a follow-up question.
+        for field in ("answer", "feedback", "follow_up_question"):
+            if not isinstance(result.get(field), str) or not result[field].strip():
+                raise GroqError("invalid_response", f"AI returned invalid teach-back {field}.")
+        has_citation = bool(
+            result.get("source_refs") or result.get("source_ref") or result.get("sourceRefs")
+            or (isinstance(result.get("source_quote"), str) and result["source_quote"].strip()))
+        if has_citation:
+            _validate_item(result, ("answer", "source_quote"), source, passages)
+            result.setdefault("basis", "course")
+        else:
+            # The model cited nothing (e.g. the topic is outside the course
+            # passages). Recover a clearly supporting passage if one exists;
+            # otherwise accept the evaluation as general knowledge with no
+            # fabricated citation, rather than discarding a complete stream.
+            claim = " ".join(str(result.get(f, "")) for f in ("answer", "feedback", "follow_up_question"))
+            best = _best_supporting_passage(claim, passages)
+            if best is not None and best[1] >= 0.5 and best[2] >= 3:
+                result["source_refs"] = [best[0]]
+                _validate_item(result, ("answer", "source_quote"), source, passages)
+                result["basis"] = "course"
+            else:
+                result["source_quote"] = ""
+                result["basis"] = "general"
     elif kind == "explanation":
         _validate_item(result, ("explanation", "source_quote"), source, passages)
     elif kind == "offline_study_pack":

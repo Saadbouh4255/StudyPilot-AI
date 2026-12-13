@@ -202,6 +202,43 @@ class FeatureApiTests(TestCase):
         self.assertEqual(mock_run.call_count, 2)
 
     @patch('studyai.views.run_task')
+    def test_duplicate_inflight_regeneration_waits_for_first_result(self, mock_run):
+        # A second identical POST (regenerate included) while the first
+        # generation is still in flight must reuse its result, not burn a
+        # second provider call.
+        from studyai import views
+        from studyai.premium import profile_for
+        from studyai.models import RecommendationCache
+
+        self.auth()
+        course = make_course(self.user)
+        language = profile_for(self.user).language
+        fingerprint = views._recommendations_fingerprint(
+            self.user, course, language, 'recommendations')
+        key = views._progress_flight_key(self.user, course, 'recommendations', language, fingerprint)
+        claimed, started_at = views._claim_progress_flight(key)
+        self.assertTrue(claimed)
+        self.assertFalse(views._claim_progress_flight(key)[0])
+        try:
+            RecommendationCache.objects.create(
+                user=self.user, course=course, kind='recommendations',
+                fingerprint=fingerprint, language=language,
+                items=[{'title': 'Review gravity', 'detail': 'Revisit orbits.'}])
+            res = self.client.post('/api/recommendations/', data=json.dumps({
+                'course_id': str(course.id), 'details': 'Progress 1/3',
+                'regenerate': True}), content_type='application/json')
+        finally:
+            views._release_progress_flight(key, started_at)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertTrue(res.json()['cached'])
+        self.assertTrue(res.json()['deduplicated'])
+        mock_run.assert_not_called()
+        # After release, a new claim succeeds again.
+        claimed_again, fresh_start = views._claim_progress_flight(key)
+        self.assertTrue(claimed_again)
+        views._release_progress_flight(key, fresh_start)
+
+    @patch('studyai.views.run_task')
     def test_weaknesses_use_compact_progress_context_not_full_course(self, mock_run):
         self.auth()
         _, _, attempt = self.make_attempt()

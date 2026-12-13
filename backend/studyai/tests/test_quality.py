@@ -70,6 +70,42 @@ class CitationRecoveryTests(TestCase):
         with self.assertRaises(GroqError):
             _validate_item(bad, ("title", "detail", "source_quote"), source, passages)
 
+    def test_teachback_without_any_citation_completes_as_general_when_topic_is_outside_course(self):
+        # Reproduces the exact failure: model returns complete JSON with
+        # empty source_refs and no source_quote (finish_reason=stop), because
+        # the explained topic is not in the course passages.
+        service = Mock()
+        service.chat.return_value = {
+            "answer": "Les attributs ne sont pas obligatoirement publics.",
+            "source_refs": [],
+            "feedback": "Vous avez correctement identifié le rôle de l'encapsulation, mais tous les attributs ne sont pas publics.",
+            "follow_up_question": "Comment indiquer qu'un attribut est destiné à être privé ?",
+        }
+        result = run_task("teach_back", SOURCE, "fr", details="L'encapsulation signifie que tout est public.", service=service)
+        self.assertEqual(result["source_quote"], "")
+        self.assertEqual(result["basis"], "general")
+        self.assertIn("privé", result["follow_up_question"])
+
+    def test_teachback_recovers_supporting_passage_when_model_cites_nothing(self):
+        service = Mock()
+        service.chat.return_value = {
+            "answer": "Gravity keeps planets in orbit.",
+            "feedback": "Gravity keeps planets in orbit correctly.",
+            "follow_up_question": "What attracts mass across distance?",
+        }
+        result = run_task("teach_back", SOURCE, "en", details="Gravity keeps planets in orbit.", service=service)
+        self.assertEqual(result["source_quote"], SOURCE)
+        self.assertEqual(result["basis"], "course")
+
+    def test_teachback_missing_follow_up_is_rejected(self):
+        service = Mock()
+        service.chat.return_value = {
+            "answer": "Gravity keeps planets in orbit.",
+            "source_refs": ["S1"], "feedback": "Correct.",
+        }
+        with self.assertRaises(GroqError):
+            run_task("teach_back", SOURCE, "en", details="Gravity.", service=service)
+
     def test_run_task_weaknesses_recovers_citation_to_split_passage(self):
         from studyai.workflows import _passage_index
 

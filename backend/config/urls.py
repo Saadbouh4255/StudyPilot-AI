@@ -40,6 +40,7 @@ urlpatterns = [
     path("api/mistake-diagnosis/", views.mistake_diagnosis),
     path("api/mistake-detective/", views.mistake_detective),
     path("api/teach-back/", views.teach_back),
+    path("api/teach-back/latest/", views.teach_back_latest),
     path("api/exam-rescue/", views.exam_rescue),
     path("api/offline-study-pack/", views.offline_study_pack),
     path("api/offline/sync/", views.offline_sync),

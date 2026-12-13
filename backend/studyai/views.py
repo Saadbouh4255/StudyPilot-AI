@@ -7,6 +7,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 import uuid
 
 from django.http import JsonResponse
@@ -248,6 +250,67 @@ def _recommendations_fingerprint(user, course, language, kind="recommendations")
         json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
 
+# --- In-flight deduplication for progress generations ---------------------
+# A progress POST (weaknesses/recommendations/study_plan) runs synchronously
+# for tens of seconds, and with ``regenerate: true`` it deliberately bypasses
+# the cache. Without deduplication, a duplicate submission (double-click,
+# returning to the page while the first request is still running, refresh,
+# second tab) would burn a second provider call for identical inputs. The
+# first caller claims the flight below; later identical callers wait for the
+# freshly written cache row instead of generating again.
+_PROGRESS_INFLIGHT = {}
+_PROGRESS_INFLIGHT_GUARD = threading.Lock()
+_PROGRESS_INFLIGHT_TTL_SECONDS = 300
+_PROGRESS_WAIT_SECONDS = 180
+
+
+def _progress_flight_key(user, course, kind, language, fingerprint):
+    return (str(user.id), str(course.id), kind, language or "", fingerprint)
+
+
+def _claim_progress_flight(key):
+    """Claim a generation flight. Returns (claimed, started_at)."""
+    now = timezone.now()
+    with _PROGRESS_INFLIGHT_GUARD:
+        entry = _PROGRESS_INFLIGHT.get(key)
+        if entry is not None and (now - entry).total_seconds() < _PROGRESS_INFLIGHT_TTL_SECONDS:
+            return False, entry
+        _PROGRESS_INFLIGHT[key] = now
+        return True, now
+
+
+def _release_progress_flight(key, started_at):
+    with _PROGRESS_INFLIGHT_GUARD:
+        if _PROGRESS_INFLIGHT.get(key) == started_at:
+            _PROGRESS_INFLIGHT.pop(key, None)
+
+
+def _flight_still_active(key, started_at):
+    with _PROGRESS_INFLIGHT_GUARD:
+        entry = _PROGRESS_INFLIGHT.get(key)
+    if entry is None or entry != started_at:
+        return False
+    return (timezone.now() - entry).total_seconds() < _PROGRESS_INFLIGHT_TTL_SECONDS
+
+
+def _wait_for_progress_flight(key, started_at, user, course, kind, fingerprint):
+    """Poll for the cache row written by the owning generation.
+
+    Returns the fresh cache row, or None when the flight ended without one
+    (owner failed / timed out) so the caller can generate itself.
+    """
+    deadline = time.monotonic() + _PROGRESS_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        cached = RecommendationCache.objects.filter(
+            user=user, course=course, kind=kind, fingerprint=fingerprint).first()
+        if cached is not None and cached.updated_at >= started_at:
+            return cached
+        if not _flight_still_active(key, started_at):
+            return None
+        time.sleep(0.5)
+    return None
+
+
 def _compact_progress_context(user, course):
     """Relevant mistakes, mastery and saved analysis only — never the full course."""
     from .learning import weak_concept_titles
@@ -300,6 +363,8 @@ def _compact_progress_context(user, course):
 def _execute(request, kind, course_text=None, course_title=None, force_async=False):
     if request.content_type != "application/json" and course_text is None:
         return _error("invalid_input", "Send a JSON body.", 400)
+    progress_flight_key = None
+    progress_flight_start = None
     try:
         data = json.loads(request.body) if course_text is None else {
             "language": request.POST.get("language", profile_for(request.user).language)
@@ -384,6 +449,26 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
                         "generated_at": cached.updated_at.isoformat(),
                         "course_id": str(course.id), "language": language, "kind": kind,
                     })
+            # Deduplicate identical in-flight generations (also for
+            # regenerate, which skips the cache hit above): wait for the
+            # owning request's fresh cache row instead of a second
+            # provider call.
+            flight_key = _progress_flight_key(
+                request.user, course, kind, language, recommendation_fingerprint)
+            claimed, flight_start = _claim_progress_flight(flight_key)
+            if not claimed:
+                deduped = _wait_for_progress_flight(
+                    flight_key, flight_start, request.user, course, kind,
+                    recommendation_fingerprint)
+                if deduped is not None:
+                    return JsonResponse({
+                        "items": deduped.items, "cached": True, "deduplicated": True,
+                        "generated_at": deduped.updated_at.isoformat(),
+                        "course_id": str(course.id), "language": language, "kind": kind,
+                    })
+                claimed, flight_start = _claim_progress_flight(flight_key)
+            if claimed:
+                progress_flight_key, progress_flight_start = flight_key, flight_start
         if kind == "quiz":
             # Never duplicate an active generation for the same course: the
             # quiz tab auto-generates on mount, so re-entering it while a job
@@ -592,6 +677,9 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
                 RecommendationCache.objects.update_or_create(
                     user=request.user, course=course, kind=kind, fingerprint=recommendation_fingerprint,
                     defaults={"items": result.get("items", []), "language": language})
+            if progress_flight_key is not None:
+                _release_progress_flight(progress_flight_key, progress_flight_start)
+                progress_flight_key = None
         elif kind == "tutor":
             TutorMessage.objects.create(course=course, user=request.user, question=details,
                                         answer=result["answer"], source_quote=result["source_quote"])
@@ -611,15 +699,20 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
             TeachBackTurn.objects.create(session=session, turn_number=turn_number, role="student", content=details, source_quotes=[])
             TeachBackTurn.objects.create(session=session, turn_number=turn_number, role="ai", content=result.get("answer", ""), source_quotes=[result.get("source_quote", "")] if result.get("source_quote") else [])
             session.turn_count = session.turn_records.filter(role="student").count()
-            session.evaluation = {"feedback": result.get("feedback", ""), "follow_up_question": result.get("follow_up_question", ""), "provisional": True}
+            evaluation = {"feedback": result.get("feedback", ""), "follow_up_question": result.get("follow_up_question", ""), "provisional": True}
+            session.evaluation = json.dumps(evaluation, ensure_ascii=False)
             session.save(update_fields=["turn_count", "evaluation", "updated_at"] if hasattr(session, "updated_at") else ["turn_count", "evaluation"])
             result["session_id"] = str(session.id)
             result["turn_count"] = session.turn_count
-            result["evaluation"] = session.evaluation
+            result["evaluation"] = evaluation
         return JsonResponse(result)
     except (ValueError, TypeError, UnicodeDecodeError) as exc:
+        if progress_flight_key is not None:
+            _release_progress_flight(progress_flight_key, progress_flight_start)
         return _error("invalid_input", str(exc), 400)
     except GroqError as exc:
+        if progress_flight_key is not None:
+            _release_progress_flight(progress_flight_key, progress_flight_start)
         response = JsonResponse({"error": {
             "code": exc.code, "message": str(exc),
             **({"retry_after": exc.retry_after} if exc.retry_after is not None else {}),
@@ -998,6 +1091,50 @@ def exam_rescue(request):
     if request.content_type == "application/json":
         return _execute(request, "exam_rescue")
     return _error("invalid_input", "Send a JSON body.", 400)
+
+
+def _teachback_evaluation(raw):
+    """Decode stored evaluation text (JSON going forward, legacy repr before)."""
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
+        except (TypeError, ValueError):
+            pass
+        try:
+            import ast
+
+            parsed = ast.literal_eval(raw)
+            return parsed if isinstance(parsed, dict) else {}
+        except (ValueError, TypeError, SyntaxError):
+            return {}
+    return {}
+
+
+@require_GET
+@authenticated
+def teach_back_latest(request):
+    """Latest Teach Back session for a course, so returning to the tutor
+    panel restores the last evaluation even after navigation or refresh."""
+    try:
+        course = owned_course(request.user, uuid.UUID(request.GET.get("course_id", "")))
+    except (ValueError, TypeError, AttributeError):
+        course = None
+    if course is None:
+        return _error("invalid_input", "Provide a valid course_id from course analysis.", 400)
+    session = TeachBackSession.objects.filter(user=request.user, course=course).order_by("-created_at").first()
+    if session is None:
+        return JsonResponse({"session_id": None, "turns": [], "evaluation": {}, "turn_count": 0})
+    return JsonResponse({
+        "session_id": str(session.id), "turn_count": session.turn_count,
+        "evaluation": _teachback_evaluation(session.evaluation),
+        "turns": [
+            {"turn_number": t.turn_number, "role": t.role, "content": t.content}
+            for t in session.turn_records.order_by("turn_number", "created_at")
+        ],
+    })
 
 
 @require_POST
@@ -1742,23 +1879,34 @@ def tutor_stream(request):
                     passages, web_results, language, details=details, history=history,
                     service=get_service("tutor"), shared_context=shared,
                 )
+            client_gone = False
             while True:
                 try:
                     delta = next(stream)
                 except StopIteration as done:
                     validated = done.value
                     break
-                yield f"data: {json.dumps({'type': 'delta', 'text': delta}, ensure_ascii=False)}\n\n"
+                if client_gone:
+                    continue
+                try:
+                    yield f"data: {json.dumps({'type': 'delta', 'text': delta}, ensure_ascii=False)}\n\n"
+                except GeneratorExit:
+                    # Browser closed/refreshed mid-stream: keep consuming the
+                    # provider stream (without yielding again) so the
+                    # validated result below is still persisted exactly once.
+                    client_gone = True
         except GroqError as exc:
-            yield ("data: " + json.dumps({
-                "type": "error", "code": exc.code, "message": str(exc),
-                "retry_after": exc.retry_after,
-            }, ensure_ascii=False) + "\n\n")
+            if not client_gone:
+                yield ("data: " + json.dumps({
+                    "type": "error", "code": exc.code, "message": str(exc),
+                    "retry_after": exc.retry_after,
+                }, ensure_ascii=False) + "\n\n")
             return
         except (ValueError, TypeError) as exc:
-            yield ("data: " + json.dumps({
-                "type": "error", "code": "invalid_input", "message": str(exc),
-            }, ensure_ascii=False) + "\n\n")
+            if not client_gone:
+                yield ("data: " + json.dumps({
+                    "type": "error", "code": "invalid_input", "message": str(exc),
+                }, ensure_ascii=False) + "\n\n")
             return
         if mode == "teach_back":
             session = None
@@ -1777,7 +1925,8 @@ def tutor_stream(request):
                 session=session, turn_number=turn_number, role="ai", content=validated.get("answer", ""),
                 source_quotes=[validated.get("source_quote", "")] if validated.get("source_quote") else [])
             session.turn_count = session.turn_records.filter(role="student").count()
-            session.evaluation = {"feedback": validated.get("feedback", ""), "follow_up_question": validated.get("follow_up_question", ""), "provisional": True}
+            evaluation = {"feedback": validated.get("feedback", ""), "follow_up_question": validated.get("follow_up_question", ""), "provisional": True}
+            session.evaluation = json.dumps(evaluation, ensure_ascii=False)
             session.save(update_fields=["turn_count", "evaluation"])
             sources = []
             if validated.get("source_quote"):
@@ -1793,14 +1942,17 @@ def tutor_stream(request):
                 "feedback": validated.get("feedback", ""),
                 "follow_up_question": validated.get("follow_up_question", ""),
                 "session_id": str(session.id), "turn_count": session.turn_count,
-                "evaluation": session.evaluation, "sources": sources,
-                "web_sources": [], "basis": "course", "web_search": web_status,
+                "evaluation": evaluation, "sources": sources,
+                "web_sources": [], "basis": validated.get("basis") or ("course" if sources else "general"),
+                "web_search": web_status,
             }
-            yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+            if not client_gone:
+                yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
             return
         _persist_global_tutor_message(request.user, details, validated)
         payload = {"type": "done", **_tutor_done_payload(validated, web_status)}
-        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        if not client_gone:
+            yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
     response = StreamingHttpResponse(events(), content_type="text/event-stream")
     response["Cache-Control"] = "no-cache"

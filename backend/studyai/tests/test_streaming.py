@@ -241,6 +241,102 @@ class TutorStreamTests(TestCase):
         from studyai.models import TeachBackSession
         self.assertEqual(TeachBackSession.objects.count(), 1)
 
+    def test_teachback_stream_with_empty_refs_completes_and_persists_as_general(self):
+        from unittest.mock import patch
+
+        class GeneralTeachService:
+            def chat_stream(self, system, prompt, context=None, structured=True):
+                yield json.dumps({
+                    "answer": "Les attributs ne sont pas obligatoirement publics.",
+                    "source_refs": [], "feedback": "Le point principal est ailleurs.",
+                    "follow_up_question": "Comment marquer un attribut privé ?",
+                })
+
+        with patch("studyai.views.get_service", return_value=GeneralTeachService()):
+            response = self.client.post(
+                "/api/tutor/stream/",
+                data=json.dumps({
+                    "mode": "teach_back", "course_id": str(self.course.id),
+                    "details": "Tout est public en Python.",
+                }),
+                content_type="application/json")
+            self.assertEqual(response.status_code, 200)
+            body = b"".join(response.streaming_content).decode()
+        events = [json.loads(line[5:]) for line in body.splitlines() if line.startswith("data:")]
+        done = events[-1]
+        self.assertEqual(done["type"], "done")
+        self.assertEqual(done["basis"], "general")
+        self.assertEqual(done["sources"], [])
+        self.assertIn("marquer un attribut privé", done["follow_up_question"])
+        from studyai.models import TeachBackSession
+        session = TeachBackSession.objects.get()
+        self.assertEqual(session.turn_records.count(), 2)
+        self.assertEqual(session.turn_count, 1)
+
+    def test_teachback_stream_persists_even_if_client_disconnects_mid_stream(self):
+        from unittest.mock import patch
+
+        class DisconnectTeachService:
+            def chat_stream(self, system, prompt, context=None, structured=True):
+                yield json.dumps({
+                    "answer": "Les attributs ne sont pas obligatoirement publics.",
+                    "source_refs": [], "feedback": "Le point principal est ailleurs.",
+                    "follow_up_question": "Comment marquer un attribut privé ?",
+                })
+
+        with patch("studyai.views.get_service", return_value=DisconnectTeachService()):
+            response = self.client.post(
+                "/api/tutor/stream/",
+                data=json.dumps({
+                    "mode": "teach_back", "course_id": str(self.course.id),
+                    "details": "Tout est public en Python.",
+                }),
+                content_type="application/json")
+            self.assertEqual(response.status_code, 200)
+            iterator = iter(response.streaming_content)
+            first = next(iterator)
+            self.assertIn(b"delta", first)
+            close = getattr(iterator, "close", None)
+            if close is not None:
+                close()
+            del iterator
+            del response
+            import gc
+
+            gc.collect()
+        from studyai.models import TeachBackSession
+        session = TeachBackSession.objects.get()
+        self.assertEqual(session.turn_records.count(), 2)
+        self.assertEqual(session.turn_count, 1)
+
+    def test_teachback_latest_endpoint_returns_persisted_session(self):
+        from unittest.mock import patch
+
+        class GeneralTeachService:
+            def chat_stream(self, system, prompt, context=None, structured=True):
+                yield json.dumps({
+                    "answer": "Les attributs ne sont pas obligatoirement publics.",
+                    "source_refs": [], "feedback": "Le point principal est ailleurs.",
+                    "follow_up_question": "Comment marquer un attribut privé ?",
+                })
+
+        with patch("studyai.views.get_service", return_value=GeneralTeachService()):
+            response = self.client.post(
+                "/api/tutor/stream/",
+                data=json.dumps({
+                    "mode": "teach_back", "course_id": str(self.course.id),
+                    "details": "Tout est public en Python.",
+                }),
+                content_type="application/json")
+            b"".join(response.streaming_content)
+        latest = self.client.get("/api/teach-back/latest/", {"course_id": str(self.course.id)})
+        self.assertEqual(latest.status_code, 200)
+        data = latest.json()
+        self.assertTrue(data["session_id"])
+        self.assertEqual(data["turn_count"], 1)
+        self.assertEqual([t["role"] for t in data["turns"]], ["student", "ai"])
+        self.assertIn("marquer un attribut privé", data["evaluation"]["follow_up_question"])
+
     def test_tutor_stream_endpoint_requires_ready_owned_course(self):
         other = Course.objects.create(
             owner=User.objects.create_user(username="bob", password="pass12345"),
