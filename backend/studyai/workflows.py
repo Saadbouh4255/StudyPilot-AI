@@ -405,14 +405,26 @@ def _validate(result, kind, source, passages=None):
         questions = result.get("questions")
         if not isinstance(questions, list) or not questions:
             raise GroqError("invalid_response", "AI returned an incomplete quiz.")
+        # Tolerant per-item validation: one flawed question (ungrounded
+        # citation, duplicate/empty options, bad index) must not discard
+        # the whole batch — the fill loop regenerates only the missing
+        # count. Only a batch with zero valid questions fails validation.
+        valid_questions = []
         for item in questions:
-            _validate_item(item, ("question", "explanation", "source_quote"), source, passages)
-            options = item.get("options")
-            if (not isinstance(options, list) or len(options) != 4
-                    or any(not isinstance(o, str) or not o.strip() for o in options)
-                    or len(set(options)) != 4 or type(item.get("correct_index")) is not int
-                    or item["correct_index"] not in range(4)):
-                raise GroqError("invalid_response", "AI returned an incomplete quiz.")
+            try:
+                _validate_item(item, ("question", "explanation", "source_quote"), source, passages)
+                options = item.get("options")
+                if (not isinstance(options, list) or len(options) != 4
+                        or any(not isinstance(o, str) or not o.strip() for o in options)
+                        or len(set(options)) != 4 or type(item.get("correct_index")) is not int
+                        or item["correct_index"] not in range(4)):
+                    raise GroqError("invalid_response", "AI returned an incomplete quiz.")
+            except GroqError:
+                continue
+            valid_questions.append(item)
+        if not valid_questions:
+            raise GroqError("invalid_response", "AI returned an incomplete quiz.")
+        result["questions"] = valid_questions
     elif kind == "tutor":
         # Greetings/small talk need no course citation: allow an empty
         # source_quote only for short greeting-like answers.
@@ -600,10 +612,12 @@ MAX_QUESTIONS = 50
 def dynamic_quiz_batch_size(remaining, max_completion_tokens=None, context_chars=0):
     """Choose a batch size from model output capacity and context size.
 
-    Output budget uses ~55% of the model's max completion tokens at ~240
-    tokens/question; larger contexts favor larger batches (cap 10) because
-    bigger batches amortize the repeated course-context tokens — the scarce
-    resource under Groq's token-per-minute limit.
+    Measured live: one giant request for a whole course exceeds the
+    per-minute token bucket (input estimate alone >8k) and degrades into
+    multi-minute deferral chains across the model fallback chain. Batches
+    of 10 (6 for small contexts) fit the bucket, amortize context, and —
+    with tolerant per-item validation — one bad question no longer wastes
+    the batch. Output budget uses ~55% of max completion at ~240/question.
     """
     if remaining <= 0:
         return 0
@@ -706,7 +720,7 @@ def _run_quiz_batched(kind, course_text, language, details, history, client, sys
                 # The prompt and validator must use the SAME passage index.
                 prompt = _user_prompt(course_text, details, shared_context, passages=passages)
                 try:
-                    extra = {"max_tokens": min(3600, 400 + ask * 260)} if isinstance(client, GroqService) else {}
+                    extra = {"max_tokens": min(16384, 600 + ask * 320)} if isinstance(client, GroqService) else {}
                     result = client.chat(system, prompt, context=history, structured=True, **extra)
                     validated = _validate(result, kind, course_text, passages)
                 except GroqError as exc:
@@ -790,7 +804,7 @@ def run_smart_plan(course_text, language="en", *, service=None, known_titles=Non
     if titles:
         prompt += "KNOWN TOPICS ALREADY EXTRACTED FROM THIS COURSE:\n" + ", ".join(titles) + "\n"
     client = service or get_service("quiz")
-    result = client.chat(system, prompt, structured=True)
+    result = client.chat(system, prompt, structured=True, max_tokens=900)
     if not isinstance(result, dict):
         raise GroqError("invalid_response", "AI returned an invalid quiz plan.")
     raw_count = result.get("question_count")

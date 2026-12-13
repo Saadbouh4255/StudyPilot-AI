@@ -181,9 +181,16 @@ def _smart_plan(course, course_text, language):
     count when the planner returns nothing usable. Quota errors propagate
     so the caller surfaces the accurate retry time."""
     titles = _known_topic_titles(course)
+    # The planner only chooses a count and topics: the saved analysis
+    # summary plus a 4,000-char sample carry the same signal as the full
+    # 10,000-char context for a fraction of the input tokens (the full
+    # text is sent again by the generation batches themselves).
+    analysis = course.analysis if isinstance(getattr(course, "analysis", None), dict) else {}
+    compact_parts = [str(analysis.get("summary") or "").strip(), (course_text or "")[:4000]]
+    compact_text = "\n".join(p for p in compact_parts if p.strip()) or course_text
     try:
         plan = run_smart_plan(
-            course_text, language, service=get_service("quiz", priority=0), known_titles=titles,
+            compact_text, language, service=get_service("quiz", priority=0), known_titles=titles,
         )
         count = plan["question_count"]
         topics = plan.get("topics") or titles
@@ -2028,6 +2035,42 @@ def quiz_job_cancel(request, job_id):
         job.generated_count = len(job.questions or [])
         job.save(update_fields=["status", "error", "generated_count", "updated_at"])
     return JsonResponse(_job_payload(job))
+
+
+@require_POST
+@authenticated
+def quiz_job_finalize(request, job_id):
+    """Finalize a generation with the questions validated so far.
+
+    Used when the student starts a manual quiz with the available
+    questions, or when a Smart Quiz reaches its 60-second window: the
+    saved questions become the quiz and remaining generation stops
+    (the worker observes status=ready and exits without regenerating).
+    Idempotent: finalizing an already-ready job returns the same quiz.
+    """
+    job = QuizGenerationJob.objects.filter(id=job_id).filter(Q_owner_or_course_owner(request.user)).first()
+    if job is None:
+        return _error("not_found", "Quiz generation job not found.", 404)
+    if job.status == "ready" and job.quiz_id:
+        return JsonResponse(_job_payload(job))
+    saved = [q for q in (job.questions or []) if isinstance(q, dict) and q.get("question")]
+    if not saved:
+        return _error("no_questions_ready", "No validated questions are available yet.", 409)
+    with transaction.atomic():
+        locked = QuizGenerationJob.objects.select_for_update().get(pk=job.pk)
+        if locked.quiz_id:
+            return JsonResponse(_job_payload(locked))
+        questions = [q for q in (locked.questions or []) if isinstance(q, dict) and q.get("question")]
+        if not questions:
+            return _error("no_questions_ready", "No validated questions are available yet.", 409)
+        quiz = Quiz.objects.create(course=locked.course, questions=questions)
+        locked.quiz = quiz
+        locked.status = "ready"
+        locked.generated_count = len(questions)
+        locked.error = ""
+        locked.save(update_fields=["quiz", "status", "generated_count", "error", "updated_at"])
+        payload = _job_payload(locked)
+    return JsonResponse(payload)
 
 
 @require_POST

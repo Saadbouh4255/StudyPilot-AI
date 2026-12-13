@@ -45,6 +45,9 @@ const STR = {
     needsAttention: 'Needs a little attention',
     quizPreparing: 'Preparing your questions in the background…',
     quizWaiting: 'This can take a little while for large quizzes. You can keep studying in other sections meanwhile.',
+    quizQuotaWait: 'The study service is busy right now — generation resumes automatically in about {seconds} seconds. Your saved questions are kept.',
+    quizStartWith: 'Start with {count} questions', quizKeepWaiting: 'Continue waiting',
+    quizNoQuestionsYet: 'No questions are ready yet. You can keep waiting \u2014 generation continues in the background, or cancel and try again later.',
     quizFailed: "We couldn't finish preparing those questions. Your saved progress is kept — you can resume below.",
     quizCount: 'Number of questions', difficulty: 'Difficulty', coverage: 'Coverage',
     entireCourse: 'Entire course', specificConcepts: 'Specific concepts', weakPoints: 'My weak points',
@@ -103,6 +106,9 @@ const STR = {
     needsAttention: 'Demande un peu d\u2019attention',
     quizPreparing: 'Préparation de vos questions en arrière-plan…',
     quizWaiting: 'Cela peut prendre un moment pour les grands quiz. Vous pouvez continuer à étudier dans d\u2019autres sections.',
+    quizQuotaWait: 'Le service d’étude est occupé — la génération reprend automatiquement dans environ {seconds} secondes. Vos questions enregistrées sont conservées.',
+    quizStartWith: 'Commencer avec {count} questions', quizKeepWaiting: 'Continuer à attendre',
+    quizNoQuestionsYet: 'Aucune question n’est pas encore prête. Vous pouvez continuer à attendre \u2014 la génération se poursuit en arrière-plan, ou annulez et réessayez plus tard.',
     quizFailed: "Nous n'avons pas pu terminer la préparation de ces questions. Votre progression est conservée — vous pouvez reprendre ci-dessous.",
     quizCount: 'Nombre de questions', difficulty: 'Difficulté', coverage: 'Couverture',
     entireCourse: 'Cours entier', specificConcepts: 'Concepts spécifiques', weakPoints: 'Mes points faibles',
@@ -161,6 +167,9 @@ const STR = {
     needsAttention: 'يحتاج إلى انتباه بسيط',
     quizPreparing: 'جارٍ تجهيز أسئلتك في الخلفية…',
     quizWaiting: 'قد يستغرق ذلك وقتاً قصيراً للاختبارات الكبيرة. يمكنك مواصلة الدراسة في أقسام أخرى.',
+    quizQuotaWait: 'خدمة الدراسة مشغولة الآن — يستأنف الإنشاء تلقائياً بعد حوالي {seconds} ثانية. أسئلتك المحفوظة محفوظة.',
+    quizStartWith: 'ابدأ بـ {count} أسئلة', quizKeepWaiting: 'مواصلة الانتظار',
+    quizNoQuestionsYet: 'لا أسئلة جاهزة بعد. يمكنك مواصلة الانتظار \u2014 يستمر الإنشاء في الخلفية، أو ألغِ وحاول لاحقاً.',
     quizFailed: 'تعذر إكمال تجهيز الأسئلة. تقدمك محفوظ — يمكنك المتابعة أدناه.',
     quizCount: 'عدد الأسئلة', difficulty: 'الصعوبة', coverage: 'التغطية',
     entireCourse: 'المقرر كاملاً', specificConcepts: 'مفاهيم محددة', weakPoints: 'نقاط ضعفي',
@@ -870,6 +879,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
   const [coverage, setCoverage] = useState('entire_course')
   const [selectedConcepts, setSelectedConcepts] = useState([])
   const [jobProgress, setJobProgress] = useState(null)
+  const quizChoiceRef = useRef(null)
   const [offlineSaved, setOfflineSaved] = useState(false)
   const [resumableJob, setResumableJob] = useState(null)
   const conceptTitles = [...new Set([
@@ -891,22 +901,76 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
   const applyGenerated = async (data) => {
     if (data) { setGenerated(data); setQuizId(data.quiz_id); setResult(null); setAnswers({}); setMistakes({}); await refresh() }
   }
-  const pollJob = async (jobId, total) => {
+  const finalizeQuizJob = async (jobId) => {
+    try {
+      const fin = await api(`/quiz/generate/${jobId}/finalize/`, { method: 'POST', body: {} })
+      setJobProgress(null); setResumableJob(null)
+      return fin
+    } catch { return null }
+  }
+  const pollJob = async (jobId, total, isSmart = false) => {
+    // 60-second initial-wait rule: Smart finalizes automatically with the
+    // validated questions available; Manual asks the student to start
+    // with what is ready or keep waiting (generation resumes from saved
+    // questions, never regenerating them).
+    const startedAt = Date.now()
+    let waitingChosen = false
+    const deadlinePassed = () => Date.now() - startedAt >= 60000
     for (let attempt = 0; attempt < 900; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 2000))
       let status
       try { status = await api(`/quiz/generate/${jobId}/status/`) } catch { continue }
+      const generated = status.generated_count || 0
+      const totalCount = status.requested_count || total
+      const smart = isSmart || !!status.smart
       setJobProgress({
-        jobId, generated: status.generated_count || 0, total: status.requested_count || total,
+        jobId, generated, total: totalCount, isSmart: smart,
         status: status.status, error: status.error || null,
         nextAttemptIn: status.next_attempt_in || 0, cancellable: !!status.cancellable,
       })
       if (status.status === 'ready') { setJobProgress(null); setResumableJob(null); return status }
       if (status.status === 'failed' || status.status === 'cancelled') {
         setJobProgress(null)
-        if (status.resumable) setResumableJob({ id: jobId, generated: status.generated_count || 0, total: status.requested_count || total })
+        if (status.resumable) setResumableJob({ id: jobId, generated, total: totalCount, smart })
         if (status.status === 'failed') notify(s.quizFailed)
         return null
+      }
+      if (smart && deadlinePassed() && generated >= 1) {
+        const fin = await finalizeQuizJob(jobId)
+        if (fin) return fin
+        // Finalize failed transiently: keep polling and retry next tick.
+      }
+      const needsChoice = deadlinePassed() && generated < totalCount && !waitingChosen
+        && (!smart || generated === 0)
+      if (needsChoice) {
+        quizChoiceRef.current = null
+        setJobProgress((prev) => (prev ? { ...prev, showChoice: true } : prev))
+        let decided = null
+        while (decided === null) {
+          await new Promise((resolve) => setTimeout(resolve, 2000))
+          if (quizChoiceRef.current) { decided = quizChoiceRef.current; break }
+          try {
+            const again = await api(`/quiz/generate/${jobId}/status/`)
+            if (again.status === 'ready') { setJobProgress(null); setResumableJob(null); return again }
+            if (again.status === 'failed' || again.status === 'cancelled') {
+              setJobProgress(null)
+              if (again.resumable) setResumableJob({ id: jobId, generated: again.generated_count || 0, total: again.requested_count || totalCount, smart: !!again.smart || smart })
+              if (again.status === 'failed') notify(s.quizFailed)
+              return null
+            }
+            setJobProgress({
+              jobId, generated: again.generated_count || 0, total: again.requested_count || totalCount,
+              isSmart: smart, status: again.status, error: again.error || null,
+              nextAttemptIn: again.next_attempt_in || 0, cancellable: !!again.cancellable, showChoice: true,
+            })
+          } catch {}
+        }
+        setJobProgress((prev) => (prev ? { ...prev, showChoice: false } : prev))
+        if (decided === 'start') {
+          const fin = await finalizeQuizJob(jobId)
+          if (fin) return fin
+        }
+        waitingChosen = true
       }
     }
     setJobProgress(null); notify('Quiz generation is taking longer than expected — check back shortly.')
@@ -921,8 +985,8 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
     const resumed = await run(`/quiz/generate/${resumableJob.id}/resume/`, {})
     if (resumed?.job_id) {
       setResumableJob(null)
-      setJobProgress({ jobId: resumed.job_id, generated: resumed.generated_count || 0, total: resumed.requested_count || resumableJob.total, status: resumed.status, cancellable: true })
-      const ready = await pollJob(resumed.job_id, resumed.requested_count || resumableJob.total)
+      setJobProgress({ jobId: resumed.job_id, generated: resumed.generated_count || 0, total: resumed.requested_count || resumableJob.total, status: resumed.status, cancellable: true, isSmart: !!resumableJob.smart })
+      const ready = await pollJob(resumed.job_id, resumed.requested_count || resumableJob.total, !!resumableJob.smart)
       if (ready) await applyGenerated(ready)
     }
   }
@@ -937,8 +1001,8 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
         })
     if (data?.job_id) {
       setResumableJob(null)
-      setJobProgress({ jobId: data.job_id, generated: data.generated_count || 0, total: data.requested_count || requestedCount, status: data.status || 'queued', cancellable: true })
-      const ready = await pollJob(data.job_id, requestedCount)
+      setJobProgress({ jobId: data.job_id, generated: data.generated_count || 0, total: data.requested_count || requestedCount, status: data.status || 'queued', cancellable: true, isSmart: quizMode === 'smart' })
+      const ready = await pollJob(data.job_id, requestedCount, quizMode === 'smart')
       if (ready) await applyGenerated(ready)
       return
     }
@@ -1018,13 +1082,24 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
       </>}
     {jobProgress && <div className="field" aria-live="polite">
       <span>{s.quizPreparing} <AiDots /></span>
-      <span>{jobProgress.generated} of {jobProgress.total} ready. {s.quizWaiting}</span>
-      <span className="rail-bar quiz-progress-bar" role="progressbar" aria-label="Quiz generation progress" aria-valuemin={0} aria-valuemax={jobProgress.total} aria-valuenow={jobProgress.generated}>
-        <span style={{ width: `${jobProgress.total ? Math.round((jobProgress.generated / jobProgress.total) * 100) : 0}%` }} /></span>
+      {jobProgress.isSmart ? <>
+        {jobProgress.nextAttemptIn > 0 && <span>{(s.quizQuotaWait || '').replace('{seconds}', jobProgress.nextAttemptIn)}</span>}
+        {jobProgress.showChoice && jobProgress.generated === 0 && <span>{s.quizNoQuestionsYet}</span>}
+      </> : <>
+        <span>{jobProgress.generated} of {jobProgress.total} ready. {s.quizWaiting}</span>
+        {jobProgress.nextAttemptIn > 0 && <span>{(s.quizQuotaWait || '').replace('{seconds}', jobProgress.nextAttemptIn)}</span>}
+        <span className="rail-bar quiz-progress-bar" role="progressbar" aria-label="Quiz generation progress" aria-valuemin={0} aria-valuemax={jobProgress.total} aria-valuenow={jobProgress.generated}>
+          <span style={{ width: `${jobProgress.total ? Math.round((jobProgress.generated / jobProgress.total) * 100) : 0}%` }} /></span>
+        {jobProgress.showChoice && jobProgress.generated === 0 && <span>{s.quizNoQuestionsYet}</span>}
+      </>}
+      {jobProgress.showChoice && <span className="quiz-choice">
+        {jobProgress.generated > 0 && <button className="button primary small" type="button" onClick={() => { quizChoiceRef.current = 'start' }}>{(s.quizStartWith || '').replace('{count}', jobProgress.generated)}</button>}
+        <button className="button outline small" type="button" onClick={() => { quizChoiceRef.current = 'wait' }}>{s.quizKeepWaiting}</button>
+      </span>}
       {jobProgress.cancellable && <button type="button" className="button outline small" onClick={cancelJob}>{s.cancelGeneration}</button>}
     </div>}
     {resumableJob && !jobProgress && <div className="field">
-      <span>{s.resumeSaved} ({resumableJob.generated} of {resumableJob.total})</span>
+      <span>{s.resumeSaved}{resumableJob.smart ? '' : ` (${resumableJob.generated} of ${resumableJob.total})`}</span>
       <button type="button" className="button primary small" onClick={resumeJob} disabled={busy}>{s.resumeGeneration}</button>
     </div>}
     <button className="button outline" type="button" onClick={generate} disabled={busy || !!jobProgress}><Plus size={17} /> {s.generateQuiz}</button>

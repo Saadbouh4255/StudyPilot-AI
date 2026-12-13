@@ -259,12 +259,25 @@ def process_course(course, *, service=None):
     award(course.owner, f"course:{course.id}", 20)
 
 
+# Fixed per-request overhead (system prompt + batch instruction + already-
+# generated list) in characters, counted by the scheduler gate estimate.
+QUIZ_FIXED_OVERHEAD_CHARS = 2600
+
+
 def _quiz_est_tokens(context_chars, ask, details_chars=0):
-    """Scheduler-style cost estimate for one quiz request (mirrors
-    GroqService._estimated_tokens: chars/3.5 input + capped output budget,
-    where the batch output budget is min(3600, 400 + ask*260))."""
-    allowance_chars = 1800 + int(details_chars or 0)
-    return int((int(context_chars or 0) + allowance_chars) / 3.5) + min(400 + int(ask) * 260, 2000)
+    """Scheduler-style cost estimate for one quiz request.
+
+    MUST mirror the gate that actually admits the request
+    (`GroqService._estimated_tokens` + `QuotaScheduler.before_request`):
+    input at ~2.5 chars/token (conservative_token_estimate), output capped
+    at 2,000. The previous /3.5 estimate with an 1,800-char allowance
+    systematically under-estimated real prompts, so the gate deferred
+    batches the worker believed fit — in the worst case reserve+est
+    exceeded the whole per-minute bucket and every batch waited out the
+    600 s starvation guard.
+    """
+    input_chars = int(context_chars or 0) + int(details_chars or 0) + QUIZ_FIXED_OVERHEAD_CHARS
+    return int(input_chars / 2.5) + min(600 + int(ask) * 320, 2000)
 
 
 def _best_remaining_tokens(client):
@@ -324,16 +337,17 @@ def _adaptive_quiz_batch(default_batch, context_chars, best_remaining, reserve, 
     default_batch = max(1, int(default_batch or 1))
     if best_remaining is None:
         return default_batch, None
-    allowance_chars = 1800 + int(details_chars or 0)
+    remaining = int(best_remaining)
+    reserve = int(reserve or 0)
     for ask in range(default_batch, 0, -1):
-        output_tokens = min(400 + ask * 260, 2000)
-        budget_tokens = int(best_remaining) - int(reserve or 0) - output_tokens
+        if reserve + _quiz_est_tokens(context_chars, ask, details_chars) <= remaining:
+            return ask, None
+        output_tokens = min(600 + ask * 320, 2000)
+        budget_tokens = remaining - reserve - output_tokens
         if budget_tokens <= 0:
             continue
-        max_input_chars = int(budget_tokens * 3.5)
-        if int(context_chars or 0) + allowance_chars <= max_input_chars:
-            return ask, None
-        cap = max_input_chars - allowance_chars
+        # Largest context slice whose gate estimate fits the same budget.
+        cap = int(budget_tokens * 2.5) - QUIZ_FIXED_OVERHEAD_CHARS - int(details_chars or 0)
         if cap >= 1200:
             return ask, int(cap)
     return 1, 1500
@@ -422,6 +436,9 @@ def process_quiz_job(job, *, service=None):
     from .learning import shared_learning_context
 
     client = service or get_service("quiz")
+    job.refresh_from_db()
+    if job.status in ("ready", "cancelled"):
+        return  # finalized (e.g. student started with available questions) or cancelled
     job.questions = list(job.questions or [])
     course = job.course
     seed = " ".join(job.concepts or []) + " " + (job.details or "")
@@ -436,21 +453,24 @@ def process_quiz_job(job, *, service=None):
     zero_streak = 0
     while len(job.questions or []) < job.requested_count:
         job.refresh_from_db()
-        if job.status == "cancelled":
-            return  # user cancelled; saved questions stay on the job for resume
+        if job.status in ("cancelled", "ready"):
+            return  # user cancelled, or quiz was finalized with available questions
         rounds += 1
         if rounds > max(24, int(job.requested_count or 0) * 2 + 10):
             job.status = "failed"
             job.error = "Could not generate enough unique grounded questions; please try again."
             job.save(update_fields=["status", "error", "updated_at"])
             return
-        # Rotate source sections across batches for entire-course coverage;
-        # focused coverage (chosen/weak concepts) keeps keyword retrieval.
+        # Rotate source sections across batches for entire-course coverage
+        # (one section per round, modulo course_context); focused coverage
+        # (chosen/weak concepts) keeps keyword retrieval. Measured live:
+        # one section (~4,000 chars) per batch fits the per-minute token
+        # bucket; a whole-course single request does not.
         if job.concepts:
             course_text = course_context(course, "quiz", seed)
         else:
             course_text = course_context(
-                course, "quiz", seed, section_index=(len(job.questions) // 5) + zero_streak,
+                course, "quiz", seed, section_index=(rounds - 1) + zero_streak,
             )
         batch = dynamic_quiz_batch_size(
             job.requested_count - len(job.questions or []),
@@ -490,7 +510,7 @@ def process_quiz_job(job, *, service=None):
             # landed during the provider call must not be overwritten back
             # to queued/failed by this (now stale) worker.
             job.refresh_from_db()
-            if job.status == "cancelled":
+            if job.status in ("cancelled", "ready"):
                 return
             if exc.code in ("rate_limited", "quota_deferred"):
                 # Provider quota cycles must not consume the transient-failure
@@ -503,6 +523,16 @@ def process_quiz_job(job, *, service=None):
                     else getattr(exc, "rate_limit_kind", None) or "rate limit"
                 )
                 job.error = f"Waiting for quiz-generation {kind_label} quota; retry in about {delay} seconds."
+            elif exc.code in ("invalid_response", "ungrounded_citation", "invalid_json") and job.attempts < 3:
+                # A batch that produced zero valid questions (bad citations,
+                # malformed JSON) must refill from saved progress with a
+                # rotated context — not fail a job that may already hold
+                # most of its questions. Bounded by the attempts budget,
+                # which resets on any progress.
+                job.attempts += 1
+                job.status = "queued"
+                job.retry_at = timezone.now() + timedelta(seconds=30 * job.attempts)
+                job.error = "Some generated questions were invalid; generation will resume from saved questions."
             elif exc.code in TRANSIENT_ERRORS and job.attempts < 3:
                 job.attempts += 1
                 job.status = "queued"
@@ -522,7 +552,7 @@ def process_quiz_job(job, *, service=None):
                 added += 1
         fresh_questions = list(job.questions or [])
         job.refresh_from_db()
-        if job.status == "cancelled":
+        if job.status in ("cancelled", "ready"):
             return
         job.questions = fresh_questions[: job.requested_count]
         job.generated_count = len(job.questions)
@@ -542,7 +572,7 @@ def process_quiz_job(job, *, service=None):
         zero_streak = 0
     fresh_questions = list(job.questions or [])
     job.refresh_from_db()
-    if job.status == "cancelled":
+    if job.status in ("cancelled", "ready"):
         return
     job.questions = fresh_questions
     quiz = Quiz.objects.create(course=course, questions=job.questions)

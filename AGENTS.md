@@ -99,6 +99,28 @@ changes. Read them before editing backend or frontend code.
   from what is covered only by automated tests or code inspection, and
   state the actual number of provider calls made.
 
+
+## Quiz generation invariants
+
+- Batch validation is tolerant per question: invalid/ungrounded items are
+  dropped and only the missing count is regenerated; a batch fails only
+  when zero valid questions remain. Never reintroduce all-or-nothing
+  batch validation.
+- Batch sizing must fit the per-minute token bucket: cap 10 (6 for small
+  contexts), one course section per batch, output-capacity bound for
+  small models. A whole-course single request was measured to degrade
+  into deferral chains (input estimate alone exceeds the bucket).
+- Worker adaptive sizing (`_quiz_est_tokens`) must mirror the scheduler
+  gate estimate (2.5 chars/token + fixed overhead + capped output +
+  reserve). If the two diverge, batches defer until starvation.
+- Invalid/ungrounded/JSON batch failures refill from saved questions
+  (bounded attempts, reset on progress); they must not fail the job.
+- 60-second rule: Smart finalizes automatically with whatever validated
+  questions exist and never shows the internal target count; Manual
+  shows real progress and at 60 s offers start-with-available
+  (`finalize` endpoint, idempotent, 409 when empty) or continue waiting.
+  The worker must exit on status `ready` without regenerating.
+
 ## Zero Regression Policy (mandatory)
 
 - Fixing or adding one feature must never come at the expense of another

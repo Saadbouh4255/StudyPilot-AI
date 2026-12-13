@@ -157,7 +157,8 @@ class QuizBatchTests(SimpleTestCase):
 
         # Small model output budget -> small batches.
         self.assertEqual(dynamic_quiz_batch_size(20, 1024, 1000), 2)
-        # Large budget + large context -> amortized cap of 10.
+        # Large budget + large context -> cap of 10 (measured: bigger
+        # single requests exceed the per-minute token bucket).
         self.assertEqual(dynamic_quiz_batch_size(20, 8192, 6000), 10)
         # Small context -> cap of 6; never asks for more than remaining.
         self.assertEqual(dynamic_quiz_batch_size(20, 8192, 500), 6)

@@ -465,6 +465,86 @@ describe('Phase C-G UI integration', () => {
     expect(alert.closest('main')).not.toBeNull()
   })
 
+  it('quiz progress shows the automatic resume wait while quota recovers', async () => {
+    mockBackend({
+      '/courses/': async () => ({ courses: [{ ...course, quizzes: [{ id: 'existing-q', questions: [{ question: 'Old question?', options: ['a', 'b', 'c', 'd'], correct_index: 0, explanation: 'Old.', source_quote: 'Gravity keeps planets in orbit.' }] }] }] }),
+      '\/quiz/generate/': async () => ({ job_id: 'job-q1', status: 'queued', generated_count: 0, requested_count: 30 }),
+      '/quiz/generate/job-q1/status/': async () => ({
+        status: 'queued', generated_count: 3, requested_count: 30, next_attempt_in: 42, cancellable: true,
+      }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: /Physics Gravity keeps planets/i }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Practice quiz' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
+    fireEvent.click(screen.getByRole('button', { name: /Generate a new quiz/i }))
+    expect(await screen.findByText(/resumes automatically in about 42 seconds/, {}, { timeout: 6000 })).toBeInTheDocument()
+    expect(screen.getByText(/3 of 30 ready/)).toBeInTheDocument()
+  })
+
+  it('Smart Quiz hides counts and finalizes with available questions after 60 seconds', async () => {
+    const realNow = Date.now
+    let now = realNow()
+    const dateSpy = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      mockBackend({
+        '/quiz/generate/': async () => ({ job_id: 'job-s1', status: 'queued', generated_count: 0, requested_count: 30, smart: true }),
+        '/quiz/generate/job-s1/status/': async () => ({
+          status: 'processing', generated_count: 5, requested_count: 30, next_attempt_in: 0, cancellable: true, smart: true,
+        }),
+        '/quiz/generate/job-s1/finalize/': async () => ({
+          job_id: 'job-s1', status: 'ready', quiz_id: 'quiz-fin', generated_count: 5, requested_count: 30, smart: true,
+          questions: [{ question: 'Finalized smart question?', options: ['Gravity', 'Wind', 'Sound', 'Light'], correct_index: 0, explanation: 'Gravity.', source_quote: 'Gravity keeps planets in orbit.' }],
+        }),
+      })
+      render(<App />)
+      fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+      fireEvent.click(screen.getByRole('button', { name: /Physics Gravity keeps planets/i }))
+      fireEvent.click(screen.getByRole('tab', { name: 'Practice quiz' }))
+      fireEvent.click(screen.getByRole('button', { name: /Generate a new quiz/i }))
+      // Smart mode: animation only, never the internal planned count.
+      await waitFor(() => expect(screen.getByText(/Preparing your questions/)).toBeInTheDocument(), { timeout: 6000 })
+      expect(screen.queryByText(/of 30 ready/)).not.toBeInTheDocument()
+      now += 61000
+      expect(await screen.findByText('Finalized smart question?', {}, { timeout: 8000 })).toBeInTheDocument()
+      expect(api.mock.calls.filter(([path]) => path === '/quiz/generate/job-s1/finalize/')).toHaveLength(1)
+    } finally { dateSpy.mockRestore() }
+  })
+
+  it('Manual Quiz offers start-with-available or keep waiting after 60 seconds', async () => {
+    const realNow = Date.now
+    let now = realNow()
+    const dateSpy = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    let phase = 'waiting-choice'
+    try {
+      mockBackend({
+        '/courses/': async () => ({ courses: [{ ...course, quizzes: [{ id: 'existing-q', questions: [{ question: 'Old question?', options: ['a', 'b', 'c', 'd'], correct_index: 0, explanation: 'Old.', source_quote: 'Gravity keeps planets in orbit.' }] }] }] }),
+      '\/quiz/generate/': async () => ({ job_id: 'job-m1', status: 'queued', generated_count: 0, requested_count: 30 }),
+        '/quiz/generate/job-m1/status/': async () => (phase === 'waiting-choice'
+          ? { status: 'processing', generated_count: 18, requested_count: 30, next_attempt_in: 0, cancellable: true }
+          : {
+            status: 'ready', generated_count: 30, requested_count: 30, next_attempt_in: 0, cancellable: false, quiz_id: 'quiz-m1',
+            questions: [{ question: 'Completed manual question?', options: ['Gravity', 'Wind', 'Sound', 'Light'], correct_index: 0, explanation: 'Gravity.', source_quote: 'Gravity keeps planets in orbit.' }],
+          }),
+      })
+      render(<App />)
+      fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+      fireEvent.click(screen.getByRole('button', { name: /Physics Gravity keeps planets/i }))
+      fireEvent.click(screen.getByRole('tab', { name: 'Practice quiz' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
+      fireEvent.click(screen.getByRole('button', { name: /Generate a new quiz/i }))
+      expect(await screen.findByText(/0 of 30 ready/, {}, { timeout: 6000 })).toBeInTheDocument()
+      now += 61000
+      const startBtn = await screen.findByRole('button', { name: 'Start with 18 questions' }, { timeout: 8000 })
+      expect(startBtn).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Continue waiting' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Continue waiting' }))
+      phase = 'done'
+      expect(await screen.findByText('Completed manual question?', {}, { timeout: 8000 })).toBeInTheDocument()
+    } finally { dateSpy.mockRestore() }
+  }, 20000)
+
   it('AI Tutor attaches a document, shows a chip, and removes it', async () => {
     mockBackend({
       '/tutor/attachments/': async (options = {}) => (options.method === 'POST'

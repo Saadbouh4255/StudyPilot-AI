@@ -16,6 +16,7 @@ urlpatterns = [
     path("api/quiz/generate/<uuid:job_id>/status/", views.quiz_job_status),
     path("api/quiz/generate/<uuid:job_id>/cancel/", views.quiz_job_cancel),
     path("api/quiz/generate/<uuid:job_id>/resume/", views.quiz_job_resume),
+    path("api/quiz/generate/<uuid:job_id>/finalize/", views.quiz_job_finalize),
     path("api/quiz/corrective/", views.corrective_practice),
     path("api/quiz/explain/", views.explain),
     path("api/weaknesses/", views.weaknesses),
