@@ -180,8 +180,65 @@ describe('Phase C-G UI integration', () => {
     expect(screen.getByRole('button', { name: 'Teach Back' })).toHaveClass('selected')
     fireEvent.click(screen.getByRole('button', { name: 'Exam Rescue Mode' }))
     expect(screen.getByRole('button', { name: 'Exam Rescue' })).toHaveClass('selected')
+    expect(document.querySelectorAll('.nav-item.active')).toHaveLength(1)
+    expect(document.querySelector('.nav-item.active')?.textContent).toContain('Exam Rescue')
     fireEvent.click(screen.getByRole('button', { name: 'Offline Study Pack' }))
     expect(await screen.findByRole('heading', { name: 'Available offline' })).toBeInTheDocument()
+    expect(document.querySelectorAll('.nav-item.active')).toHaveLength(1)
+    expect(document.querySelector('.nav-item.active')?.textContent).toContain('Offline Study Pack')
+    fireEvent.click(screen.getByRole('button', { name: 'Export center' }))
+    expect(document.querySelectorAll('.nav-item.active')).toHaveLength(1)
+    expect(document.querySelector('.nav-item.active')?.textContent).toContain('Export center')
+    fireEvent.click(screen.getByRole('button', { name: 'Study plan' }))
+    expect(document.querySelectorAll('.nav-item.active')).toHaveLength(1)
+    expect(document.querySelector('.nav-item.active')?.textContent).toContain('Study plan')
+  })
+
+  it('Teach Back sidebar asks for a course when several are available, then opens Teach Back mode', async () => {
+    const second = { ...course, id: 'course-2', title: 'Chemistry' }
+    mockBackend({ '/courses/': async () => ({ courses: [course, second] }) })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Teach Back AI' }))
+    expect(await screen.findByText(/Choose a course to continue to Teach Back AI/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Physics Gravity keeps planets/i }))
+    expect(await screen.findByRole('tab', { name: 'AI tutor' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: 'Teach Back' })).toHaveClass('selected')
+    expect(document.querySelectorAll('.nav-item.active')).toHaveLength(1)
+    expect(document.querySelector('.nav-item.active')?.textContent).toContain('Teach Back AI')
+  })
+
+  it('global AI Tutor shows the student message and typing dots immediately, streams by fallback, and collapses sources', async () => {
+    let resolveTutor
+    mockBackend({
+      '/tutor/': async () => new Promise((resolve) => { resolveTutor = resolve }),
+    })
+    const { container } = render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'AI Tutor' }))
+    expect(await screen.findByRole('heading', { name: 'AI Tutor' })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Ask your tutor'), { target: { value: 'Explain gravity across my courses' } })
+    const send = screen.getByRole('button', { name: 'Send question' })
+    fireEvent.click(send)
+    expect(screen.getByText('Explain gravity across my courses')).toBeInTheDocument()
+    expect(container.querySelector('.typing-dots')).not.toBeNull()
+    fireEvent.click(send)
+    await waitFor(() => expect(typeof resolveTutor).toBe('function'))
+    resolveTutor({
+      answer: 'Gravity attracts mass.',
+      source_quote: 'Gravity keeps planets in orbit.',
+      sources: [{ ref: 'S1', kind: 'course', course_id: 'course-1', course_title: 'Physics', chapter: 'Chapter 1', page: 3, excerpt: 'Gravity keeps planets in orbit.' }],
+      web_sources: [], basis: 'course', web_search: { attempted: false, available: false },
+    })
+    expect(await screen.findByText(/Gravity attracts mass/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    const details = container.querySelector('details.source-ref')
+    expect(details).not.toBeNull()
+    expect(details.open).toBe(false)
+    expect(details.querySelector('summary')?.textContent).toContain('Physics')
+    expect(details.querySelector('summary')?.textContent).toContain('Page 3')
+    fireEvent.click(details.querySelector('summary'))
+    expect(details.open).toBe(true)
+    expect(api.mock.calls.filter(([path]) => path === '/tutor/')).toHaveLength(1)
+    expect(api.mock.calls.find(([path]) => path === '/tutor/')?.[1].body).toMatchObject({ scope: 'all', details: 'Explain gravity across my courses' })
   })
 
   it('shows the Mistake Detective workspace in French', async () => {

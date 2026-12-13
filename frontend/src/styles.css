@@ -1976,3 +1976,42 @@ html[lang="ar"] .eyebrow,html[lang="ar"] .sidebar-label,html[lang="ar"] .breadcr
   .mistake-summary>div{background:#0d2350;border-color:#1d3a6e}
   .mistake-summary strong{color:#fff}
 }
+
+/* ===== Tutor streaming, sources and navigation state ===== */
+.typing-dots{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:4px 2px}
+.typing-dots span{width:9px;height:9px;border-radius:50%;background:#22c55e;animation:typing-dot-bounce 1.1s ease-in-out infinite}
+.typing-dots span:nth-child(2){animation-delay:.15s}
+.typing-dots span:nth-child(3){animation-delay:.3s}
+@keyframes typing-dot-bounce{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-5px);opacity:1}}
+.source-refs{display:grid;gap:8px;margin-top:10px}
+.source-ref{border:1px solid #dbe3ef;background:#f8fafd;border-radius:11px;padding:9px 12px;color:#253653}
+.source-ref summary{display:flex;align-items:center;gap:7px;cursor:pointer;font-weight:750;font-size:.86rem;line-height:1.45;list-style:none}
+.source-ref summary::-webkit-details-marker{display:none}
+.source-ref summary::after{content:'+';margin-inline-start:auto;color:#2563eb;font-weight:900}
+.source-ref[open ] summary::after{content:'–'}
+.source-ref blockquote{margin:10px 0 2px;color:#475569;line-height:1.65;border-inline-start:3px solid #2563eb;padding-inline-start:12px}
+.mistake-source-ref{margin:14px 0}
+.basis-badge{display:inline-flex;margin-bottom:9px;border-radius:999px;padding:3px 10px;font-size:.72rem;font-weight:800;background:#eef4ff;color:#1d4ed8;border:1px solid #bfdbfe}
+.basis-general{background:#f1f5f9;color:#475569;border-color:#cbd5e1}
+.basis-web{background:#dcfce7;color:#166534;border-color:#86efac}
+.basis-mixed{background:#fef3c7;color:#92400e;border-color:#fcd34d}
+.web-sources{margin-top:12px;border-top:1px solid #e2e8f0;padding-top:10px}
+.web-sources>strong{color:#182842;font-size:.85rem}
+.web-sources ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
+.web-sources li{display:grid;gap:2px}
+.web-sources a{color:#2563eb;font-weight:750;text-decoration:none;overflow-wrap:anywhere}
+.web-sources a:hover{text-decoration:underline}
+.web-sources small{color:#64748b;font-weight:700}
+.web-sources span{color:#475569;line-height:1.55}
+.tool-selector-banner{margin-bottom:16px;text-align:start}
+.chat-feed{scroll-behavior:smooth}
+@media(max-width:690px){
+  .source-ref{background:#0d2350;border-color:#1d3a6e;color:#dbe7ff}
+  .source-ref blockquote{color:#c7d7f2}
+  .web-sources{border-color:#1e3a6e}
+  .web-sources>strong{color:#fff}
+  .web-sources span{color:#c7d7f2}
+}
+@media (prefers-reduced-motion: reduce){
+  .typing-dots span,.chat-feed{animation:none !important;scroll-behavior:auto !important}
+}

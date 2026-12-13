@@ -180,8 +180,10 @@ def courses(request):
 def conversations(request):
     messages = TutorMessage.objects.filter(user=request.user).select_related("course").order_by("-created_at")[:100]
     return JsonResponse({"conversations": [{
-        "id": m.id, "course_id": str(m.course_id), "course_title": m.course.title,
+        "id": m.id, "course_id": str(m.course_id) if m.course_id else None,
+        "course_title": m.course.title if m.course_id else "",
         "question": m.question, "answer": m.answer, "source_quote": m.source_quote,
+        "sources": m.sources or [], "basis": m.basis,
         "created_at": m.created_at.isoformat(),
     } for m in messages]})
 

@@ -113,6 +113,134 @@ class TutorStreamTests(TestCase):
         self.assertEqual(events[-1]["answer"], ANSWER)
         self.assertEqual(TutorMessage.objects.count(), 1)
 
+    def test_global_tutor_stream_retrieves_other_owned_course_and_persists_sources(self):
+        from unittest.mock import patch
+
+        java = Course.objects.create(
+            owner=self.user, title="Java Basics",
+            content="Java programs run on the JVM. Classes describe objects.",
+            content_hash=hashlib.sha256(b"java-course").hexdigest(), language="en",
+            analysis={"summary": "Java", "source_quote": "Java programs run on the JVM."},
+            analysis_state="ready", analysis_progress=1, analysis_total=1)
+        Course.objects.create(
+            owner=User.objects.create_user(username="mallory", password="pass12345"),
+            title="Secret Java", content="Java secret tokens should never leak.",
+            content_hash=hashlib.sha256(b"secret-java").hexdigest(), language="en",
+            analysis={}, analysis_state="ready")
+
+        class GlobalService:
+            def chat_stream(self, system, prompt, context=None, structured=True):
+                self.prompt = prompt
+                payload = json.dumps({
+                    "answer": "Java programs run on the JVM.",
+                    "source_refs": ["S1"], "web_refs": [], "basis": "course",
+                })
+                yield payload[:30]
+                yield payload[30:]
+
+        service = GlobalService()
+        with patch("studyai.views.get_service", return_value=service), \
+                patch("studyai.views.search_web") as mock_search:
+            response = self.client.post(
+                "/api/tutor/stream/",
+                data=json.dumps({
+                    "scope": "all", "course_id": str(self.course.id),
+                    "details": "How do Java programs run?",
+                }),
+                content_type="application/json")
+            self.assertEqual(response.status_code, 200)
+            body = b"".join(response.streaming_content).decode()
+        events = [json.loads(line[5:]) for line in body.splitlines() if line.startswith("data:")]
+        done = events[-1]
+        self.assertEqual(done["type"], "done")
+        self.assertEqual(done["basis"], "course")
+        self.assertEqual(done["sources"][0]["course_id"], str(java.id))
+        self.assertIn("Java programs run on the JVM", done["sources"][0]["excerpt"])
+        self.assertNotIn("secret tokens", service.prompt)
+        mock_search.assert_not_called()
+        message = TutorMessage.objects.get()
+        self.assertEqual(str(message.course_id), str(java.id))
+        self.assertEqual(message.basis, "course")
+        self.assertEqual(message.sources[0]["course_title"], "Java Basics")
+
+    def test_global_tutor_stream_uses_real_web_results_only_when_needed(self):
+        from unittest.mock import patch
+
+        class WebService:
+            def chat_stream(self, system, prompt, context=None, structured=True):
+                yield json.dumps({
+                    "answer": "The retrieved release page lists the current Python release.",
+                    "source_refs": [], "web_refs": ["W1"], "basis": "web",
+                })
+
+        with patch("studyai.views.get_service", return_value=WebService()), \
+                patch("studyai.views.search_web", return_value=[{
+                    "title": "Python Release downloads", "url": "https://www.python.org/downloads/latest/",
+                    "domain": "python.org", "snippet": "The latest stable release is listed here.",
+                }]) as mock_search:
+            response = self.client.post(
+                "/api/tutor/stream/",
+                data=json.dumps({"scope": "all", "details": "What is the latest stable Python version today?"}),
+                content_type="application/json")
+            body = b"".join(response.streaming_content).decode()
+        done = [json.loads(line[5:]) for line in body.splitlines() if line.startswith("data:")][-1]
+        self.assertEqual(done["basis"], "web")
+        self.assertEqual(done["web_sources"][0]["url"], "https://www.python.org/downloads/latest/")
+        self.assertTrue(done["web_search"]["available"])
+        mock_search.assert_called_once()
+        self.assertIn("latest stable Python", mock_search.call_args.args[0])
+        self.assertNotIn("Gravity keeps planets", mock_search.call_args.args[0])
+
+    def test_global_tutor_stream_reports_web_unavailable_and_answers_generally(self):
+        from unittest.mock import patch
+
+        class GeneralService:
+            def chat_stream(self, system, prompt, context=None, structured=True):
+                yield json.dumps({
+                    "answer": "Photosynthesis converts light energy into chemical energy in plants.",
+                    "source_refs": [], "web_refs": [], "basis": "general",
+                })
+
+        with patch("studyai.views.get_service", return_value=GeneralService()), \
+                patch("studyai.views.search_web", side_effect=RuntimeError("down")):
+            response = self.client.post(
+                "/api/tutor/stream/",
+                data=json.dumps({"scope": "all", "details": "What is the latest news about photosynthesis today?"}),
+                content_type="application/json")
+            body = b"".join(response.streaming_content).decode()
+        done = [json.loads(line[5:]) for line in body.splitlines() if line.startswith("data:")][-1]
+        self.assertEqual(done["basis"], "general")
+        self.assertFalse(done["web_search"]["available"])
+        message = TutorMessage.objects.get()
+        self.assertIsNone(message.course)
+
+    def test_teachback_stream_endpoint_persists_session(self):
+        from unittest.mock import patch
+
+        class TeachService:
+            def chat_stream(self, system, prompt, context=None, structured=True):
+                yield json.dumps({
+                    "answer": "Gravity keeps planets in orbit.",
+                    "source_refs": ["S1"], "feedback": "Correct core idea.",
+                    "follow_up_question": "What happens during one orbit?",
+                })
+
+        with patch("studyai.views.get_service", return_value=TeachService()):
+            response = self.client.post(
+                "/api/tutor/stream/",
+                data=json.dumps({
+                    "mode": "teach_back", "course_id": str(self.course.id),
+                    "details": "Gravity pulls planets around the Sun.",
+                }),
+                content_type="application/json")
+            self.assertEqual(response.status_code, 200)
+            body = b"".join(response.streaming_content).decode()
+        done = [json.loads(line[5:]) for line in body.splitlines() if line.startswith("data:")][-1]
+        self.assertEqual(done["feedback"], "Correct core idea.")
+        self.assertTrue(done["session_id"])
+        from studyai.models import TeachBackSession
+        self.assertEqual(TeachBackSession.objects.count(), 1)
+
     def test_tutor_stream_endpoint_requires_ready_owned_course(self):
         other = Course.objects.create(
             owner=User.objects.create_user(username="bob", password="pass12345"),

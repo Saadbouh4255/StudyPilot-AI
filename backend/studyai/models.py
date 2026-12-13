@@ -629,11 +629,14 @@ class AiQuotaState(models.Model):
 
 
 class TutorMessage(models.Model):
-    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="messages")
+    course = models.ForeignKey(
+        Course, on_delete=models.CASCADE, related_name="messages", null=True, blank=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     question = models.TextField()
     answer = models.TextField()
-    source_quote = models.TextField()
+    source_quote = models.TextField(blank=True, default="")
+    sources = models.JSONField(default=list, blank=True)
+    basis = models.CharField(max_length=16, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
 

@@ -27,6 +27,8 @@ from .models import (
 )
 from .premium import authenticated, award, owned_course, profile_for, public_questions
 from .workflows import MAX_COURSE_CHARS, MAX_DOCUMENT_CHARS, LANGUAGES, run_smart_plan, run_task, detect_course_language
+from .global_tutor import retrieve_library_passages
+from .web_search import needs_web_search, search_web
 
 
 def _error(code, message, status):
@@ -1460,53 +1462,185 @@ def study_plan(request):
     return _execute(request, "study_plan")
 
 
-@require_POST
-@authenticated
-def tutor(request):
-    return _execute(request, "tutor")
-
-
-@require_POST
-@authenticated
-def tutor_stream(request):
-    """Streamed tutor: SSE deltas of the answer text, then a validated done
-    event (or an error event; partial text should be discarded on error)."""
-    from django.http import StreamingHttpResponse
-
-    from .workflows import run_tutor_stream
-
-    if request.content_type != "application/json":
-        return _error("invalid_input", "Send a JSON body.", 400)
+def _web_results_for(details):
+    """Fetch attributed web results only when the question needs them."""
+    status = {"attempted": False, "available": False, "provider": "Yahoo Search"}
+    if not needs_web_search(details):
+        return [], status
+    status["attempted"] = True
     try:
-        data = json.loads(request.body)
-        if not isinstance(data, dict):
-            raise ValueError("The request must be an object")
-        course = owned_course(request.user, uuid.UUID(data["course_id"]))
-    except (KeyError, ValueError, TypeError):
-        return _error("invalid_input", "Provide a valid course_id from course analysis.", 400)
-    if course is None:
-        return _error("invalid_input", "Provide a valid course_id from course analysis.", 400)
-    if course.analysis_state != "ready":
-        return _error("course_not_ready", "This course is still being analyzed. Check its progress.", 409)
+        results = search_web(details, limit=5)
+    except Exception:
+        return [], status
+    status["available"] = bool(results)
+    return [
+        {"ref": f"W{index + 1}", "kind": "web", **result}
+        for index, result in enumerate(results)
+    ], status
+
+
+def _persist_global_tutor_message(user, details, result):
+    sources = [
+        {**source, "kind": "course"} for source in (result.get("sources") or [])
+    ] + [
+        {**source, "kind": "web"} for source in (result.get("web_sources") or [])
+    ]
+    primary = None
+    for source in result.get("sources") or []:
+        primary = Course.objects.filter(owner=user, pk=source.get("course_id")).first()
+        if primary is not None:
+            break
+    return TutorMessage.objects.create(
+        course=primary, user=user, question=details,
+        answer=result["answer"], source_quote=result.get("source_quote", ""),
+        sources=sources, basis=result.get("basis", ""),
+    )
+
+
+def _tutor_done_payload(result, web_status=None):
+    return {
+        "answer": result["answer"],
+        "source_quote": result.get("source_quote", ""),
+        "sources": result.get("sources") or [],
+        "web_sources": result.get("web_sources") or [],
+        "basis": result.get("basis", ""),
+        "web_search": web_status or {"attempted": False, "available": False, "provider": "Yahoo Search"},
+    }
+
+
+def _groq_error_response(exc):
+    response = JsonResponse({"error": {
+        "code": exc.code, "message": str(exc),
+        **({"retry_after": exc.retry_after} if exc.retry_after is not None else {}),
+    }}, status=exc.status)
+    if exc.retry_after is not None:
+        response["Retry-After"] = str(exc.retry_after)
+    return response
+
+
+def _global_tutor_json(request, data):
+    """Non-streaming global tutor (fallback when SSE is unavailable)."""
+    from .workflows import run_global_tutor
+
     details = data.get("details", "")
     if not isinstance(details, str) or not details.strip():
         return _error("invalid_input", "details are required for this task", 400)
     language = data.get("language", profile_for(request.user).language)
     if language != "auto" and language not in LANGUAGES:
         return _error("invalid_input", "language must be en, fr, ar, or auto", 400)
-    course_text = course_context(course, "tutor", details)
-    from .learning import shared_learning_context
+    course = None
+    if data.get("course_id"):
+        try:
+            course = owned_course(request.user, uuid.UUID(str(data["course_id"])))
+        except (ValueError, TypeError, AttributeError):
+            course = None
+        if course is None:
+            return _error("invalid_input", "Provide a valid course_id from course analysis.", 400)
+        if course.analysis_state != "ready":
+            return _error("course_not_ready", "This course is still being analyzed. Check its progress.", 409)
+    scope = data.get("scope") or ("course" if course is not None else "all")
+    passages = retrieve_library_passages(
+        request.user, details, current_course=course, history=data.get("history"),
+        only_course=course if scope == "course" else None,
+    )
+    web_results, web_status = _web_results_for(details)
+    try:
+        result = run_global_tutor(
+            passages, web_results, language, details=details,
+            history=data.get("history"), service=get_service("tutor"),
+        )
+    except GroqError as exc:
+        return _groq_error_response(exc)
+    except (ValueError, TypeError) as exc:
+        return _error("invalid_input", str(exc), 400)
+    _persist_global_tutor_message(request.user, details, result)
+    return JsonResponse(_tutor_done_payload(result, web_status))
 
-    shared = shared_learning_context(request.user, course) or None
+
+@require_POST
+@authenticated
+def tutor(request):
+    if request.content_type != "application/json":
+        return _error("invalid_input", "Send a JSON body.", 400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except (ValueError, TypeError, UnicodeDecodeError):
+        return _error("invalid_input", "Send a JSON body.", 400)
+    if not isinstance(data, dict):
+        return _error("invalid_input", "Send a JSON body.", 400)
+    if data.get("scope") == "all" or not data.get("course_id"):
+        return _global_tutor_json(request, data)
+    return _execute(request, "tutor")
+
+
+@require_POST
+@authenticated
+def tutor_stream(request):
+    """Streamed tutor/Teach Back: SSE answer deltas, then a validated done
+    event carrying structured course/web sources (or an error event)."""
+    from django.http import StreamingHttpResponse
+
+    from .workflows import run_global_tutor_stream, run_teachback_stream
+
+    if request.content_type != "application/json":
+        return _error("invalid_input", "Send a JSON body.", 400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+        if not isinstance(data, dict):
+            raise ValueError("The request must be an object")
+    except (ValueError, TypeError, UnicodeDecodeError):
+        return _error("invalid_input", "Send a JSON body.", 400)
+    mode = data.get("mode", "tutor")
+    if mode not in ("tutor", "teach_back"):
+        return _error("invalid_input", "mode must be tutor or teach_back", 400)
+    scope = data.get("scope") or ("course" if data.get("course_id") else "all")
+    course = None
+    if data.get("course_id"):
+        try:
+            course = owned_course(request.user, uuid.UUID(str(data["course_id"])))
+        except (ValueError, TypeError, AttributeError):
+            course = None
+        if course is None:
+            return _error("invalid_input", "Provide a valid course_id from course analysis.", 400)
+        if course.analysis_state != "ready":
+            return _error("course_not_ready", "This course is still being analyzed. Check its progress.", 409)
+    elif mode == "teach_back" or scope == "course":
+        return _error("invalid_input", "Provide a valid course_id from course analysis.", 400)
+    details = data.get("details", "")
+    if not isinstance(details, str) or not details.strip():
+        return _error("invalid_input", "details are required for this task", 400)
+    language = data.get("language", profile_for(request.user).language)
+    if language != "auto" and language not in LANGUAGES:
+        return _error("invalid_input", "language must be en, fr, ar, or auto", 400)
     history = data.get("history")
+    shared = None
+    course_text = None
+    if mode == "teach_back":
+        course_text = course_context(course, "teach_back", details)
+    if course is not None and (mode == "teach_back" or scope == "course"):
+        from .learning import shared_learning_context
+
+        shared = shared_learning_context(request.user, course) or None
 
     def events():
-        stream = run_tutor_stream(
-            course_text, language, details=details, history=history,
-            service=get_service("tutor"), shared_context=shared,
-        )
         validated = None
+        web_status = {"attempted": False, "available": False, "provider": "Yahoo Search"}
         try:
+            if mode == "teach_back":
+                stream = run_teachback_stream(
+                    course_text, language, details=details, history=history,
+                    service=get_service("teach_back"), shared_context=shared,
+                )
+            else:
+                passages = retrieve_library_passages(
+                    request.user, details, current_course=course, history=history,
+                    only_course=course if scope == "course" else None,
+                )
+                web_results, web_status = _web_results_for(details)
+                stream = run_global_tutor_stream(
+                    passages, web_results, language, details=details, history=history,
+                    service=get_service("tutor"), shared_context=shared,
+                )
             while True:
                 try:
                     delta = next(stream)
@@ -1525,13 +1659,47 @@ def tutor_stream(request):
                 "type": "error", "code": "invalid_input", "message": str(exc),
             }, ensure_ascii=False) + "\n\n")
             return
-        TutorMessage.objects.create(
-            course=course, user=request.user, question=details,
-            answer=validated["answer"], source_quote=validated["source_quote"])
-        yield ("data: " + json.dumps({
-            "type": "done", "answer": validated["answer"],
-            "source_quote": validated["source_quote"],
-        }, ensure_ascii=False) + "\n\n")
+        if mode == "teach_back":
+            session = None
+            if data.get("session_id"):
+                try:
+                    session = TeachBackSession.objects.filter(
+                        id=uuid.UUID(str(data["session_id"])), user=request.user).first()
+                except (ValueError, TypeError, AttributeError):
+                    session = None
+            if session is None:
+                session = TeachBackSession.objects.create(
+                    user=request.user, course=course, language=language, state="active", turn_count=0)
+            turn_number = (session.turn_records.last().turn_number + 1) if session.turn_records.exists() else 1
+            TeachBackTurn.objects.create(session=session, turn_number=turn_number, role="student", content=details, source_quotes=[])
+            TeachBackTurn.objects.create(
+                session=session, turn_number=turn_number, role="ai", content=validated.get("answer", ""),
+                source_quotes=[validated.get("source_quote", "")] if validated.get("source_quote") else [])
+            session.turn_count = session.turn_records.filter(role="student").count()
+            session.evaluation = {"feedback": validated.get("feedback", ""), "follow_up_question": validated.get("follow_up_question", ""), "provisional": True}
+            session.save(update_fields=["turn_count", "evaluation"])
+            sources = []
+            if validated.get("source_quote"):
+                refs = validated.get("source_refs") or []
+                sources.append({
+                    "kind": "course", "ref": refs[0] if refs else "",
+                    "course_id": str(course.id), "course_title": course.title,
+                    "chapter": None, "page": None, "excerpt": validated["source_quote"],
+                })
+            payload = {
+                "type": "done", "answer": validated.get("answer", ""),
+                "source_quote": validated.get("source_quote", ""),
+                "feedback": validated.get("feedback", ""),
+                "follow_up_question": validated.get("follow_up_question", ""),
+                "session_id": str(session.id), "turn_count": session.turn_count,
+                "evaluation": session.evaluation, "sources": sources,
+                "web_sources": [], "basis": "course", "web_search": web_status,
+            }
+            yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+            return
+        _persist_global_tutor_message(request.user, details, validated)
+        payload = {"type": "done", **_tutor_done_payload(validated, web_status)}
+        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
     response = StreamingHttpResponse(events(), content_type="text/event-stream")
     response["Cache-Control"] = "no-cache"
