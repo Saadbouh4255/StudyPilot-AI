@@ -44,6 +44,19 @@ class SchedulerTests(TestCase):
             self.scheduler.before_request("tutor", est_tokens=500)
             self.assertEqual(self.scheduler.snapshot()["remaining_tokens"], 2500)
 
+    def test_threshold_capped_at_bucket_limit(self):
+        # Regression (Knowledge DNA stall): reserve(2500)+est(5600)=8100
+        # exceeds the whole 8000-token bucket; waiting can never satisfy
+        # it. With a full bucket the request must proceed immediately.
+        with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0):
+            self.scheduler.record_headers({
+                "x-ratelimit-limit-tokens": "8000",
+                "x-ratelimit-remaining-tokens": "8000",
+                "x-ratelimit-reset-tokens": "45s",
+            })
+            self.scheduler.before_request("knowledge_dna", est_tokens=5600)
+            self.assertEqual(self.scheduler.snapshot()["remaining_tokens"], 2400)
+
     def test_background_proceeds_after_reset_refills(self):
         with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0):
             self.scheduler.record_headers({

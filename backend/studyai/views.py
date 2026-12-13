@@ -553,7 +553,12 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
             details=details, history=data.get("history"),
             # Small synchronous quizzes are user-waiting (interactive priority);
             # large ones take the background-job path above and never reach here.
-            service=get_service(kind, priority=0 if kind == "quiz" and (quiz_count is None or quiz_count <= SYNC_QUIZ_LIMIT) else None),
+            # Synchronous user-waiting requests (small quizzes, Knowledge
+            # DNA) run at interactive priority: with background priority
+            # their reserve+estimate can exceed the whole per-minute
+            # bucket and stall for the 600s starvation guard (the DNA
+            # hang). Background workers pass their own service instead.
+            service=get_service(kind, priority=0 if kind == "knowledge_dna" or (kind == "quiz" and (quiz_count is None or quiz_count <= SYNC_QUIZ_LIMIT)) else None),
             shared_context=shared_context, question_count=quiz_count,
             difficulty=quiz_difficulty, coverage=quiz_coverage,
             concepts=quiz_plan_titles or None,

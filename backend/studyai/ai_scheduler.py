@@ -356,7 +356,10 @@ class QuotaScheduler:
                     return
                 starved = (feature in state["_wait_since"] and max_wait > 0
                            and now - state["_wait_since"][feature] > max_wait)
-                if starved or state["remaining_tokens"] >= reserve + int(est_tokens or 0):
+                threshold = reserve + int(est_tokens or 0)
+                if state.get("limit_tokens") is not None:
+                    threshold = min(threshold, int(state["limit_tokens"]))
+                if starved or state["remaining_tokens"] >= threshold:
                     state["remaining_tokens"] -= int(est_tokens or 0)
                     if state["remaining_requests"] is not None:
                         state["remaining_requests"] = max(0, state["remaining_requests"] - 1)
@@ -403,7 +406,15 @@ class QuotaScheduler:
                     self._spend_db(scope, est)
                     self._clear_deferred(scope)
                     return
-                if self._spend_db(scope, est, threshold=reserve + est):
+                # Degenerate threshold guard: when reserve+est exceeds the
+                # whole bucket limit, no amount of waiting can satisfy it
+                # (a full bucket still defers until the 600s starvation
+                # guard — the DNA/quiz stall). Cap the threshold at the
+                # bucket limit so a full bucket proceeds immediately.
+                threshold = reserve + est
+                if row.limit_tokens is not None:
+                    threshold = min(threshold, int(row.limit_tokens))
+                if self._spend_db(scope, est, threshold=threshold):
                     self._clear_deferred(scope)
                     return
                 # Stamp first deferral for the starvation guard (once).
