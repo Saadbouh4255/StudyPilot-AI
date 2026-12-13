@@ -201,6 +201,22 @@ class FeatureApiTests(TestCase):
         self.assertFalse(regenerated.json()['cached'])
         self.assertEqual(mock_run.call_count, 2)
 
+    @patch('studyai.views.run_task')
+    def test_weaknesses_use_compact_progress_context_not_full_course(self, mock_run):
+        self.auth()
+        _, _, attempt = self.make_attempt()
+        mock_run.return_value = {'items': [{
+            'title': 'Review gravity', 'detail': 'Revisit orbits for 15 minutes.',
+            'source_quote': 'Gravity keeps planets in orbit.'}]}
+        res = self.client.post('/api/weaknesses/', data=json.dumps({
+            'course_id': str(attempt.quiz.course_id), 'details': 'Quiz result: 1/3'}), content_type='application/json')
+        self.assertEqual(res.status_code, 200, res.content)
+        sent_course_text = mock_run.call_args.args[1]
+        self.assertLessEqual(len(sent_course_text), 3500)
+        self.assertIn('Recent attempts:', sent_course_text)
+        self.assertIn('Wrong questions:', sent_course_text)
+        self.assertIn('Concept: Gravity', sent_course_text)
+
     @patch('studyai.views.get_service')
     @patch('studyai.views.run_task')
     def test_attempt_mistake_diagnosis_links_case_and_reuses_it(self, mock_run, mock_get_service):

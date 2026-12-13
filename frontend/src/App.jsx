@@ -1719,9 +1719,9 @@ function PlanPage({ courses, profile, results, run, busy, initialMode = 'regular
       <select id="plan-course" value={selected} onChange={(e) => { setSelected(e.target.value); setPlan(null); setWeaknesses(null); setRecommendations(null) }}>
         {courses.map((course) => <option key={course.id} value={course.id}>{course.title}</option>)}</select>
       {courses.length ? <div className="action-row">
-        <button className="button primary" onClick={() => study('/study-plan/', setPlan)}><Target size={17} /> {tr3('Create study plan', 'Créer le plan d’étude', 'أنشئ خطة الدراسة')}</button>
-        <button className="button outline" onClick={() => study('/weaknesses/', setWeaknesses)}>{tr3('Analyze weaknesses', 'Analyser les points faibles', 'حلّل نقاط الضعف')}</button>
-        <button className="button outline" onClick={() => study('/recommendations/', setRecommendations, { regenerate: true })}>{tr3('Get recommendations', 'Obtenir des recommandations', 'احصل على توصيات')}</button>
+        <button className="button primary" disabled={busy} onClick={() => study('/study-plan/', setPlan)}><Target size={17} /> {tr3('Create study plan', 'Créer le plan d’étude', 'أنشئ خطة الدراسة')}</button>
+        <button className="button outline" disabled={busy} onClick={() => study('/weaknesses/', setWeaknesses)}>{tr3('Analyze weaknesses', 'Analyser les points faibles', 'حلّل نقاط الضعف')}</button>
+        <button className="button outline" disabled={busy} onClick={() => study('/recommendations/', setRecommendations, { regenerate: true })}>{tr3('Get recommendations', 'Obtenir des recommandations', 'احصل على توصيات')}</button>
       </div> : <p className="muted top-gap">{tr3('Add a course to start planning your learning.', 'Ajoutez un cours pour commencer à planifier.', 'أضف مقرراً للبدء في التخطيط.')}</p>}
       {mode === 'exam_rescue' && courses.length > 0 && <div className="top-gap stack">
         <label htmlFor="exam-at">{tr3('Exam date and time', 'Date et heure de l’examen', 'تاريخ ووقت الامتحان')}</label>

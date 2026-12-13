@@ -69,7 +69,7 @@ class SchedulerTests(TestCase):
     def test_estimated_tokens_cap_output_component(self):
         service = GroqService(key="k", model="m")
         est = service._estimated_tokens({"max_tokens": 3072, "messages": [{"content": "x" * 3500}]})
-        self.assertEqual(est, 2000 + 1000)
+        self.assertEqual(est, 2000 + 1408)
 
     def test_starvation_guard_lets_long_deferred_background_proceed(self):
         with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0,

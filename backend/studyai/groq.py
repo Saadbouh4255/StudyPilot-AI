@@ -58,8 +58,24 @@ MODEL_LIMITS = {
 }
 _DEFAULT_CONTEXT_WINDOW = 8192
 _DEFAULT_MAX_COMPLETION = 8192
-_CONTEXT_SAFETY_TOKENS = 256
-_MIN_COMPLETION_TOKENS = 256
+_CONTEXT_SAFETY_TOKENS = 384
+_MIN_COMPLETION_TOKENS = 512
+_COMPACTION_MARKER = "\n[... passage truncated to fit the model context ...]\n"
+
+
+def conservative_token_estimate(text):
+    """Upper-bound token estimate for French/English/Arabic/code text.
+
+    Provider tokenizers differ per model and no exact local tokenizer is
+    available for every chain model, so this deliberately overestimates:
+    Arabic script ~1.5 chars/token, everything else ~2.5 chars/token
+    (code and identifiers tokenize far denser than English prose at the
+    traditional 3.5-4 chars/token).
+    """
+    value = str(text or "")
+    arabic = sum(1 for ch in value if "\u0600" <= ch <= "\u06ff")
+    other = len(value) - arabic
+    return int(arabic / 1.5 + other / 2.5) + 8
 
 _feature_slots = {}
 _request_budget = ContextVar("groq_request_budget", default=None)
@@ -303,15 +319,74 @@ class GroqService:
         total = min(int(payload.get("max_tokens") or 0), 2000)
         for message in payload.get("messages") or []:
             if isinstance(message, dict):
-                total += int(len(str(message.get("content") or "")) / 3.5)
+                total += conservative_token_estimate(message.get("content"))
         return max(50, total)
 
     def _input_token_estimate(self, messages):
         total = 0
         for message in messages or []:
             if isinstance(message, dict):
-                total += int(len(str(message.get("content") or "")) / 3.5)
-        return total
+                total += conservative_token_estimate(message.get("content"))
+        return total + 8 * len(messages or [])
+
+    def _compact_messages_for_model(self, model, messages, requested):
+        """Recalculate the whole request for ``model`` before transmission.
+
+        Returns (messages, completion_budget) that fit the model's window
+        with at least the minimum completion budget preserved, compacting
+        the largest message (course passages) from the middle when needed.
+        Raises ``context_too_large`` locally — no HTTP call — when even a
+        compacted request cannot fit.
+        """
+        state = self._state(model)
+        window = int(state.get("context_window") or _DEFAULT_CONTEXT_WINDOW)
+        max_allowed = int(state.get("max_tokens") or _DEFAULT_MAX_COMPLETION)
+        desired = max(1, min(int(requested or 1800), max_allowed))
+        reserve = min(desired, max(_MIN_COMPLETION_TOKENS, window // 4))
+        allowance = window - reserve - _CONTEXT_SAFETY_TOKENS
+        if allowance < _MIN_COMPLETION_TOKENS:
+            raise GroqError(
+                "context_too_large",
+                "This request is too large for the selected AI model. Please try a shorter course or question.",
+                400,
+            )
+        compacted = [dict(m) if isinstance(m, dict) else m for m in (messages or [])]
+        for _ in range(8):
+            estimate = self._input_token_estimate(compacted)
+            if estimate <= allowance:
+                break
+            idx = max(
+                range(len(compacted)),
+                key=lambda i: len(str(compacted[i].get("content") or "")) if isinstance(compacted[i], dict) else 0,
+            )
+            content = str(compacted[idx].get("content") or "")
+            excess_chars = int((estimate - allowance) * 2.5) + len(_COMPACTION_MARKER)
+            keep = max(600, len(content) - excess_chars)
+            if keep >= len(content):
+                break
+            head = int(keep * 0.45)
+            tail = keep - head
+            compacted[idx]["content"] = content[:head] + _COMPACTION_MARKER + content[len(content) - tail:]
+        budget = self._fit_completion_budget(model, compacted, desired)
+        return compacted, budget
+
+    def _enforce_context_budget(self, model, payload):
+        """Last-line check inside _request: cap or reject before any spend."""
+        if not isinstance(payload, dict) or not payload.get("messages"):
+            return payload
+        state = self._state(model)
+        window = int(state.get("context_window") or _DEFAULT_CONTEXT_WINDOW)
+        remaining = window - self._input_token_estimate(payload["messages"]) - _CONTEXT_SAFETY_TOKENS
+        if remaining < _MIN_COMPLETION_TOKENS:
+            raise GroqError(
+                "context_too_large",
+                "This request is too large for the selected AI model. Please try a shorter course or question.",
+                400,
+            )
+        requested = int(payload.get("max_tokens") or 0)
+        if requested > remaining:
+            payload = {**payload, "max_tokens": remaining}
+        return payload
 
     def _fit_completion_budget(self, model, messages, requested):
         """Cap ``max_tokens`` so input + completion fits the model window.
@@ -349,6 +424,11 @@ class GroqService:
                 "rate_limited", f"Groq is rate limited. Please retry in about {remaining} seconds.",
                 429, retry_after=remaining, rate_limit_kind=state.get("last_kind"),
             )
+        if not is_catalog:
+            # Centralized last-line enforcement for every completion path:
+            # cap or reject here, before scheduler spend and any HTTP call.
+            payload = self._enforce_context_budget(effective_model, payload)
+            est = self._estimated_tokens(payload)
         slot = _slot_for(self.feature)
         budget = _request_budget.get()
         attempts = min(3, budget["remaining"]) if budget is not None and not is_catalog else 3
@@ -485,6 +565,7 @@ class GroqService:
                                retry_rejection=True):
         max_allowed = self._state(model)["max_tokens"]
         budget = min(max_tokens, max_allowed)
+        messages, budget = self._compact_messages_for_model(model, messages, budget)
         for attempt in range(3):
             effective_budget = self._fit_completion_budget(model, messages, budget)
             payload = {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": effective_budget}
@@ -614,8 +695,9 @@ class GroqService:
         raise last_exc
 
     def _stream_with_model(self, model, messages, *, structured=True, max_tokens=None):
+        messages, effective_budget = self._compact_messages_for_model(model, messages, max_tokens or 1800)
         payload = {"model": model, "messages": messages, "temperature": 0.2,
-                   "max_tokens": self._fit_completion_budget(model, messages, max_tokens or 1800), "stream": True}
+                   "max_tokens": effective_budget, "stream": True}
         if structured:
             payload["response_format"] = {"type": "json_object"}
         est = self._estimated_tokens(payload)

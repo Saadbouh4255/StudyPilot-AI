@@ -8,7 +8,10 @@ import re
 import unicodedata
 from contextlib import nullcontext
 
-from .groq import GroqError, GroqService, bounded_completion, completion_budget, get_service
+from .groq import (
+    GroqError, GroqService, MODEL_LIMITS, bounded_completion, completion_budget,
+    conservative_token_estimate, get_service,
+)
 
 LANGUAGES = {"en": "English", "fr": "French", "ar": "Arabic"}
 # Limit each individual Groq request, not the length of an uploaded document.
@@ -91,6 +94,55 @@ def _passage_index(text, max_chars=320):
 
 def _render_passages(passages):
     return "\n".join(f"[{pid}] {text}" for pid, text in passages.items())
+
+
+def _ranked_passage_subset(passages, details, history, char_budget):
+    """Most relevant passages first, restored to source order for reading."""
+    query = _support_tokens(details or "")
+    for entry in (history or [])[-4:]:
+        if isinstance(entry, dict):
+            query |= _support_tokens(entry.get("content", ""))
+    indexed = list(passages.items())
+    ranked = sorted(
+        range(len(indexed)),
+        key=lambda i: (-len(query & _support_tokens(indexed[i][1])), i),
+    )
+    selected, total = set(), 0
+    for i in ranked:
+        cost = len(indexed[i][1]) + 8
+        if selected and total + cost > char_budget:
+            continue
+        selected.add(i)
+        total += cost
+    return {pid: text for i, (pid, text) in enumerate(indexed) if i in selected}
+
+
+def _fit_passages_for_client(client, course_text, details, history, system, shared_context, output_budget):
+    """Trim passages to this model's window before the prompt is built.
+
+    The returned (text, passages) pair is used for both prompting and
+    validation, so citations always resolve against exactly what was sent.
+    """
+    passages = _passage_index(course_text)
+    model = getattr(client, "model", "")
+    limits = MODEL_LIMITS.get(model, {}) if isinstance(model, str) else {}
+    window = int(limits.get("context_window", 8192))
+    max_completion = int(limits.get("max_completion_tokens", 8192))
+    reserve = min(int(output_budget or 1800), max_completion)
+    reserve = max(reserve, 768) if window >= 4096 else reserve
+    allowance = window - reserve - 512
+    fixed = conservative_token_estimate(system) + conservative_token_estimate(details)
+    fixed += conservative_token_estimate(shared_context or "")
+    for entry in (history or []):
+        if isinstance(entry, dict):
+            fixed += conservative_token_estimate(entry.get("content", ""))
+    passage_allowance = max(600, allowance - fixed)
+    char_budget = int(passage_allowance * 2.5)
+    rendered_chars = sum(len(text) + 8 for text in passages.values())
+    if rendered_chars <= char_budget:
+        return course_text, passages
+    subset = _ranked_passage_subset(passages, details, history, char_budget)
+    return "\n\n".join(subset.values()), subset
 
 
 _SUPPORT_STOP = {
@@ -671,9 +723,9 @@ def run_tutor_stream(course_text, language="en", *, details="", history=None, se
     if details and re.search(r'[\u0600-\u06FF]', details):
         language = 'ar'
     system = _system_prompt("tutor", language)
-    passages = _passage_index(course_text)
-    prompt = _user_prompt(course_text, details, shared_context, passages=passages)
     client = service or get_service("tutor")
+    course_text, passages = _fit_passages_for_client(client, course_text, details, history, system, shared_context, 1800)
+    prompt = _user_prompt(course_text, details, shared_context, passages=passages)
     extractor = _AnswerExtractor()
     for piece in client.chat_stream(system, prompt, context=history, structured=True):
         delta = extractor.feed(piece)
@@ -699,9 +751,9 @@ def run_teachback_stream(course_text, language="en", *, details="", history=None
     if details and re.search(r'[\u0600-\u06FF]', details):
         language = 'ar'
     system = _system_prompt("teach_back", language)
-    passages = _passage_index(course_text)
-    prompt = _user_prompt(course_text, details, shared_context, passages=passages)
     client = service or get_service("teach_back")
+    course_text, passages = _fit_passages_for_client(client, course_text, details, history, system, shared_context, 1800)
+    prompt = _user_prompt(course_text, details, shared_context, passages=passages)
     extractor = _AnswerExtractor()
     for piece in client.chat_stream(system, prompt, context=history, structured=True):
         delta = extractor.feed(piece)
@@ -1000,14 +1052,22 @@ def _run_task(kind, course_text, language="en", *, details="", history=None, ser
     for client_index, client in enumerate(clients):
         retry_hint = ""
         attempts = 1 if background_analysis and len(clients) > 1 else 2
+        # Rebuild the prompt for THIS client's model window before any call:
+        # a fallback with a smaller context never receives the primary's
+        # oversized prompt unchanged, and validation uses the same subset.
+        client_text, client_passages = _fit_passages_for_client(
+            client, course_text, details, history, system, shared_context,
+            3072 if kind == "analysis" else 1800,
+        )
+        client_prompt = _user_prompt(client_text, details, shared_context, passages=client_passages)
         for attempt in range(attempts):
             instructions = system if attempt == 0 else (system + retry_hint)
             # Analysis outputs are the longest; give them a larger budget so
             # reasoning models don't truncate into invalid structured output.
             extra = {"max_tokens": 3072} if kind == "analysis" and isinstance(client, GroqService) else {}
             try:
-                result = client.chat(instructions, prompt, context=history, structured=True, **extra)
-                validated = _validate(result, kind, course_text, passages)
+                result = client.chat(instructions, client_prompt, context=history, structured=True, **extra)
+                validated = _validate(result, kind, client_text, client_passages)
             except GroqError as exc:
                 if exc.code not in ("ungrounded_citation", "invalid_response", "invalid_json") or attempt == attempts - 1:
                     if attempt == attempts - 1 and exc.code in ("ungrounded_citation", "invalid_response", "invalid_json") and client_index < len(clients) - 1:
@@ -1043,7 +1103,7 @@ def _run_task(kind, course_text, language="en", *, details="", history=None, ser
                         json.dumps(validated, ensure_ascii=False),
                         structured=True,
                     )
-                    return _validate(translated, kind, course_text, passages)
+                    return _validate(translated, kind, client_text, client_passages)
             if kind in ("quiz", "corrective_practice") and len(validated.get("questions", [])) >= 4:
                 validated["questions"] = _shuffle_options(validated["questions"])
             return validated

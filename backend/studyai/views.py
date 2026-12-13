@@ -248,8 +248,8 @@ def _recommendations_fingerprint(user, course, language):
         json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _compact_recommendations_context(user, course):
-    """Relevant saved analysis + weak concepts only — never the full course."""
+def _compact_progress_context(user, course):
+    """Relevant mistakes, mastery and saved analysis only — never the full course."""
     from .learning import weak_concept_titles
 
     analysis = course.analysis if isinstance(course.analysis, dict) else {}
@@ -259,6 +259,23 @@ def _compact_recommendations_context(user, course):
     weak = weak_concept_titles(user, course)
     if weak:
         lines.append("Weak concepts: " + ", ".join(weak[:12]))
+    attempts = list(
+        QuizAttempt.objects.filter(user=user, quiz__course=course)
+        .select_related("quiz").order_by("-completed_at")[:3]
+    )
+    if attempts:
+        lines.append("Recent attempts: " + ", ".join(
+            f"{a.correct}/{a.total}" for a in attempts if a.total))
+        wrong_questions = []
+        for attempt in attempts:
+            answers = attempt.answers or []
+            for index, question in enumerate(attempt.quiz.questions or []):
+                if (isinstance(question, dict) and len(wrong_questions) < 12
+                        and index < len(answers)
+                        and answers[index] != question.get("correct_index")):
+                    wrong_questions.append(str(question.get("question", ""))[:140])
+        if wrong_questions:
+            lines.append("Wrong questions: " + " | ".join(wrong_questions))
     for item in (analysis.get("concepts") or [])[:8]:
         if isinstance(item, dict) and item.get("title"):
             lines.append(
@@ -304,8 +321,8 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
             if course.analysis_state != "ready":
                 return _error("course_not_ready", "This course is still being analyzed. Check its progress.", 409)
             course_text = (
-                _compact_recommendations_context(request.user, course)
-                if kind == "recommendations"
+                _compact_progress_context(request.user, course)
+                if kind in ("recommendations", "weaknesses", "study_plan")
                 else course_context(course, kind, details)
             )
         else:
@@ -349,11 +366,12 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
 
             shared_context = shared_learning_context(request.user, course) or None
         recommendation_fingerprint = None
-        if kind == "recommendations":
-            # Personalized recommendations need only progress evidence, not a
-            # full course dump: cap the free-form details and shared context.
+        if kind in ("recommendations", "weaknesses", "study_plan"):
+            # Personalized progress features need only progress evidence, not
+            # a full course dump: cap details and shared context for all.
             details = details[:1800]
             shared_context = (shared_context or "")[:1200] or None
+        if kind == "recommendations":
             recommendation_fingerprint = _recommendations_fingerprint(
                 request.user, course, language)
             if not data.get("regenerate"):

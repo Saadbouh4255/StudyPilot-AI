@@ -92,21 +92,22 @@ class GroqServiceTests(SimpleTestCase):
         self.assertGreater(context.exception.retry_after, 0)
         self.assertEqual(session.request.call_count, 1)
 
-    def test_oversized_request_is_blocked_before_any_http_for_allam(self):
-        session = Mock()
-        service = GroqService(key="k", model="allam-2-7b", feature="recommendations",
-                              session=session, sleep=lambda _: None)
+    def test_oversized_request_is_compacted_before_http_for_allam(self):
+        service, session = self.make_service(completion({"answer": "ok"}))
+        service.model = "allam-2-7b"
         with patch.object(service, "_model_chain", return_value=["allam-2-7b"]):
-            with self.assertRaises(GroqError) as context:
-                service.chat("System", "x" * 30000)
-        self.assertEqual(context.exception.code, "context_too_large")
-        self.assertEqual(context.exception.status, 400)
-        session.request.assert_not_called()
+            result = service.chat("System", "x" * 30000, structured=False)
+        self.assertIn("ok", result)
+        self.assertEqual(session.request.call_count, 1)
+        sent = session.request.call_args.kwargs["json"]
+        self.assertLess(len(sent["messages"][1]["content"]), 30000)
+        self.assertGreaterEqual(sent["max_tokens"], 512)
+        self.assertLessEqual(sent["max_tokens"], 4096)
 
     def test_completion_budget_is_capped_to_remaining_context_window(self):
         service, session = self.make_service(completion({"answer": "ok"}))
         service.model = "allam-2-7b"
-        result = service.chat("System", "y" * 10000, structured=False)
+        result = service.chat("System", "y" * 6000, structured=False)
         self.assertIn("ok", result)
         sent = session.request.call_args.kwargs["json"]
         self.assertLess(sent["max_tokens"], 1800)
@@ -123,6 +124,54 @@ class GroqServiceTests(SimpleTestCase):
         self.assertEqual(context.exception.code, "context_too_large")
         self.assertNotIn("maximum context length is 4096", str(context.exception))
         self.assertEqual(session.request.call_count, 1)
+
+    def test_smaller_fallback_model_receives_compacted_prompt_not_the_oversized_one(self):
+        passages = "\n\n".join(
+            f"[S{i}] {'gravity orbit planet mass attraction ' * 30}" for i in range(1, 21))
+        prompt = f"COURSE SOURCE:\n{passages}\nSTUDENT QUESTION TAIL"
+        service, session = self.make_service(completion({"answer": "ok"}))
+        service.model = "allam-2-7b"
+        with patch.object(service, "_model_chain", return_value=["allam-2-7b"]):
+            service.chat("System", prompt, structured=False)
+        sent = session.request.call_args.kwargs["json"]
+        sent_text = sent["messages"][1]["content"]
+        self.assertLess(len(sent_text), len(prompt))
+        self.assertIn("STUDENT QUESTION TAIL", sent_text)
+        self.assertGreaterEqual(sent["max_tokens"], 512)
+        self.assertLessEqual(sent["max_tokens"], 4096)
+
+    @override_settings(GROQ_FEATURE_FALLBACK_MODELS={"weaknesses": ["openai/gpt-oss-20b"]})
+    def test_fallback_transition_recalculates_budget_for_the_next_model(self):
+        passages = "\n\n".join(
+            f"[S{i}] {'gravity orbit planet mass attraction ' * 30}" for i in range(1, 21))
+        prompt = f"COURSE SOURCE:\n{passages}\nSTUDENT QUESTION TAIL"
+        context_error = response(
+            {"error": {"message": "context_length_exceeded: maximum context length is 4096 tokens"}},
+            status=400)
+        service, session = self.make_service(context_error, completion({"answer": "fallback ok"}))
+        service.model = "allam-2-7b"
+        service.feature = "weaknesses"
+        with patch.object(service, "_model_chain", return_value=["allam-2-7b", "openai/gpt-oss-20b"]):
+            result = service.chat("System", prompt, structured=False)
+        self.assertIn("fallback ok", result)
+        first, second = [call.kwargs["json"] for call in session.request.call_args_list]
+        self.assertEqual(first["model"], "allam-2-7b")
+        self.assertEqual(second["model"], "openai/gpt-oss-20b")
+        # The fallback receives its own recalculated (uncompacted) request.
+        self.assertGreater(len(second["messages"][1]["content"]), len(first["messages"][1]["content"]))
+        self.assertGreater(second["max_tokens"], first["max_tokens"])
+
+    def test_request_layer_rejects_oversized_payload_before_http(self):
+        session = Mock()
+        service = GroqService(key="k", model="allam-2-7b", session=session, sleep=lambda _: None)
+        with patch.object(service, "_model_chain", return_value=["allam-2-7b"]):
+            with self.assertRaises(GroqError) as context:
+                service._request("POST", "chat/completions", payload={
+                    "model": "allam-2-7b", "max_tokens": 1800,
+                    "messages": [{"role": "user", "content": "z" * 30000}],
+                })
+        self.assertEqual(context.exception.code, "context_too_large")
+        session.request.assert_not_called()
 
     def test_cooldown_also_blocks_smaller_requests_and_other_feature_keys(self):
         service, session = self.make_service(response({"data": [{"id": "test-model"}]}))
