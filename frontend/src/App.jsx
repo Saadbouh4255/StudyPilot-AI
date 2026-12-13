@@ -729,10 +729,10 @@ function Dashboard({ data, onNavigate, onCourse, onMistakes, onLanguageChange })
   </div>
 }
 
-const ACCEPTED_EXTS = ['.pdf', '.docx', '.pptx', '.xlsx', '.odt', '.ods', '.odp', '.txt', '.md', '.markdown', '.csv', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff']
+const ACCEPTED_EXTS = ['.pdf', '.docx', '.doc', '.pptx', '.ppt', '.xlsx', '.xls', '.odt', '.ods', '.odp', '.txt', '.md', '.markdown', '.csv', '.tsv', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff']
 const ACCEPT_ATTR = `${ACCEPTED_EXTS.join(',')},application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
 const MAX_COURSE_FILE_BYTES = 20 * 1024 * 1024
-const SUPPORTED_FORMATS_LABEL = 'PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), OpenDocument Text (.odt), OpenDocument Spreadsheet (.ods), OpenDocument Presentation (.odp), Text (.txt), Markdown (.md), CSV (.csv), Image (PNG, JPG, GIF, WebP, BMP, TIFF)'
+const SUPPORTED_FORMATS_LABEL = 'PDF, Word (.docx/.doc), PowerPoint (.pptx/.ppt), Excel (.xlsx/.xls), OpenDocument Text (.odt), OpenDocument Spreadsheet (.ods), OpenDocument Presentation (.odp), Text (.txt), Markdown (.md), CSV (.csv), TSV (.tsv), Image (PNG, JPG, GIF, WebP, BMP, TIFF)'
 
 function validateCourseFile(file) {
   if (!file) return null

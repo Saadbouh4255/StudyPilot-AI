@@ -69,7 +69,12 @@ def _passage_index(text, max_chars=320):
         cleaned = chunk.strip()
         if cleaned:
             passages[f"S{len(passages) + 1}"] = cleaned
-    for raw_line in text.splitlines(keepends=True):
+    # Split on "\n" only: str.splitlines() also breaks on form-feeds,
+    # which would insert invented newlines after every page/slide/sheet
+    # separator and break the exact-slice citation invariant.
+    _parts = text.split("\n")
+    for _i, _part in enumerate(_parts):
+        raw_line = _part + ("\n" if _i < len(_parts) - 1 else "")
         line = raw_line.rstrip("\n")
         if not line.strip():
             if current:

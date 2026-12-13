@@ -60,9 +60,11 @@ changes. Read them before editing backend or frontend code.
 - PDF digital-vs-scanned classification is **coverage-based**
   (`views._pdf_classification`): a few thin/title-only pages with images in
   an otherwise rich document (the `c2 - NoSQL.pdf` regression: 6 of 48
-  pages <40 chars) must stay on the digital path. Scanned-like means most
-  pages thin/empty. Empty-page markers (`[Page N ...]`) measure as zero
-  length in classification.
+  pages <40 chars) must never be *rejected* as "scanned" — they route to
+  the background OCR path when an engine exists (so diagram/screenshot
+  content is not silently ignored) and downgrade to the digital path
+  when none does. Scanned-like means most pages thin/empty. Empty-page
+  markers (`[Page N ...]`) measure as zero length in classification.
 - The 1,000,000-char extracted-text cap applies on **every** path
   (sync, async, worker) — check new branches against it.
 - Every `Course.objects.create` path must set `source_format`
@@ -96,3 +98,22 @@ changes. Read them before editing backend or frontend code.
 - In reports, distinguish what was verified live (Chrome/DB/server log)
   from what is covered only by automated tests or code inspection, and
   state the actual number of provider calls made.
+
+## Zero Regression Policy (mandatory)
+
+- Fixing or adding one feature must never come at the expense of another
+  working feature. Regression prevention is mandatory, not optional.
+- Before making changes, identify all existing features that could be
+  affected, and prefer the smallest change that fixes the problem
+  (do not modify unrelated components unnecessarily).
+- Preserve existing functionality, behavior, design, performance,
+  security, and student data.
+- After every significant modification, re-verify previously working
+  features: run the complete backend and frontend suites, and verify the
+  affected features through real end-to-end testing, not only mocked tests.
+- Add regression tests for every fixed bug before considering it closed.
+- If a modification breaks another feature, fix or revert the responsible
+  change before proceeding; never leave a known-broken suite behind.
+- The task is not complete until existing and newly implemented features
+  have both been verified. Report only verified results and name every
+  remaining limitation explicitly.

@@ -116,7 +116,9 @@ def _extract_course_text(course):
 
             with open(course.source_pdf_path, "rb") as fh:
                 raw = fh.read()
-            text = _extract_doc(raw, os.path.basename(course.source_pdf_path))["text"]
+            text = _extract_doc(
+                raw, os.path.basename(course.source_pdf_path),
+                langs=_ocr_languages(course.language))["text"]
             readable = [text] if text.strip() else []
             if not readable:
                 raise ValueError("no readable text could be extracted")

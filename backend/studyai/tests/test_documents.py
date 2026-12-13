@@ -174,7 +174,10 @@ class FormatDetectionErrorTests(SimpleTestCase):
         self.assert_code("corrupted_document", zip_bytes({"a.txt": "x"}), "fake.pdf")
 
     def test_legacy_office_unsupported(self):
-        self.assert_code("unsupported_format", b"\xd0\xcf\x11\xe0" + b"\x00" * 32, "old.doc")
+        # Legacy .doc/.ppt/.xls are supported formats now; garbage OLE
+        # bytes under those extensions are corrupted, not unsupported.
+        self.assert_code("corrupted_document", b"\xd0\xcf\x11\xe0" + b"\x00" * 64, "old.doc")
+        self.assert_code("unsupported_format", b"\xd0\xcf\x11\xe0" + b"\x00" * 64, "old.bin")
 
     def test_empty_txt_is_empty_document(self):
         self.assert_code("empty_document", b"   \n\n", "empty.txt")
@@ -197,11 +200,15 @@ class FormatDetectionErrorTests(SimpleTestCase):
 
 
 class PdfClassificationTests(SimpleTestCase):
-    def test_c2_like_title_pages_stay_digital(self):
+    def test_c2_like_title_pages_go_background_for_ocr_not_rejected(self):
+        # c2 - NoSQL shape: rich text layer + a few thin title/diagram
+        # pages with images. Not scanned-like (coverage is high), but the
+        # background path is chosen so the worker can OCR the diagram
+        # pages; analyze() downgrades to digital when no OCR engine exists.
         from studyai.views import _pdf_classification
         sections = ["x" * 500] * 42 + ["Title only"] * 6
         has_images = [True] * 48
-        self.assertEqual(_pdf_classification(sections, has_images), (False, False))
+        self.assertEqual(_pdf_classification(sections, has_images), (True, False))
 
     def test_fully_scanned_is_background(self):
         from studyai.views import _pdf_classification
@@ -360,3 +367,88 @@ class TutorAttachmentTests(TestCase):
 
 
 import json  # noqa: E402
+
+
+class LegacyFormatTests(SimpleTestCase):
+    """Real legacy-binary fixtures (Apache POI samples, see POI-LICENSE.txt
+    in fixtures/) plus a generated .xls — zero-regression coverage for
+    DOC/PPT/XLS/TSV support."""
+
+    def _fixture(self, name):
+        import pathlib
+        return (pathlib.Path(__file__).parent / "fixtures" / name).read_bytes()
+
+    def test_legacy_doc_extraction(self):
+        out = extract_document(self._fixture("legacy-word.doc"), "legacy.doc")
+        self.assertEqual(out["format"], "doc")
+        self.assertIn("test of reviewing", out["text"])
+        self.assertIn("Unicode", out["text"])
+
+    def test_legacy_ppt_extraction_per_slide(self):
+        out = extract_document(self._fixture("legacy-slides.ppt"), "legacy.ppt")
+        self.assertEqual(out["format"], "ppt")
+        self.assertEqual(out["unit_kind"], "slide")
+        self.assertGreaterEqual(out["text"].count("\f"), 1)
+        self.assertIn("test title", out["text"])
+        self.assertIn("page two", out["text"])
+
+    def test_legacy_xls_extraction_with_cell_refs(self):
+        out = extract_document(self._fixture("sample.xls"), "sample.xls")
+        self.assertEqual(out["format"], "xls")
+        self.assertEqual(out["unit_kind"], "sheet")
+        self.assertIn("[Notes]", out["text"])
+        self.assertIn("A1: Gravity", out["text"])
+        self.assertIn("B2: 42", out["text"])
+        self.assertIn("café", out["text"])
+
+    def test_tsv_extraction(self):
+        out = extract_document("nom\tvaleur\nAda\t12\n".encode(), "data.tsv")
+        self.assertEqual(out["format"], "tsv")
+        self.assertIn("Ada | 12", out["text"])
+
+
+class FormatFunnelTests(TestCase):
+    """Every AI feature receives extracted content through course_context
+    (or the compact-progress fallback); prove newly supported formats flow
+    through that funnel with their unit separators intact."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        self.user = User.objects.create_user(username="funnelowner", password="pass12345")
+
+    def _course(self, title, data, filename):
+        from studyai.models import Course
+        out = extract_document(data, filename)
+        return Course.objects.create(
+            owner=self.user, title=title, content=out["text"],
+            content_hash=title.lower().replace(" ", "-") + "-hash",
+            language="en", analysis_state="ready", source_format=out["format"])
+
+    def test_all_feature_kinds_receive_pptx_content(self):
+        from studyai.course_processing import course_context
+        course = self._course("Deck", pptx_bytes(), "deck.pptx")
+        kinds = ["analysis", "quiz", "tutor", "teach_back", "explanation",
+                 "knowledge_dna", "exam_rescue", "follow_ups",
+                 "corrective_practice", "mistake_diagnosis", "offline_study_pack"]
+        for kind in kinds:
+            with self.subTest(kind=kind):
+                self.assertIn("Planets circle the sun.", course_context(course, kind, "orbits sun planets"))
+
+    def test_progress_fallback_receives_xlsx_content(self):
+        from studyai.views import _compact_progress_context
+        course = self._course("SheetCourse", xlsx_bytes(), "data.xlsx")
+        brief = _compact_progress_context(self.user, course)
+        self.assertIn("Gravity", brief)
+
+    def test_retrieval_reports_slide_and_sheet_locations(self):
+        from studyai.global_tutor import retrieve_library_passages
+        pptx_course = self._course("Deck2", pptx_bytes(), "deck2.pptx")
+        passages = retrieve_library_passages(self.user, "planets circle sun")
+        slide_passages = [p for p in passages if p["course_id"] == str(pptx_course.id)]
+        self.assertTrue(slide_passages)
+        self.assertTrue(any(p["unit"] == "slide" and p["page"] for p in slide_passages))
+        xlsx_course = self._course("Sheet2", xlsx_bytes(), "data2.xlsx")
+        passages = retrieve_library_passages(self.user, "gravity orbit mass attracts")
+        sheet_passages = [p for p in passages if p["course_id"] == str(xlsx_course.id)]
+        self.assertTrue(sheet_passages)
+        self.assertTrue(any(p["unit"] == "sheet" and p["row"] for p in sheet_passages))

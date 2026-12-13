@@ -368,8 +368,8 @@ describe('Phase C-G UI integration', () => {
     fireEvent.change(input, { target: { files: [new File(['x'], 'song.mp3')] } })
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('song.mp3')
-    expect(alert.textContent).toContain('Word (.docx)')
-    expect(alert.textContent).toContain('PowerPoint (.pptx)')
+    expect(alert.textContent).toContain('Word (.docx/.doc)')
+    expect(alert.textContent).toContain('PowerPoint (.pptx/.ppt)')
   })
 
   it('failed upload keeps the chosen file and title and hides technical detail', async () => {
@@ -407,7 +407,7 @@ describe('Phase C-G UI integration', () => {
       '/weaknesses/': async () => {
         const err = new Error('Groq exploded 500')
         err.code = 'unsupported_format'
-        err.details = { formats: 'PDF, Word (.docx), PowerPoint (.pptx)', max_file_mb: 20, max_chars: 1000000, max_units: 500 }
+        err.details = { formats: 'PDF, Word (.docx/.doc), PowerPoint (.pptx/.ppt)', max_file_mb: 20, max_chars: 1000000, max_units: 500 }
         throw err
       },
     })
@@ -416,8 +416,52 @@ describe('Phase C-G UI integration', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Analyser les points faibles/ }))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('format pris en charge')
-    expect(alert.textContent).toContain('Word (.docx)')
+    expect(alert.textContent).toContain('Word (.docx/.doc)')
     expect(alert.textContent).not.toContain('Groq')
+    expect(alert.closest('main')).not.toBeNull()
+  })
+
+  it('Google import explains itself in English when unavailable', async () => {
+    mockBackend({
+      '/courses/analyze/': async () => {
+        const err = new Error('google_not_configured on server')
+        err.code = 'google_not_configured'
+        err.details = {}
+        throw err
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add course' }))
+    fireEvent.change(document.getElementById('drive-url'), {
+      target: { value: 'https://docs.google.com/document/d/abcdefghijklmnop123456/edit' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Google import is not available')
+    expect(alert.textContent).toContain('Export your document')
+    expect(alert.textContent).not.toContain('google_not_configured')
+  })
+
+  it('daily limit message in Arabic shows a retry time only from the provider delay', async () => {
+    const arabicProfile = { ...profile, language: 'ar' }
+    mockBackend({
+      '/auth/me/': async () => arabicProfile,
+      '/dashboard/': async () => ({ profile: arabicProfile, stats, recent_courses: [], recent_results: [] }),
+      '/weaknesses/': async () => {
+        const err = new Error('daily limit reached on server')
+        err.code = 'quota_exceeded'
+        err.kind = 'daily'
+        err.retryAfter = 3600
+        throw err
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'خطة الدراسة' }))
+    fireEvent.click(await screen.findByRole('button', { name: /حلّل نقاط الضعف/ }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('الخدمة اليومي')
+    expect(alert.textContent).toMatch(/\d{1,2}:\d{2}/)
     expect(alert.closest('main')).not.toBeNull()
   })
 

@@ -7,3 +7,5 @@ arabic-reshaper>=3,<4
 python-bidi>=0.6,<1
 rapidocr-onnxruntime>=1.4,<2
 google-auth>=2.29,<3
+xlrd>=2.0,<3
+olefile>=0.46,<1

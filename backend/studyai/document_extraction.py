@@ -44,12 +44,18 @@ FORMATS = {
     "csv": ((".csv",), "CSV (.csv)"),
     "image": ((".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"),
               "Image (PNG, JPG, GIF, WebP, BMP, TIFF)"),
+    # Legacy binary Office formats (OLE containers), parsed by dedicated
+    # extractors below (piece-table / record-walk / xlrd BIFF reader).
+    "doc": ((".doc",), "Word (.doc)"),
+    "ppt": ((".ppt",), "PowerPoint (.ppt)"),
+    "xls": ((".xls",), "Excel (.xls)"),
+    "tsv": ((".tsv",), "TSV (.tsv)"),
 }
 _EXT_TO_FORMAT = {ext: fmt for fmt, (exts, _label) in FORMATS.items() for ext in exts}
 SUPPORTED_EXTENSIONS = sorted(_EXT_TO_FORMAT)
 SUPPORTED_LABELS = ", ".join(FORMATS[f][1] for f in
-                             ("pdf", "docx", "pptx", "xlsx", "odt", "ods", "odp",
-                              "txt", "markdown", "csv", "image"))
+                             ("pdf", "docx", "doc", "pptx", "ppt", "xlsx", "xls",
+                              "odt", "ods", "odp", "txt", "markdown", "csv", "tsv", "image"))
 
 
 class DocumentError(Exception):
@@ -96,18 +102,21 @@ def detect_format(data, filename=""):
                 "The file content does not match its extension or is damaged.")
         raise _unsupported("This ZIP-based file type is not supported.")
     if head.startswith(b"\xd0\xcf\x11\xe0"):
-        # Legacy binary Office (doc/xls/ppt) or an encrypted Office file.
-        if ext in (".doc", ".xls", ".ppt"):
-            raise _unsupported(
-                "Legacy Office documents (.doc, .xls, .ppt) are not supported; "
-                "save the file in the modern .docx/.xlsx/.pptx format.")
+        # Legacy binary Office (doc/xls/ppt) or an encrypted Office file;
+        # the extractors distinguish them via the OLE stream directory.
+        if ext in (".doc", ".ppt", ".xls"):
+            return _EXT_TO_FORMAT[ext]
+        if by_ext is not None:
+            raise DocumentError(
+                "corrupted_document",
+                "The file content does not match its extension or is damaged.")
         raise _unsupported("This file type is not supported.")
     if (head.startswith(b"\x89PNG\r\n\x1a\n") or head.startswith(b"\xff\xd8\xff")
             or head.startswith((b"GIF87a", b"GIF89a")) or head[:4] == b"RIFF"
             and head[8:12] == b"WEBP" or head.startswith(b"BM")
             or head.startswith((b"II*\x00", b"MM\x00*"))):
         return "image"
-    if by_ext in ("txt", "markdown", "csv"):
+    if by_ext in ("txt", "markdown", "csv", "tsv"):
         return by_ext
     if by_ext == "pdf":
         raise DocumentError("corrupted_document", "This PDF file is damaged or not a real PDF.")
@@ -134,13 +143,39 @@ def ocr_available():
         return False
 
 
+_TESS_LANG_CACHE = None
+
+
+def _tesseract_auto_langs(binary):
+    """Available.eng/fra/ara intersection, cached; '' if binary unusable."""
+    global _TESS_LANG_CACHE
+    if _TESS_LANG_CACHE is not None:
+        return _TESS_LANG_CACHE
+    found = ""
+    try:
+        out = subprocess.run([binary, "--list-langs"], capture_output=True,
+                             text=True, timeout=20, check=False)
+        available = {ln.strip() for ln in out.stdout.splitlines()[1:] if ln.strip()}
+        found = "+".join(ln for ln in ("eng", "fra", "ara") if ln in available)
+    except (OSError, subprocess.SubprocessError):
+        found = ""
+    _TESS_LANG_CACHE = found
+    return found
+
+
 def _ocr_with_tesseract(image_path, langs=None):
     binary = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract")
     if not binary:
         return None
-    cmd = [binary, image_path, "stdout", "--psm", "3"]
+    if not langs:
+        # No caller-specified language: let Tesseract use every installed
+        # language among eng/fra/ara so Arabic/French scans also work.
+        langs = _tesseract_auto_langs(binary) or None
+    # tesseract CLI: options (e.g. -l) come AFTER the output target.
+    cmd = [binary, image_path, "stdout"]
     if langs:
-        cmd[2:2] = ["-l", langs]
+        cmd += ["-l", langs]
+    cmd += ["--psm", "3"]
     try:
         out = subprocess.run(cmd, capture_output=True, timeout=180, check=False)
     except (OSError, subprocess.SubprocessError):
@@ -168,7 +203,7 @@ def _ocr_with_rapidocr(image_path):
 def ocr_image_file(image_path, langs=None):
     """OCR one image file. Returns text, or raises DocumentError."""
     text = _ocr_with_tesseract(image_path, langs)
-    if text is None:
+    if not text:
         text = _ocr_with_rapidocr(image_path)
     if text is None:
         raise DocumentError(
@@ -302,19 +337,26 @@ def _extract_markdown(data):
     return _finish(_join_units(units), "markdown", "section")
 
 
-def _extract_csv(data):
+def _extract_csv(data, fmt="csv", fixed_delimiter=None):
     text = _decode_text(data)
     sample = text[:4096]
-    try:
-        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
-        delimiter = dialect.delimiter
-    except csv.Error:
-        delimiter = ";" if sample.count(";") > sample.count(",") else ","
+    if fixed_delimiter:
+        delimiter = fixed_delimiter
+    else:
+        try:
+            dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
+            delimiter = dialect.delimiter
+        except csv.Error:
+            delimiter = ";" if sample.count(";") > sample.count(",") else ","
     rows = []
     for row in csv.reader(io.StringIO(text), delimiter=delimiter):
         if any(cell.strip() for cell in row):
             rows.append(" | ".join(cell.strip() for cell in row))
-    return _finish(_join_units(["\n".join(rows)]), "csv", "sheet")
+    return _finish(_join_units(["\n".join(rows)]), fmt, "sheet")
+
+
+def _extract_tsv(data):
+    return _extract_csv(data, fmt="tsv", fixed_delimiter="\t")
 
 
 # --------------------------------------------------------------------------
@@ -580,6 +622,214 @@ def _extract_odp(data):
 
 
 # --------------------------------------------------------------------------
+# Legacy binary Office: DOC (piece table), PPT (record walk), XLS (xlrd)
+# --------------------------------------------------------------------------
+
+def _open_ole(data):
+    try:
+        import olefile
+    except ImportError as exc:  # pragma: no cover - declared dependency
+        raise DocumentError(
+            "corrupted_document", "Legacy Office support is unavailable on the server.") from exc
+    try:
+        ole = olefile.OleFileIO(io.BytesIO(data))
+    except Exception as exc:
+        raise DocumentError("corrupted_document", "This file is a damaged OLE document.") from exc
+    names = ["/".join(parts) for parts in ole.listdir(streams=True, storages=False)]
+    if any("EncryptionInfo" in n for n in names):
+        ole.close()
+        raise DocumentError(
+            "protected_document", "This file is password-protected and cannot be opened.")
+    return ole
+
+
+def _doc_clean(text):
+    text = text.replace("\x07", "\n").replace("\r", "\n")
+    return "".join(ch for ch in text if ch in "\n\t" or ord(ch) >= 32)
+
+
+def _extract_doc(data):
+    """Legacy Word .doc: locate the PlcPcd piece table in the table stream
+    and decode each piece (cp1252-compressed or UTF-16LE), validated on
+    real-world documents. Candidates are scored by printable ratio and by
+    total length against the FIB fcMin/fcMac text range."""
+    import struct
+
+    ole = _open_ole(data)
+    try:
+        if not ole.exists("WordDocument"):
+            raise DocumentError("corrupted_document", "Missing WordDocument stream.")
+        word = ole.openstream("WordDocument").read()
+        table = None
+        for stream_name in ("1Table", "0Table"):
+            if ole.exists(stream_name):
+                table = ole.openstream(stream_name).read()
+                break
+        if table is None:
+            raise DocumentError("corrupted_document", "Missing document table stream.")
+    finally:
+        ole.close()
+    if len(word) < 32 or struct.unpack_from("<H", word, 0)[0] != 0xA5EC:
+        raise DocumentError("corrupted_document", "This is not a readable Word document.")
+    fc_min, fc_mac = struct.unpack_from("<II", word, 24)
+    expected_chars = max(0, fc_mac - fc_min)
+
+    def decode_candidate(acp, pcd_base):
+        pieces = []
+        for i in range(len(acp) - 1):
+            chars = acp[i + 1] - acp[i]
+            if chars <= 0:
+                pieces.append("")
+                continue
+            raw = struct.unpack_from("<I", table, pcd_base + i * 8 + 2)[0]
+            if raw & 0x40000000:
+                fc = (raw & 0x3FFFFFFF) // 2
+                pieces.append(word[fc:fc + chars].decode("cp1252", "replace"))
+            else:
+                fc = raw & 0x3FFFFFFF
+                pieces.append(word[fc:fc + chars * 2].decode("utf-16le", "replace"))
+        return "".join(pieces)
+
+    best = None
+    for i in range(len(table) - 5):
+        if table[i] != 0x02:  # PlcPcd entry type
+            continue
+        cb = struct.unpack_from("<I", table, i + 1)[0]
+        if cb < 16 or (cb - 4) % 12 or i + 5 + cb > len(table):
+            continue
+        n_pieces = (cb - 4) // 12
+        if n_pieces < 1 or n_pieces > 1000:
+            continue
+        acp = struct.unpack_from("<%di" % (n_pieces + 1), table, i + 5)
+        if acp[0] != 0 or any(acp[j] > acp[j + 1] for j in range(n_pieces)):
+            continue
+        try:
+            decoded = decode_candidate(acp, i + 5 + 4 * (n_pieces + 1))
+        except Exception:
+            continue
+        if not decoded.strip():
+            continue
+        printable = sum(1 for ch in decoded
+                        if ch in "\n\t\r" or ord(ch) >= 32) / len(decoded)
+        score = printable * 1000 - abs(len(decoded) - expected_chars) / 100.0
+        if best is None or score > best[0]:
+            best = (score, decoded)
+    if best is None:
+        raise DocumentError("corrupted_document", "No readable text pieces found in this Word document.")
+    return _finish(_doc_clean(best[1]), "doc", "section")
+
+
+def _ppt_atom_text(body):
+    # TextCharsAtom bodies are nominally UTF-16LE, but some generators
+    # store plain bytes; detect by the zero-byte pattern on odd offsets.
+    if len(body) >= 4:
+        odd_zeros = sum(1 for k in range(1, len(body), 2) if body[k] == 0)
+        if odd_zeros / max(1, len(body) // 2) > 0.3:
+            return body.decode("utf-16le", "replace")
+    return body.decode("cp1252", "replace")
+
+
+def _extract_ppt(data):
+    """Legacy PowerPoint .ppt: walk records; containers have version
+    nibble 0xF in the first header word. Text atoms (4008/4009) found
+    inside Slide containers (1006) form one unit per slide."""
+    import struct
+
+    ole = _open_ole(data)
+    try:
+        if not ole.exists("PowerPoint Document"):
+            raise DocumentError("corrupted_document", "Missing PowerPoint Document stream.")
+        data_stream = ole.openstream("PowerPoint Document").read()
+    finally:
+        ole.close()
+
+    def walk(off, end):
+        while off + 8 <= end:
+            ver, rtype, rlen = struct.unpack_from("<HHI", data_stream, off)
+            body_start, body_end = off + 8, off + 8 + rlen
+            if body_end > end or rlen < 0:
+                return
+            yield ver, rtype, body_start, rlen
+            if (ver & 0xF) == 0xF:
+                yield from walk(body_start, body_end)
+            off = body_end
+
+    slides, current = [], None
+    orphan = []
+    for ver, rtype, body_start, rlen in walk(0, len(data_stream)):
+        if rtype == 1006:  # Slide container
+            current = []
+            slides.append(current)
+            continue
+        if rtype in (4008, 4009):
+            text = _doc_clean(_ppt_atom_text(data_stream[body_start:body_start + rlen])).strip()
+            if len(text) < 2 or not any(ch.isalpha() for ch in text):
+                continue
+            printable = sum(1 for ch in text if ch in "\n\t" or ord(ch) >= 32) / len(text)
+            if printable < 0.8:
+                continue
+            (current if current is not None else orphan).append(text)
+    units = ["\n".join(s) for s in slides if s]
+    if orphan and not units:
+        units = ["\n".join(orphan)]
+    if not units:
+        raise DocumentError("corrupted_document", "No slides with text found in this PowerPoint file.")
+    return _finish(_join_units(units), "ppt", "slide")
+
+
+def _extract_xls(data):
+    try:
+        import xlrd
+    except ImportError as exc:  # pragma: no cover - declared dependency
+        raise DocumentError(
+            "corrupted_document", "Legacy Excel support is unavailable on the server.") from exc
+
+    def _check_encrypted(raw):
+        if raw[:8] == b"\xd0\xcf\x11\xe0":
+            _open_ole(raw)  # raises protected_document when encrypted
+
+    _check_encrypted(data)
+    try:
+        book = xlrd.open_workbook(file_contents=data)
+    except Exception as exc:
+        raise DocumentError("corrupted_document", "This Excel file could not be read.") from exc
+    units = []
+    for sheet in book.sheets():
+        lines = []
+        for r in range(sheet.nrows):
+            cells = []
+            for c in range(sheet.ncols):
+                cell = sheet.cell(r, c)
+                if cell.ctype == xlrd.XL_CELL_EMPTY:
+                    continue
+                if cell.ctype == xlrd.XL_CELL_DATE:
+                    try:
+                        value = str(xlrd.xldate_as_datetime(cell.value, book.datemode).date())
+                    except Exception:
+                        value = str(cell.value)
+                elif cell.ctype == xlrd.XL_CELL_NUMBER and float(cell.value).is_integer():
+                    value = str(int(cell.value))
+                elif cell.ctype == xlrd.XL_CELL_BOOLEAN:
+                    value = "TRUE" if cell.value else "FALSE"
+                else:
+                    value = str(cell.value).strip()
+                if value:
+                    # Spreadsheet column letters (A..Z, AA..): xlrd 2.x has
+                    # no public colname helper.
+                    label, n = "", c + 1
+                    while n:
+                        n, rem = divmod(n - 1, 26)
+                        label = chr(65 + rem) + label
+                    cells.append(f"{label}{r + 1}: {value}")
+            if cells:
+                lines.append(" | ".join(cells))
+        if lines:
+            lines[0] = f"[{sheet.name}] " + lines[0]
+        units.append("\n".join(lines))
+    return _finish(_join_units(units), "xls", "sheet")
+
+
+# --------------------------------------------------------------------------
 # Images (OCR)
 # --------------------------------------------------------------------------
 
@@ -608,6 +858,10 @@ _EXTRACTORS = {
     "odt": _extract_odt,
     "ods": _extract_ods,
     "odp": _extract_odp,
+    "tsv": _extract_tsv,
+    "doc": _extract_doc,
+    "ppt": _extract_ppt,
+    "xls": _extract_xls,
 }
 
 

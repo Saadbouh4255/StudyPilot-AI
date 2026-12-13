@@ -1521,7 +1521,14 @@ def _pdf_classification(sections, has_images):
     # Scanned-like is a proportion, not an absolute char count: a tiny
     # legitimate one-page document must stay on the digital path.
     scanned_like = (thin_or_empty / total) > 0.5
-    return bool(scanned_like or empty_image > 0), bool(scanned_like)
+    # Thin pages carrying images (slide titles over screenshots/diagrams)
+    # also go to the background path so the worker can OCR their visual
+    # content instead of silently ignoring it. When no OCR engine is
+    # available, analyze() downgrades non-scanned documents back to the
+    # digital path (text layer kept, markers visible) rather than failing.
+    thin_image = sum(1 for ln, img in zip(lengths, has_images)
+                     if 0 < ln < OCR_MIN_PAGE_CHARS and img)
+    return bool(scanned_like or empty_image > 0 or thin_image > 0), bool(scanned_like)
 
 
 def _store_image_course_background(request, uploaded, data, title_stem):

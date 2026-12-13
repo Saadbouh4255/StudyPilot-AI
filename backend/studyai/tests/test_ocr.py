@@ -16,6 +16,76 @@ from studyai.views import _extract_pdf_sections
 LONG = "Gravity keeps planets in orbit and mass attracts mass across distance in space."
 
 
+def _render_text_image(lines):
+    from PIL import Image, ImageDraw, ImageFont
+    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 44)
+    img = Image.new("RGB", (1600, 120 * len(lines) + 80), "white")
+    draw = ImageDraw.Draw(img)
+    y = 40
+    for line in lines:
+        draw.text((30, y), line, fill="black", font=font)
+        y += 120
+    buffer = io.BytesIO()
+    img.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+class OcrLanguageAccuracyTests(TestCase):
+    """Measured OCR accuracy per language on generated document images
+    (engine: system Tesseract when available, else RapidOCR — which has
+    no Arabic model, so the Arabic case requires Tesseract ara)."""
+
+    def _ratio(self, expected, got):
+        import difflib, re
+        norm = lambda s: re.sub(r"\s+", " ", s).strip().lower()
+        return difflib.SequenceMatcher(None, norm(expected), norm(got)).ratio()
+
+    def test_english_image_accuracy(self):
+        from studyai.document_extraction import extract_document
+        lines = ["Gravity keeps planets in orbit", "Mass attracts mass across distance"]
+        out = extract_document(_render_text_image(lines), "en.png")["text"]
+        self.assertGreaterEqual(self._ratio(" ".join(lines), out), 0.85)
+
+    def test_french_image_accuracy(self):
+        from studyai.document_extraction import extract_document
+        lines = ["Les bases de données orientées documents", "MongoDB conserve les documents en JSON"]
+        out = extract_document(_render_text_image(lines), "fr.png")["text"]
+        self.assertGreaterEqual(self._ratio(" ".join(lines), out), 0.85)
+
+    def test_arabic_image_accuracy_with_tesseract(self):
+        import subprocess
+
+        ok, cmd = _tesseract_available()
+        if not ok:
+            self.skipTest("tesseract binary not available")
+        env = dict(os.environ)
+        extracted = "/tmp/opencode/tess/root"
+        if os.path.isdir(extracted):
+            env.setdefault("TESSDATA_PREFIX", f"{extracted}/usr/share/tesseract-ocr/5/tessdata")
+            env["LD_LIBRARY_PATH"] = f"{extracted}/usr/lib/x86_64-linux-gnu:" + env.get("LD_LIBRARY_PATH", "")
+        listed = subprocess.run([cmd, "--list-langs"], capture_output=True, text=True, env=env)
+        if "ara" not in listed.stdout:
+            self.skipTest("tesseract ara traineddata not available")
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+
+        lines = ["الجاذبية تحافظ على الكواكب في مداراتها", "الكتلة تجذب الكتل عبر المسافة"]
+        reshaped = [get_display(arabic_reshaper.reshape(line)) for line in lines]
+        from studyai.document_extraction import ocr_image_bytes
+
+        with patch.dict(os.environ, {"TESSERACT_CMD": cmd,
+                                     "TESSDATA_PREFIX": env.get("TESSDATA_PREFIX", ""),
+                                     "LD_LIBRARY_PATH": env.get("LD_LIBRARY_PATH", "")}):
+            got = ocr_image_bytes(_render_text_image(reshaped), "ara")
+        # PIL draws the reshaped string left-to-right, so Tesseract may
+        # return words in reverse order; recognize each word either way.
+        hits = 0
+        for word in " ".join(lines).split():
+            if word in got or word[::-1] in got:
+                hits += 1
+        self.assertGreaterEqual(hits, 6, f"got: {got!r}")
+
+
 class OcrFallbackUnitTests(TestCase):
     def _reader(self, n=2):
         return SimpleNamespace(pages=[object() for _ in range(n)])
