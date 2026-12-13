@@ -6,7 +6,7 @@ from django.test import Client, TestCase
 
 from studyai.models import (
     Course, CourseConcept, ConceptRelation, ConceptMastery,
-    ExamPlan, ExamPlanTask, OfflinePack,
+    ExamPlan, ExamPlanTask, MistakeCase, OfflinePack, Quiz, QuizAttempt,
 )
 
 
@@ -97,6 +97,99 @@ class FeatureApiTests(TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn('variables and assignment', result['summary'])
         self.assertEqual(result['source_quote'], quote)
+
+    def make_attempt(self, user=None):
+        user = user or self.user
+        course = make_course(user)
+        course.analysis = {
+            'summary': 'Gravity summary', 'source_quote': 'Gravity keeps planets in orbit.',
+            'concepts': [{'title': 'Gravity', 'detail': 'Mass attracts mass across distance.',
+                          'source_quote': 'Gravity keeps planets in orbit.'}],
+            'revision_notes': [{'title': 'Rockets', 'detail': 'A rocket uses thrust.',
+                                'source_quote': 'Mass attracts mass.'}],
+            'key_definitions': [{'term': 'Orbit', 'definition': 'A curved path around a mass.',
+                                 'source_quote': 'Gravity keeps planets in orbit.'}],
+        }
+        course.save(update_fields=['analysis'])
+        questions = [
+            {'question': 'What keeps planets in orbit?', 'options': ['Wind', 'Gravity', 'Rain', 'Sound'],
+             'correct_index': 1, 'explanation': 'Gravity keeps planets in orbit.',
+             'source_quote': 'Gravity keeps planets in orbit.'},
+            {'question': 'What attracts mass?', 'options': ['Wind', 'Rain', 'Mass', 'Sound'],
+             'correct_index': 2, 'explanation': 'Mass attracts mass across distance.',
+             'source_quote': 'Mass attracts mass.'},
+            {'question': 'What is an orbit?', 'options': ['A straight line', 'A curved path', 'A pause', 'A signal'],
+             'correct_index': 1, 'explanation': 'An orbit is a curved path around a mass.',
+             'source_quote': 'Gravity keeps planets in orbit.'},
+        ]
+        quiz = Quiz.objects.create(course=course, questions=questions)
+        attempt = QuizAttempt.objects.create(
+            user=user, quiz=quiz, answers=[0, 2, 3], correct=1, total=3)
+        return course, quiz, attempt
+
+    @patch('studyai.views.run_task')
+    def test_mistake_detective_reuses_saved_attempt_without_provider_call(self, mock_run):
+        self.auth()
+        _, _, attempt = self.make_attempt()
+        MistakeCase.objects.create(
+            user=self.user, originating_attempt=attempt, question_index=0,
+            hypothesis='The student may think moving air holds planets in orbit.',
+            supporting_quotes=['Gravity keeps planets in orbit.'], confidence='medium')
+        res = self.client.get('/api/mistake-detective/', {'attempt_id': str(attempt.id)})
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data['selected_attempt']['id'], str(attempt.id))
+        self.assertEqual(data['selected_attempt']['course_id'], data['courses'][0]['id'])
+        self.assertEqual(data['wrong_count'], 2)
+        self.assertEqual(data['diagnosed_count'], 1)
+        first, second = data['wrong_items']
+        self.assertEqual(first['selected_text'], 'Wind')
+        self.assertEqual(first['correct_text'], 'Gravity')
+        self.assertEqual(first['source_quote'], 'Gravity keeps planets in orbit.')
+        self.assertIn('moving air', first['diagnosis']['hypothesis'])
+        self.assertTrue(first['recommendations'])
+        self.assertEqual(second['question_index'], 2)
+        self.assertIsNone(second['diagnosis'])
+        mock_run.assert_not_called()
+
+    def test_mistake_detective_is_owner_scoped(self):
+        self.auth()
+        _, _, attempt = self.make_attempt()
+        other_course, _, other_attempt = self.make_attempt(self.other)
+        res = self.client.get('/api/mistake-detective/', {'attempt_id': str(other_attempt.id)})
+        self.assertEqual(res.status_code, 404)
+        res = self.client.get('/api/mistake-detective/')
+        self.assertEqual([c['id'] for c in res.json()['courses']], [str(attempt.quiz.course_id)])
+
+    @patch('studyai.views.get_service')
+    @patch('studyai.views.run_task')
+    def test_attempt_mistake_diagnosis_links_case_and_reuses_it(self, mock_run, mock_get_service):
+        self.auth()
+        course, _, attempt = self.make_attempt()
+        mock_run.return_value = {
+            'mistake': [{'question': 'What keeps planets in orbit?', 'selected_option': 0,
+                         'is_correct': False, 'explanation': 'Gravity, not wind, holds the orbit.'}],
+            'misconceptions': [{'title': 'Moving air', 'detail': 'The student may credit moving air.',
+                                'source_quote': 'Gravity keeps planets in orbit.'}],
+            'correct_option': 1,
+        }
+        payload = {'course_id': str(course.id), 'attempt_id': str(attempt.id), 'question_index': 0}
+        res = self.client.post('/api/mistake-diagnosis/', data=json.dumps(payload), content_type='application/json')
+        self.assertEqual(res.status_code, 200, res.content)
+        data = res.json()
+        self.assertFalse(data['cached'])
+        self.assertEqual(data['attempt_id'], str(attempt.id))
+        self.assertEqual(data['selected_index'], 0)
+        self.assertEqual(data['correct_index'], 1)
+        case = MistakeCase.objects.get(user=self.user, originating_attempt=attempt, question_index=0)
+        self.assertEqual(case.observations.count(), 1)
+        self.assertEqual(case.observations.get().selected_option, 0)
+        res = self.client.post('/api/mistake-diagnosis/', data=json.dumps(payload), content_type='application/json')
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()['cached'])
+        self.assertEqual(res.json()['mistake_case_id'], str(case.id))
+        mock_run.assert_called_once()
+        mock_get_service.assert_called_once_with('mistake_diagnosis', priority=0)
 
     @patch('studyai.views.run_task')
     def test_teach_back_persists_session_and_turns(self, mock_run):

@@ -38,6 +38,7 @@ urlpatterns = [
     path("api/knowledge-dna/", views.knowledge_dna),
     path("api/courses/<uuid:course_id>/knowledge-dna/", views.course_knowledge_dna),
     path("api/mistake-diagnosis/", views.mistake_diagnosis),
+    path("api/mistake-detective/", views.mistake_detective),
     path("api/teach-back/", views.teach_back),
     path("api/exam-rescue/", views.exam_rescue),
     path("api/offline-study-pack/", views.offline_study_pack),

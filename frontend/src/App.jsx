@@ -396,7 +396,7 @@ function StatCard({ icon: Icon, label, value, detail, tone }) {
       {detail && <span className="stat-detail">{detail}</span>}</div></div>
 }
 
-function Dashboard({ data, onNavigate, onCourse, onLanguageChange }) {
+function Dashboard({ data, onNavigate, onCourse, onMistakes, onLanguageChange }) {
   const stats = data?.stats || {}
   const profile = data?.profile || {}
   const first = (profile.username || 'Student').split(' ')[0]
@@ -419,7 +419,7 @@ function Dashboard({ data, onNavigate, onCourse, onLanguageChange }) {
   const tasks = (data?.recent_courses || []).slice(0, 4).map((c) => {
     const r = resultByTitle[c.title]
     if (!r) return { id: c.id, title: tr(`Take your first quiz: ${c.title}`, `Faites votre premier quiz : ${c.title}`, `أكمل أول اختبار: ${c.title}`), detail: tr('Not practiced yet', 'Pas encore pratiqué', 'لم يتم التدرب بعد'), pill: 'New', pillClass: 'pill-new' }
-    if (r.correct < r.total) return { id: c.id, title: `Review: ${c.title}`, detail: `Last quiz ${r.correct}/${r.total}`, pill: 'Review', pillClass: 'pill-review' }
+    if (r.correct < r.total) return { id: c.id, attemptId: r.id, title: tr(`Review your mistakes: ${c.title}`, `Revoir vos erreurs : ${c.title}`, `راجع أخطاءك: ${c.title}`), detail: `Last quiz ${r.correct}/${r.total}`, pill: 'Review', pillClass: 'pill-review' }
     return { id: c.id, title: tr(`Practice more: ${c.title}`, `Continuez à pratiquer : ${c.title}`, `تابع التدرب: ${c.title}`), detail: tr(`Last quiz ${r.correct}/${r.total}`, `Dernier quiz ${r.correct}/${r.total}`, `آخر اختبار ${r.correct}/${r.total}`), pill: 'Strong', pillClass: 'pill-ok' }
   })
   return <div className="dashboard-dark">
@@ -480,7 +480,7 @@ function Dashboard({ data, onNavigate, onCourse, onLanguageChange }) {
       <section className="surface inner-card">
         <div className="card-heading"><div><span className="eyebrow">{tr('STAY ON TRACK', 'RESTEZ SUR LA VOIE', 'ابقَ على المسار')}</span><h3>{tr('Upcoming Study Tasks', 'Tâches à venir', 'مهام قادمة')}</h3></div>
           <button className="link-arrow" onClick={() => onNavigate('plan')}>{tr('View plan', 'Voir le plan', 'عرض الخطة')} <ArrowRight size={15} /></button></div>
-        {tasks.length ? <div className="tasks-list">{tasks.map((task) => <button key={task.id} className="task-row" onClick={() => onCourse(task.id, 2)}>
+        {tasks.length ? <div className="tasks-list">{tasks.map((task) => <button key={task.id} className="task-row" onClick={() => task.attemptId && onMistakes ? onMistakes(task.id, task.attemptId) : onCourse(task.id, 2)}>
           <span className="task-box" aria-hidden="true" />
           <span className="task-text"><strong>{task.title}</strong>{task.detail && <small>{task.detail}</small>}</span>
           <span className={`task-pill ${task.pillClass}`}>{task.pill === 'New' ? tr('New', 'Nouveau', 'جديد') : task.pill === 'Review' ? tr('Review', 'Révision', 'مراجعة') : tr('Strong', 'Solide', 'قوي')}</span></button>)}</div>
@@ -603,9 +603,9 @@ function CourseList({ courses, open, onUpload, busy, autofocus }) {
   </>
 }
 
-function QuizPanel({ course, run, busy, refresh, notify, user }) {
-  const [generated, setGenerated] = useState(null)
-  const [quizId, setQuizId] = useState(null)
+function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated = null, onOpenMistakes }) {
+  const [generated, setGenerated] = useState(initialGenerated)
+  const [quizId, setQuizId] = useState(initialGenerated?.quiz_id || initialGenerated?.id || null)
   const [answers, setAnswers] = useState({})
   const [result, setResult] = useState(null)
   const [mistakes, setMistakes] = useState({})
@@ -626,6 +626,14 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
     ...(course.concepts || []).map((c) => (typeof c === 'string' ? c : c.title)).filter(Boolean),
   ])]
   const s = uiText(user?.language || 'en')
+  const tr3 = (en, fr, ar) => (user?.language === 'fr' ? fr : user?.language === 'ar' ? ar : en)
+  useEffect(() => {
+    if (initialGenerated) {
+      setGenerated(initialGenerated)
+      setQuizId(initialGenerated.quiz_id || initialGenerated.id || null)
+      setResult(null); setAnswers({}); setMistakes({})
+    }
+  }, [initialGenerated])
   const requestedCount = countPreset === 'custom'
     ? Math.min(50, Math.max(1, Number.parseInt(customCount, 10) || 0))
     : Number.parseInt(countPreset, 10)
@@ -793,10 +801,11 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
         {result && result.answers?.[index] !== question.correct_index && <div className="top-gap">
           <div className="action-row">
           <button type="button" className="button outline small" onClick={async () => {
-            const data = await run('/mistake-diagnosis/', { course_id: course.id, details: `Question: ${question.question}\nSelected: ${question.options[result.answers[index]] || ''}\nCorrect: ${question.options[question.correct_index] || ''}` })
+            const data = await run('/mistake-diagnosis/', { course_id: course.id, attempt_id: result.attempt_id, question_index: index, language: user?.language || 'en', details: `Question: ${question.question}\nSelected: ${question.options[result.answers[index]] || ''}\nCorrect: ${question.options[question.correct_index] || ''}` })
             if (data) setMistakes((m) => ({ ...m, [index]: data }))
           }}>Understand my mistake</button>
           <button type="button" className="button primary small" disabled={busy} onClick={() => generateCorrective(question)}><Target size={15} /> Corrective practice</button>
+          {onOpenMistakes && <button type="button" className="button outline small" onClick={() => onOpenMistakes(course.id, result.attempt_id)}><FileQuestion size={15} /> {tr3('Open in Mistake Detective', "Ouvrir dans le Détective d'erreurs", 'افتح في محقق الأخطاء')}</button>}
           </div>
           {mistakes[index] && <div className="answer-explanation top-gap"><strong>Possible misconception (hypothesis):</strong> {mistakes[index].misconceptions?.[0]?.detail || mistakes[index].mistake?.[0]?.explanation || 'Review the course source.'}
             {mistakes[index].misconceptions?.[0]?.source_quote && <small> Source: “{mistakes[index].misconceptions[0].source_quote}”</small>}
@@ -817,17 +826,18 @@ function QuizPanel({ course, run, busy, refresh, notify, user }) {
         <div className="rail-row"><span>Incorrect answers</span><strong>{result.total - result.correct}</strong></div>
         <div className="rail-row"><span>Score</span><strong>{result.total ? Math.round((result.correct / result.total) * 100) : 0}%</strong></div>
         <p className="muted">This result was graded by the server and recorded as learning evidence.</p>
+        {onOpenMistakes && result.total > result.correct && <button className="button outline small" type="button" onClick={() => onOpenMistakes(course.id, result.attempt_id)}><FileQuestion size={15} /> {tr3('Open in Mistake Detective', "Ouvrir dans le Détective d'erreurs", 'افتح في محقق الأخطاء')}</button>}
         <button className="button primary small" type="button" disabled={busy} onClick={generate}><Plus size={15} /> Practice again</button>
       </> : <p className="muted">Answer every question, then submit. Your score and explanations will appear here.</p>}
     </aside>
   </div>
 }
 
-function TutorPanel({ course, history, run, busy, refresh, stats, lang = 'en' }) {
+function TutorPanel({ course, history, run, busy, refresh, stats, lang = 'en', initialMode = 'tutor' }) {
   const [question, setQuestion] = useState('')
   const [response, setResponse] = useState(null)
   const [followUps, setFollowUps] = useState(null)
-  const [mode, setMode] = useState('tutor')
+  const [mode, setMode] = useState(initialMode === 'teach_back' ? 'teach_back' : 'tutor')
   const [teachBackSession, setTeachBackSession] = useState(null)
   const [verification, setVerification] = useState(null)
   const [vAnswers, setVAnswers] = useState({})
@@ -1008,8 +1018,20 @@ function TutorPanel({ course, history, run, busy, refresh, stats, lang = 'en' })
   </div>
 }
 
-function CourseDetail({ course, back, run, busy, refresh, history, notify, exportPdf, retry, initialTab = 0, user, stats }) {
-  const tabIds = ['overview', 'notes', 'quiz', 'tutor', 'dna']
+function CourseDetail({ course, back, run, busy, refresh, history, results = [], notify, exportPdf, retry, initialTab = 0, user, stats, onOpenMistakes, onCorrectiveGenerated, initialTutorMode = 'tutor', initialGeneratedQuiz = null }) {
+  const tabIds = ['overview', 'notes', 'quiz', 'tutor', 'dna', 'mistakes']
+  const tabLabels = {
+    overview: ['Overview', 'Aperçu', 'نظرة عامة'],
+    notes: ['Revision notes', 'Notes de révision', 'ملاحظات المراجعة'],
+    quiz: ['Practice quiz', 'Quiz d’entraînement', 'اختبار تدريبي'],
+    tutor: ['AI tutor', 'Tuteur IA', 'المعلم الذكي'],
+    dna: ['Knowledge DNA', 'ADN des connaissances', 'خريطة المعرفة'],
+    mistakes: ['Mistake Detective', "Détective d'erreurs", 'محقق الأخطاء'],
+  }
+  const tabLabel = (id) => {
+    const labels = tabLabels[id] || [id]
+    return user?.language === 'fr' ? labels[1] : user?.language === 'ar' ? labels[2] : labels[0]
+  }
   const [tab, setTab] = useState(tabIds[initialTab] || 'overview')
   const [dna, setDna] = useState(null)
   const [dnaLoading, setDnaLoading] = useState(false)
@@ -1074,11 +1096,11 @@ function CourseDetail({ course, back, run, busy, refresh, history, notify, expor
         notify('Offline pack metadata saved. Use Export Center to encrypt and download private study materials.')
       }}>Save offline</button><span className="heading-icon"><BookOpen size={28} /></span></div></div>
     <div className="tabs" role="tablist" aria-label="Course sections">
-      {[['overview', 'Overview'], ['notes', 'Revision notes'], ['quiz', 'Practice quiz'], ['tutor', 'AI tutor'], ['dna', 'Knowledge DNA']].map(([id, label]) =>
+      {tabIds.map((id) => { const label = tabLabel(id); return (
         <button key={id} id={`course-tab-${id}`} type="button" role="tab" aria-selected={tab === id}
           aria-current={tab === id ? 'page' : undefined}
           aria-controls="course-panel" tabIndex={tab === id ? 0 : -1} className={tab === id ? 'tabs-btn active' : 'tabs-btn'}
-          onKeyDown={(event) => onTabKey(event, id)} onClick={() => setTab(id)}>{label}</button>)}</div>
+          onKeyDown={(event) => onTabKey(event, id)} onClick={() => setTab(id)}>{label}</button>);})}</div>
     </div>
     <div id="course-panel" role="tabpanel" aria-labelledby={`course-tab-${tab}`} tabIndex={0}>
     {tab === 'overview' && <div className="course-content-grid">
@@ -1105,8 +1127,8 @@ function CourseDetail({ course, back, run, busy, refresh, history, notify, expor
         {analysis.key_definitions.map((def, index) => <article className="note-row" key={index}>
           <span className="note-bullet">{index + 1}</span><div><h4>{def.term}</h4><p>{def.definition}</p><small>From your course: “{def.source_quote}”</small></div></article>)}
       </>}</section>}
-    {tab === 'quiz' && <QuizPanel course={course} run={run} busy={busy} refresh={refresh} notify={notify} user={user} />}
-    {tab === 'tutor' && <TutorPanel course={course} history={history} run={run} busy={busy} refresh={refresh} stats={stats} lang={user?.language || 'en'} />}
+    {tab === 'quiz' && <QuizPanel course={course} run={run} busy={busy} refresh={refresh} notify={notify} user={user} initialGenerated={initialGeneratedQuiz} onOpenMistakes={onOpenMistakes} />}
+    {tab === 'tutor' && <TutorPanel course={course} history={history} run={run} busy={busy} refresh={refresh} stats={stats} lang={user?.language || 'en'} initialMode={initialTutorMode} />}
     {tab === 'dna' && <section className="surface inner-card">
       <div className="card-heading"><div><span className="eyebrow">KNOWLEDGE DNA</span><h3>Concept map</h3></div>
         <button className="button outline small" onClick={generateDna} disabled={busy || dnaLoading}><Sparkles size={16} /> {dna?.concepts?.length ? 'Refresh Knowledge DNA' : 'Generate Knowledge DNA'}</button></div>
@@ -1130,6 +1152,11 @@ function CourseDetail({ course, back, run, busy, refresh, history, notify, expor
         </div>
       </article>)}</div></>}
     </section>}
+    {tab === 'mistakes' && <MistakeDetectivePage lang={user?.language || 'en'} run={run} busy={busy} notify={notify} embedded
+      lockedCourseId={course.id} initialCourseId={course.id}
+      initialAttemptId={results.find((result) => result.course_id === course.id && result.total > result.correct)?.id || ''}
+      onCorrectiveGenerated={onCorrectiveGenerated}
+      onOpenCourse={(id, tabIndex) => { if (id === course.id) setTab(tabIds[tabIndex] || 'quiz') }} />}
     </div>
   </>
 }
@@ -1156,14 +1183,215 @@ function SearchPage({ query, setQuery, results, perform, busy, open }) {
   </>
 }
 
-function ProgressPage({ stats, results, onNavigate, lang = 'en' }) {
+function MistakeDetectivePage({ lang = 'en', run, busy, notify, initialCourseId = '', initialAttemptId = '', lockedCourseId = '', embedded = false, onCorrectiveGenerated, onOpenCourse }) {
+  const copy = {
+    en: {
+      eyebrow: 'LEARN FROM EVERY ANSWER', title: 'Mistake Detective', intro: 'Review the answers you missed, understand what may have misled you, and practice the exact idea again.',
+      chooseCourse: 'Course', chooseAttempt: 'Completed quiz attempt', loading: 'Loading your saved quiz analysis…', loadError: 'We could not load this analysis. Please try again.', retry: 'Try again',
+      noAttemptsTitle: 'No completed quiz yet', noAttemptsBody: 'Complete a quiz first. Your incorrect answers will then appear here for review.', openCourses: 'Open my courses',
+      score: 'Quiz score', correct: 'correct', mistakes: 'mistakes to review', diagnosed: 'with a saved diagnosis', noWrongTitle: 'No mistakes in this attempt', noWrongBody: 'Every answer in this attempt was correct. Choose another attempt to review its mistakes.',
+      question: 'Question', yourAnswer: 'Your answer', correctAnswer: 'Correct answer', why: 'Why this is correct', source: 'Course source',
+      misconception: 'Possible misconception', diagnosisMissing: 'No diagnosis saved yet', diagnosisMissingBody: 'The explanation and source below come from your saved quiz. Generate a provisional hypothesis only when you want one.',
+      diagnose: 'Diagnose this mistake', diagnosing: 'Diagnosing…', savedDiagnosis: 'Saved diagnosis loaded.', diagnosisReady: 'Diagnosis ready and saved.',
+      recommendations: 'Targeted review', reviewSource: 'Review the source passage', practice: 'Corrective practice', practiceReady: 'Corrective practice is ready in the quiz tab.', openCourse: 'Open course quiz', attempt: 'Attempt',
+      citationUnavailable: 'No source quote was stored with this question.',
+    },
+    fr: {
+      eyebrow: 'APPRENDRE DE CHAQUE RÉPONSE', title: "Détective d'erreurs", intro: 'Revoyez les réponses manquées, comprenez ce qui a pu vous induire en erreur, puis retravaillez l’idée exacte.',
+      chooseCourse: 'Cours', chooseAttempt: 'Tentative de quiz terminée', loading: 'Chargement de l’analyse de votre quiz enregistré…', loadError: 'Nous n’avons pas pu charger cette analyse. Veuillez réessayer.', retry: 'Réessayer',
+      noAttemptsTitle: 'Aucun quiz terminé pour le moment', noAttemptsBody: 'Terminez d’abord un quiz. Vos réponses incorrectes apparaîtront ensuite ici pour révision.', openCourses: 'Ouvrir mes cours',
+      score: 'Score du quiz', correct: 'correctes', mistakes: 'erreurs à revoir', diagnosed: 'avec un diagnostic enregistré', noWrongTitle: 'Aucune erreur dans cette tentative', noWrongBody: 'Toutes les réponses de cette tentative sont correctes. Choisissez une autre tentative pour revoir ses erreurs.',
+      question: 'Question', yourAnswer: 'Votre réponse', correctAnswer: 'Bonne réponse', why: 'Pourquoi c’est correct', source: 'Source du cours',
+      misconception: 'Idée reçue possible', diagnosisMissing: 'Aucun diagnostic enregistré', diagnosisMissingBody: 'L’explication et la source ci-dessous proviennent de votre quiz enregistré. Générez une hypothèse provisoire seulement si vous le souhaitez.',
+      diagnose: 'Analyser cette erreur', diagnosing: 'Analyse…', savedDiagnosis: 'Diagnostic enregistré chargé.', diagnosisReady: 'Diagnostic prêt et enregistré.',
+      recommendations: 'Révision ciblée', reviewSource: 'Revoir le passage source', practice: 'Exercice correctif', practiceReady: 'L’exercice correctif est prêt dans l’onglet Quiz.', openCourse: 'Ouvrir le quiz du cours', attempt: 'Tentative',
+      citationUnavailable: 'Aucune citation source n’est enregistrée pour cette question.',
+    },
+    ar: {
+      eyebrow: 'تعلّم من كل إجابة', title: 'محقق الأخطاء', intro: 'راجع الإجابات التي أخطأت فيها، وافهم ما قد يكون ضلّلك، ثم تدرّب على الفكرة نفسها مجدداً.',
+      chooseCourse: 'المقرر', chooseAttempt: 'محاولة اختبار مكتملة', loading: 'جارٍ تحميل تحليل الاختبار المحفوظ…', loadError: 'تعذر تحميل هذا التحليل. يرجى المحاولة مجدداً.', retry: 'حاول مجدداً',
+      noAttemptsTitle: 'لا يوجد اختبار مكتمل بعد', noAttemptsBody: 'أكمل اختباراً أولاً. ستظهر إجاباتك الخاطئة هنا بعد ذلك للمراجعة.', openCourses: 'افتح مقرراتي',
+      score: 'نتيجة الاختبار', correct: 'صحيحة', mistakes: 'أخطاء للمراجعة', diagnosed: 'بتشخيص محفوظ', noWrongTitle: 'لا أخطاء في هذه المحاولة', noWrongBody: 'كل إجابات هذه المحاولة صحيحة. اختر محاولة أخرى لمراجعة أخطائها.',
+      question: 'سؤال', yourAnswer: 'إجابتك', correctAnswer: 'الإجابة الصحيحة', why: 'لماذا هذه هي الإجابة الصحيحة', source: 'مصدر المقرر',
+      misconception: 'تصور خاطئ محتمل', diagnosisMissing: 'لا يوجد تشخيص محفوظ بعد', diagnosisMissingBody: 'الشرح والمصدر أدناه محفوظان من اختبارك. أنشئ فرضية مؤقتة فقط عند الحاجة إليها.',
+      diagnose: 'شخّص هذا الخطأ', diagnosing: 'جارٍ التشخيص…', savedDiagnosis: 'تم تحميل التشخيص المحفوظ.', diagnosisReady: 'التشخيص جاهز ومحفوظ.',
+      recommendations: 'مراجعة موجهة', reviewSource: 'راجع المقطع المصدر', practice: 'تدريب تصحيحي', practiceReady: 'التدريب التصحيحي جاهز في تبويب الاختبار.', openCourse: 'افتح اختبار المقرر', attempt: 'محاولة',
+      citationUnavailable: 'لا يوجد مصدر محفوظ لهذا السؤال.',
+    },
+  }[lang] || {}
+  const enCopy = {
+    eyebrow: 'LEARN FROM EVERY ANSWER', title: 'Mistake Detective', intro: 'Review the answers you missed, understand what may have misled you, and practice the exact idea again.',
+    chooseCourse: 'Course', chooseAttempt: 'Completed quiz attempt', loading: 'Loading your saved quiz analysis…', loadError: 'We could not load this analysis. Please try again.', retry: 'Try again',
+    noAttemptsTitle: 'No completed quiz yet', noAttemptsBody: 'Complete a quiz first. Your incorrect answers will then appear here for review.', openCourses: 'Open my courses',
+    score: 'Quiz score', correct: 'correct', mistakes: 'mistakes to review', diagnosed: 'with a saved diagnosis', noWrongTitle: 'No mistakes in this attempt', noWrongBody: 'Every answer in this attempt was correct. Choose another attempt to review its mistakes.',
+    question: 'Question', yourAnswer: 'Your answer', correctAnswer: 'Correct answer', why: 'Why this is correct', source: 'Course source',
+    misconception: 'Possible misconception', diagnosisMissing: 'No diagnosis saved yet', diagnosisMissingBody: 'The explanation and source below come from your saved quiz. Generate a provisional hypothesis only when you want one.',
+    diagnose: 'Diagnose this mistake', diagnosing: 'Diagnosing…', savedDiagnosis: 'Saved diagnosis loaded.', diagnosisReady: 'Diagnosis ready and saved.',
+    recommendations: 'Targeted review', reviewSource: 'Review the source passage', practice: 'Corrective practice', practiceReady: 'Corrective practice is ready in the quiz tab.', openCourse: 'Open course quiz', attempt: 'Attempt',
+    citationUnavailable: 'No source quote was stored with this question.',
+  }
+  const c = (key) => copy[key] || enCopy[key]
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [selectedCourseId, setSelectedCourseId] = useState(lockedCourseId || initialCourseId || '')
+  const [selectedAttemptId, setSelectedAttemptId] = useState(initialAttemptId || '')
+  const [diagnoses, setDiagnoses] = useState({})
+  const [diagnosingIndex, setDiagnosingIndex] = useState(null)
+  const [practicingIndex, setPracticingIndex] = useState(null)
+
+  const load = async (attemptId = '', courseId = '') => {
+    setLoading(true)
+    setLoadError('')
+    const params = new URLSearchParams()
+    if (attemptId) params.set('attempt_id', attemptId)
+    if (courseId) params.set('course_id', courseId)
+    try {
+      const response = await api(`/mistake-detective/${params.toString() ? `?${params}` : ''}`)
+      setData(response)
+      setDiagnoses({})
+      if (response.selected_attempt) {
+        setSelectedCourseId(lockedCourseId || response.selected_attempt.course_id)
+        setSelectedAttemptId(response.selected_attempt.id)
+      } else {
+        setSelectedAttemptId('')
+        if (!lockedCourseId) setSelectedCourseId(courseId || '')
+      }
+    } catch (error) {
+      setLoadError(studentText(error.message, lang))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { load(initialAttemptId, lockedCourseId || initialCourseId) }, [initialAttemptId, initialCourseId, lockedCourseId])
+
+  const selectedAttempt = data?.selected_attempt || null
+  const courseAttempts = (data?.attempts || []).filter((attempt) => !selectedCourseId || attempt.course_id === selectedCourseId)
+  const chooseCourse = (courseId) => {
+    setSelectedCourseId(courseId)
+    const next = (data?.attempts || []).find((attempt) => attempt.course_id === courseId && attempt.wrong_count > 0)
+      || (data?.attempts || []).find((attempt) => attempt.course_id === courseId)
+    if (next) load(next.id, courseId)
+    else load('', courseId)
+  }
+  const chooseAttempt = (attemptId) => {
+    setSelectedAttemptId(attemptId)
+    load(attemptId, selectedCourseId)
+  }
+  const diagnose = async (item) => {
+    if (!selectedAttempt) return
+    setDiagnosingIndex(item.question_index)
+    const result = await run('/mistake-diagnosis/', {
+      course_id: selectedAttempt.course_id, attempt_id: selectedAttempt.id,
+      question_index: item.question_index, language: lang,
+    })
+    if (result) {
+      setDiagnoses((old) => ({ ...old, [item.question_index]: result }))
+      notify?.(result.cached ? c('savedDiagnosis') : c('diagnosisReady'))
+    }
+    setDiagnosingIndex(null)
+  }
+  const practice = async (item) => {
+    if (!selectedAttempt) return
+    setPracticingIndex(item.question_index)
+    const result = await run('/quiz/corrective/', {
+      course_id: selectedAttempt.course_id, question_count: 4, difficulty: 'mixed', coverage: 'weak_points',
+      details: `Corrective practice: create questions that address the same concept as this missed question, without repeating it verbatim. Missed question: ${item.question} Selected answer: ${item.selected_text} Correct answer: ${item.correct_text} Explanation: ${item.explanation}`,
+    })
+    if (result?.quiz_id && onCorrectiveGenerated) {
+      notify?.(c('practiceReady'))
+      onCorrectiveGenerated(result, selectedAttempt.course_id)
+    }
+    setPracticingIndex(null)
+  }
+
+  return <>
+    <div className="page-heading"><div><span className="eyebrow">{c('eyebrow')}</span>{embedded ? <h2>{c('title')}</h2> : <h1>{c('title')}</h1>}<p>{c('intro')}</p></div><span className="heading-icon"><FileQuestion size={28} /></span></div>
+    {loading && !data && <section className="surface inner-card" role="status" aria-live="polite"><p className="muted">{c('loading')}</p><SkeletonLines count={4} /></section>}
+    {loadError && <section className="surface inner-card" role="alert"><h2>{c('loadError')}</h2><button type="button" className="button primary" onClick={() => load(selectedAttemptId, selectedCourseId)}>{c('retry')}</button></section>}
+    {data && !selectedAttempt && <section className="surface inner-card empty-state"><FileQuestion size={34} /><h2>{lockedCourseId ? c('noWrongTitle') : c('noAttemptsTitle')}</h2><p>{lockedCourseId ? c('noWrongBody') : c('noAttemptsBody')}</p>
+      {!lockedCourseId && onOpenCourse && <button type="button" className="button primary top-gap" onClick={() => onOpenCourse(data.courses?.[0]?.id || '', 2)}>{c('openCourses')}</button>}</section>}
+    {data && selectedAttempt && <>
+      <section className="surface inner-card" aria-labelledby="mistake-selectors">
+        <h2 id="mistake-selectors" className="sr-only">{c('chooseCourse')} · {c('chooseAttempt')}</h2>
+        <div className="mistake-selectors">
+          {!lockedCourseId && <div className="field"><label htmlFor="mistake-course">{c('chooseCourse')}</label>
+            <select id="mistake-course" value={selectedCourseId} onChange={(event) => chooseCourse(event.target.value)}>
+              {(data.courses || []).map((course) => <option key={course.id} value={course.id}>{course.title}</option>)}
+            </select></div>}
+          <div className="field"><label htmlFor="mistake-attempt">{c('chooseAttempt')}</label>
+            <select id="mistake-attempt" value={selectedAttemptId} onChange={(event) => chooseAttempt(event.target.value)}>
+              {courseAttempts.map((attempt) => <option key={attempt.id} value={attempt.id}>
+                {c('attempt')} · {attempt.completed_at ? new Date(attempt.completed_at).toLocaleDateString(lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr-FR' : 'en') : ''} · {attempt.correct}/{attempt.total} · {attempt.wrong_count} {c('mistakes')}
+              </option>)}
+            </select></div>
+        </div>
+        <div className="mistake-summary" aria-label={c('score')}>
+          <div><strong>{selectedAttempt.correct}/{selectedAttempt.total}</strong><span>{c('score')}</span></div>
+          <div><strong>{data.wrong_count}</strong><span>{c('mistakes')}</span></div>
+          <div><strong>{data.diagnosed_count}</strong><span>{c('diagnosed')}</span></div>
+        </div>
+        <div className="rail-bar mistake-score-bar" role="progressbar" aria-label={c('score')} aria-valuemin={0} aria-valuemax={selectedAttempt.total || 1} aria-valuenow={selectedAttempt.correct}>
+          <span style={{ width: `${selectedAttempt.total ? Math.round((selectedAttempt.correct / selectedAttempt.total) * 100) : 0}%` }} />
+        </div>
+      </section>
+      {data.wrong_items?.length ? <div className="mistake-list">{data.wrong_items.map((item) => {
+        const diagnosis = diagnoses[item.question_index] || item.diagnosis
+        const hypothesis = diagnosis?.hypothesis || diagnosis?.misconceptions?.[0]?.detail || diagnosis?.mistake?.[0]?.explanation || ''
+        const quotes = diagnosis?.supporting_quotes || diagnosis?.source_quotes || (diagnosis?.misconceptions || []).map((entry) => entry.source_quote).filter(Boolean)
+        return <article className="surface inner-card mistake-card" key={item.question_index} aria-labelledby={`mistake-question-${item.question_index}`}>
+          <div className="card-heading"><span className="mistake-pill">{c('question')} {item.question_index + 1}</span>
+            <span className="muted">{c('attempt')} · {selectedAttempt.correct}/{selectedAttempt.total}</span></div>
+          <h3 id={`mistake-question-${item.question_index}`}>{item.question}</h3>
+          <dl className="mistake-answers">
+            <div><dt>{c('yourAnswer')}</dt><dd className="mistake-wrong">{item.selected_text || `—`}</dd></div>
+            <div><dt>{c('correctAnswer')}</dt><dd className="mistake-right">{item.correct_text || `—`}</dd></div>
+          </dl>
+          {item.explanation && <p><strong>{c('why')}:</strong> {item.explanation}</p>}
+          <blockquote className="mistake-source"><strong>{c('source')}:</strong> “{item.source_quote || c('citationUnavailable')}”</blockquote>
+          <section className="mistake-diagnosis" aria-label={c('misconception')}>
+            <h4>{c('misconception')}</h4>
+            {hypothesis ? <>
+              <p>{hypothesis}</p>
+              {quotes.map((quote, quoteIndex) => <small key={`${quoteIndex}-${quote}`}>“{quote}”</small>)}
+            </> : <>
+              <p className="muted">{c('diagnosisMissingBody')}</p>
+              <button type="button" className="button outline small" disabled={busy || diagnosingIndex === item.question_index}
+                aria-label={`${c('diagnose')} — ${c('question')} ${item.question_index + 1}`} onClick={() => diagnose(item)}>
+                <Brain size={16} /> {diagnosingIndex === item.question_index ? c('diagnosing') : c('diagnose')}
+              </button>
+            </>}
+          </section>
+          <section className="mistake-recommendations" aria-label={c('recommendations')}>
+            <h4>{c('recommendations')}</h4>
+            {item.recommendations?.length ? <ul>{item.recommendations.map((rec, recIndex) => <li key={`${rec.title}-${recIndex}`}>
+              <strong>{rec.title || c('reviewSource')}</strong>{rec.detail ? <span> — {rec.detail}</span> : null}
+              {rec.source_quote ? <small>“{rec.source_quote}”</small> : null}
+            </li>)}</ul> : <p className="muted">{c('diagnosisMissing')}</p>}
+          </section>
+          <div className="action-row top-gap">
+            <button type="button" className="button primary small" disabled={busy || practicingIndex === item.question_index}
+              aria-label={`${c('practice')} — ${c('question')} ${item.question_index + 1}`} onClick={() => practice(item)}>
+              <Target size={16} /> {c('practice')}
+            </button>
+            {onOpenCourse && <button type="button" className="button outline small" onClick={() => onOpenCourse(selectedAttempt.course_id, 2)}>{c('openCourse')}</button>}
+          </div>
+        </article>
+      })}</div> : <section className="surface inner-card empty-state"><FileQuestion size={34} /><h2>{c('noWrongTitle')}</h2><p>{c('noWrongBody')}</p></section>}
+    </>}
+  </>
+}
+
+function ProgressPage({ stats, results, onNavigate, onOpenCourse, onMistakes, courses = [], lang = 'en' }) {
   const safeResults = results || []
   const mistakesByCourse = []
   for (const r of safeResults) {
     const wrong = (r.questions || []).filter((q, i) => (r.answers || [])[i] !== undefined && q.correct_index !== r.answers[i]).length
     if (wrong > 0) {
-      const found = mistakesByCourse.find((m) => m.title === r.course_title)
-      if (found) found.count += wrong; else mistakesByCourse.push({ title: r.course_title || 'Course', count: wrong })
+      const found = mistakesByCourse.find((m) => (r.course_id && m.courseId === r.course_id) || (!r.course_id && m.title === r.course_title))
+      if (found) found.count += wrong
+      else mistakesByCourse.push({ title: r.course_title || 'Course', courseId: r.course_id || '', latestAttemptId: r.id || '', count: wrong })
     }
   }
   mistakesByCourse.sort((a, b) => b.count - a.count)
@@ -1206,13 +1434,18 @@ function ProgressPage({ stats, results, onNavigate, lang = 'en' }) {
     </div>
     <div className="dashboard-columns top-gap">
       <section className="inner-card surface"><div className="card-heading"><div><span className="eyebrow">MISTAKE PATTERNS</span><h3>{tr('Most common areas to improve', 'Points à améliorer', 'أهم نقاط للتحسين')}</h3></div><FileQuestion size={21} className="muted" /></div>
-        {mistakesByCourse.length ? <div className="history-list">{mistakesByCourse.slice(0, 5).map((m) => <div key={m.title}>
-          <span><strong>{m.title}</strong><small>Incorrect answers recorded</small></span><span className="mistake-pill">{m.count} {m.count === 1 ? 'mistake' : 'mistakes'}</span></div>)}</div>
-          : <p className="muted top-gap">No mistakes recorded yet. Complete a quiz and your patterns will appear here.</p>}
-        <button className="link-arrow lower-link" onClick={() => onNavigate?.('courses')}>Review mistakes in a course <ArrowRight size={15} /></button></section>
+        {mistakesByCourse.length ? <div className="history-list">{mistakesByCourse.slice(0, 5).map((m) => <div key={m.courseId || m.title}>
+          <span><strong>{m.title}</strong><small>{tr('Incorrect answers recorded', 'Réponses incorrectes enregistrées', 'إجابات خاطئة مسجلة')}</small></span><span className="mistake-pill">{m.count} {m.count === 1 ? tr('mistake', 'erreur', 'خطأ') : tr('mistakes', 'erreurs', 'أخطاء')}</span>
+          <button type="button" className="button outline small" onClick={() => onMistakes ? onMistakes(m.courseId, m.latestAttemptId) : onNavigate?.('mistakes')}>{tr('Review', 'Revoir', 'مراجعة')}</button></div>)}</div>
+          : <p className="muted top-gap">{tr('No mistakes recorded yet. Complete a quiz and your patterns will appear here.', 'Aucune erreur enregistrée pour le moment. Terminez un quiz et vos tendances apparaîtront ici.', 'لا أخطاء مسجلة بعد. أكمل اختباراً وستظهر أنماطك هنا.')}</p>}
+        <button className="link-arrow lower-link" onClick={() => onMistakes ? onMistakes(mistakesByCourse[0]?.courseId || '', mistakesByCourse[0]?.latestAttemptId || '') : onNavigate?.('mistakes')}>{tr('Review mistakes in a course', 'Revoir les erreurs d’un cours', 'راجع أخطاء مقرر')} <ArrowRight size={15} /></button></section>
       <section className="inner-card surface"><div className="card-heading"><div><span className="eyebrow">KNOWLEDGE DNA</span><h3>{tr('Your understanding', 'Votre compréhension', 'فهمك')}</h3></div><Brain size={21} className="muted" /></div>
         <p className="muted">Open Knowledge DNA inside a course to map its concepts, prerequisites, and evidence-based mastery. Mastery is never guessed — it comes from your graded answers.</p>
-        <button className="button outline small" onClick={() => onNavigate?.('courses')}><Brain size={16} /> Open Knowledge DNA</button></section>
+        <button className="button outline small" onClick={() => {
+          const dnaCourse = courses.find((course) => course.id === mistakesByCourse[0]?.courseId) || courses[0]
+          if (dnaCourse && onOpenCourse) onOpenCourse(dnaCourse.id, 4)
+          else onNavigate?.('courses')
+        }}><Brain size={16} /> {tr('Open Knowledge DNA', 'Ouvrir la carte des connaissances', 'افتح خريطة المعرفة')}</button></section>
     </div>
     <div className="dashboard-columns top-gap">
       <section className="inner-card surface"><span className="eyebrow">EARNED, NOT GIVEN</span><h3>Achievement badges</h3>
@@ -1227,12 +1460,12 @@ function ProgressPage({ stats, results, onNavigate, lang = 'en' }) {
   </>
 }
 
-function PlanPage({ courses, profile, results, run, busy }) {
+function PlanPage({ courses, profile, results, run, busy, initialMode = 'regular' }) {
   const [selected, setSelected] = useState(courses[0]?.id || '')
   const [plan, setPlan] = useState(null)
   const [weaknesses, setWeaknesses] = useState(null)
   const [recommendations, setRecommendations] = useState(null)
-  const [mode, setMode] = useState('regular')
+  const [mode, setMode] = useState(initialMode === 'exam_rescue' ? 'exam_rescue' : 'regular')
   const [examAt, setExamAt] = useState('')
   const [timezone, setTimezone] = useState('UTC')
   const [availableMinutes, setAvailableMinutes] = useState(profile.study_minutes || 60)
@@ -1295,7 +1528,7 @@ function PlanPage({ courses, profile, results, run, busy }) {
   </>
 }
 
-function ExportPage({ courses, exportPdf, busy, user, notify }) {
+function ExportPage({ courses, exportPdf, busy, user, notify, focusOffline = false }) {
   const [selected, setSelected] = useState(courses[0]?.id || '')
   const [offlineStatus, setOfflineStatus] = useState('')
   const [passphrase, setPassphrase] = useState('')
@@ -1366,7 +1599,11 @@ function ExportPage({ courses, exportPdf, busy, user, notify }) {
   const [offlineAnswers, setOfflineAnswers] = useState({})
   const [pendingCount, setPendingCount] = useState(0)
   const [storageInfo, setStorageInfo] = useState('')
+  const offlineHeadingRef = useRef(null)
   useEffect(() => { navigator.storage?.estimate?.().then((e) => { if (e?.usage != null) setStorageInfo(`≈${(e.usage / 1048576).toFixed(1)} MB ${uiText(user?.language || 'en').savedOnDevice}.`) }).catch(() => {}) }, [])
+  useEffect(() => {
+    if (focusOffline) offlineHeadingRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  }, [focusOffline])
   const refreshPendingCount = async () => { try { setPendingCount(await countPendingAttempts(accountKey)) } catch { setPendingCount(0) } }
   const loadOfflinePack = async () => {
     try {
@@ -1412,7 +1649,7 @@ function ExportPage({ courses, exportPdf, busy, user, notify }) {
         <div><h3>{name}</h3><p>{description}</p></div><button className="button outline small" disabled={course && !selected} onClick={() => exportPdf(type, course ? selected : undefined)}>
           <Download size={16} /> Download PDF</button></article>)}</div>
     <section className="surface inner-card top-gap">
-      <div className="card-heading"><div><span className="eyebrow">OFFLINE STUDY PACK</span><h3>Available offline</h3></div></div>
+      <div className="card-heading"><div><span className="eyebrow">OFFLINE STUDY PACK</span><h3 ref={offlineHeadingRef} tabIndex={-1}>Available offline</h3></div></div>
       {storageInfo && <p className="muted">Local storage: {storageInfo}</p>}
       <p className="muted">Save selected course materials on this device for offline review. Private materials are encrypted in IndexedDB with a passphrase (AES-GCM). Quizzes and AI features require reconnection for server grading/generation.</p>
       <label className="field">Offline passphrase
@@ -1514,6 +1751,10 @@ export default function App() {
   const [view, setView] = useState('dashboard')
   const [selectedCourse, setSelectedCourse] = useState(null)
   const [selectedCourseTab, setSelectedCourseTab] = useState(0)
+  const [mistakeIntent, setMistakeIntent] = useState({ courseId: '', attemptId: '' })
+  const [courseToolOptions, setCourseToolOptions] = useState({ tutorMode: 'tutor', generatedQuiz: null })
+  const [planModeIntent, setPlanModeIntent] = useState('regular')
+  const [exportOfflineFocus, setExportOfflineFocus] = useState(false)
   const [focusCourseTitle, setFocusCourseTitle] = useState(false)
   const [courses, setCourses] = useState([])
   const [dashboard, setDashboard] = useState(null)
@@ -1649,10 +1890,28 @@ export default function App() {
     try { return await callback() } catch (error) { setNotice(error.message); return null }
     finally { setBusy(false) }
   }
-  const navigate = (target, options = {}) => { setView(target); setSelectedCourse(null); setFocusCourseTitle(!!options.focusCourseTitle); setMenuOpen(false); window.scrollTo(0, 0) }
-  const openCourse = (id, tab = 0) => {
+  const navigate = (target, options = {}) => {
+    setPlanModeIntent(options.planMode || 'regular')
+    setExportOfflineFocus(!!options.offlineFocus)
+    setView(target); setSelectedCourse(null); setFocusCourseTitle(!!options.focusCourseTitle); setMenuOpen(false); window.scrollTo(0, 0)
+  }
+  const openCourse = (id, tab = 0, options = {}) => {
+    setCourseToolOptions({ tutorMode: options.tutorMode || 'tutor', generatedQuiz: options.generatedQuiz || null })
     setSelectedCourse(id); setSelectedCourseTab(tab); setView('courses'); setMenuOpen(false)
     window.scrollTo(0, 0)
+  }
+  const openMistakes = (courseId = '', attemptId = '') => {
+    setMistakeIntent({ courseId: courseId || '', attemptId: attemptId || '' })
+    setSelectedCourse(null); setView('mistakes'); setMenuOpen(false); window.scrollTo(0, 0)
+  }
+  const openToolCourse = (tab, options = {}) => {
+    const course = courses.find((item) => !item.status || item.status === 'ready') || courses[0]
+    if (course) openCourse(course.id, tab, options)
+    else navigate('courses')
+  }
+  const openCorrectiveQuiz = async (data, courseId) => {
+    await refresh().catch(() => {})
+    openCourse(courseId, 2, { generatedQuiz: data })
   }
   const run = (path, data) => task(() => api(path, { method: 'POST', body: data }))
   const exportPdf = (type, id) => task(() => downloadReport(type, id))
@@ -1723,11 +1982,11 @@ export default function App() {
         onClick={() => navigate(id)}><Icon size={20} strokeWidth={1.9} /><span>{t[label]}</span></button>)}
         <button className="nav-item" onClick={() => navigate('courses', { focusCourseTitle: true })}><Plus size={20} strokeWidth={1.9} /><span>{t.addCourse || 'Add a course'}</span></button>
       <div className="sidebar-label">LEARNING TOOLS</div>
-        <button className="nav-item" onClick={() => navigate('courses')}><Brain size={20} strokeWidth={1.9} /><span>{t.dna}</span></button>
-        <button className="nav-item" onClick={() => navigate('progress')}><FileQuestion size={20} strokeWidth={1.9} /><span>{t.mistakes}</span></button>
-        <button className="nav-item" onClick={() => navigate('courses')}><MessageCircle size={20} strokeWidth={1.9} /><span>{t.teachback}</span></button>
-        <button className="nav-item" onClick={() => navigate('plan')}><Clock3 size={20} strokeWidth={1.9} /><span>{t.examrescue}</span></button>
-        <button className="nav-item" onClick={() => navigate('exports')}><Download size={20} strokeWidth={1.9} /><span>{t.offlinepack}</span></button>
+        <button type="button" className={`nav-item ${currentCourse && view === 'courses' && selectedCourseTab === 4 ? 'active' : ''}`} aria-current={currentCourse && view === 'courses' && selectedCourseTab === 4 ? 'page' : undefined} onClick={() => openToolCourse(4)}><Brain size={20} strokeWidth={1.9} /><span>{t.dna}</span></button>
+        <button type="button" className={`nav-item ${view === 'mistakes' || (currentCourse && view === 'courses' && selectedCourseTab === 5) ? 'active' : ''}`} aria-current={view === 'mistakes' || (currentCourse && view === 'courses' && selectedCourseTab === 5) ? 'page' : undefined} onClick={() => openMistakes()}><FileQuestion size={20} strokeWidth={1.9} /><span>{t.mistakes}</span></button>
+        <button type="button" className={`nav-item ${currentCourse && view === 'courses' && selectedCourseTab === 3 && courseToolOptions.tutorMode === 'teach_back' ? 'active' : ''}`} aria-current={currentCourse && view === 'courses' && selectedCourseTab === 3 && courseToolOptions.tutorMode === 'teach_back' ? 'page' : undefined} onClick={() => openToolCourse(3, { tutorMode: 'teach_back' })}><MessageCircle size={20} strokeWidth={1.9} /><span>{t.teachback}</span></button>
+        <button type="button" className={`nav-item ${view === 'plan' && planModeIntent === 'exam_rescue' ? 'active' : ''}`} aria-current={view === 'plan' && planModeIntent === 'exam_rescue' ? 'page' : undefined} onClick={() => navigate('plan', { planMode: 'exam_rescue' })}><Clock3 size={20} strokeWidth={1.9} /><span>{t.examrescue}</span></button>
+        <button type="button" className={`nav-item ${view === 'exports' && exportOfflineFocus ? 'active' : ''}`} aria-current={view === 'exports' && exportOfflineFocus ? 'page' : undefined} onClick={() => navigate('exports', { offlineFocus: true })}><Download size={20} strokeWidth={1.9} /><span>{t.offlinepack}</span></button>
       {navigation.filter((item) => ['exports', 'preferences'].includes(item.id)).map(({ id, icon: Icon, label }) => <button key={id}
         className={`nav-item ${view === id ? 'active' : ''}`} aria-current={view === id ? 'page' : undefined}
         onClick={() => navigate(id)}><Icon size={20} strokeWidth={1.9} /><span>{t[label]}</span></button>)}
@@ -1753,19 +2012,24 @@ export default function App() {
       </header>
       {status?.mode === 'demonstration' && <div className="mode-banner" role="status">{uiText(lang).previewBanner}</div>}
       <main id="main" tabIndex="-1" className={`main-content ${view === 'dashboard' ? 'dash-bleed' : ''}`}>
-        {view === 'dashboard' && <Dashboard data={dashboard ? { ...dashboard, profile: { ...(dashboard.profile || {}), ...user } } : { profile: user, stats: {} }} onNavigate={navigate} onCourse={openCourse} onLanguageChange={(language) => savePreferences({ goals: user.goals, subjects: user.subjects, study_minutes: user.study_minutes, language })} />}
+        {view === 'dashboard' && <Dashboard data={dashboard ? { ...dashboard, profile: { ...(dashboard.profile || {}), ...user } } : { profile: user, stats: {} }} onNavigate={navigate} onCourse={openCourse} onMistakes={openMistakes} onLanguageChange={(language) => savePreferences({ goals: user.goals, subjects: user.subjects, study_minutes: user.study_minutes, language })} />}
         {view === 'courses' && (currentCourse
           ? <CourseDetail key={`${currentCourse.id}-${selectedCourseTab}`} course={currentCourse} initialTab={selectedCourseTab} back={() => { setSelectedCourse(null); setSelectedCourseTab(0) }}
-            run={run} busy={busy} refresh={refresh} history={conversations} notify={setNotice}
-            exportPdf={exportPdf} retry={retry} user={user} stats={dashboard?.stats} />
+            run={run} busy={busy} refresh={refresh} history={conversations} results={results} notify={setNotice}
+            exportPdf={exportPdf} retry={retry} user={user} stats={dashboard?.stats}
+            onOpenMistakes={openMistakes} onCorrectiveGenerated={openCorrectiveQuiz}
+            initialTutorMode={courseToolOptions.tutorMode} initialGeneratedQuiz={courseToolOptions.generatedQuiz} />
           : <CourseList courses={courses} open={openCourse} onUpload={upload} busy={busy} autofocus={focusCourseTitle} />)}
         {view === 'search' && <div><SearchPage query={query} setQuery={setQuery} results={searchResults}
           perform={performSearch} busy={busy} open={(item) => openCourse(item.course_id,
             item.type === 'quiz' ? 2 : item.type === 'conversation' ? 3 : item.type === 'notes' ? 1 : 0)} /></div>}
-        {view === 'progress' && <ProgressPage onNavigate={navigate} lang={user?.language || 'en'} stats={dashboard?.stats || { xp: 0, level: 1, streak: 0, next_level_xp: 100,
+        {view === 'mistakes' && <MistakeDetectivePage key={`${mistakeIntent.courseId}-${mistakeIntent.attemptId}`} lang={user?.language || 'en'} run={run} busy={busy} notify={setNotice}
+          initialCourseId={mistakeIntent.courseId} initialAttemptId={mistakeIntent.attemptId}
+          onCorrectiveGenerated={openCorrectiveQuiz} onOpenCourse={openCourse} />}
+        {view === 'progress' && <ProgressPage onNavigate={navigate} onOpenCourse={openCourse} onMistakes={openMistakes} courses={courses} lang={user?.language || 'en'} stats={dashboard?.stats || { xp: 0, level: 1, streak: 0, next_level_xp: 100,
           quizzes_completed: 0, correct_answers: 0, total_answers: 0, accuracy: 0, badges: [] }} results={results} />}
-        {view === 'plan' && <PlanPage key={readyCourses[0]?.id || 'empty'} courses={readyCourses} profile={user} results={results} run={run} busy={busy} />}
-        {view === 'exports' && <ExportPage courses={readyCourses} exportPdf={exportPdf} busy={busy} user={user} notify={setNotice} />}
+        {view === 'plan' && <PlanPage key={`${planModeIntent}-${readyCourses[0]?.id || 'empty'}`} initialMode={planModeIntent} courses={readyCourses} profile={user} results={results} run={run} busy={busy} />}
+        {view === 'exports' && <ExportPage courses={readyCourses} exportPdf={exportPdf} busy={busy} user={user} notify={setNotice} focusOffline={exportOfflineFocus} />}
         {view === 'preferences' && <PreferencesPage profile={user} save={savePreferences} busy={busy} />}
       </main>
       <footer className="app-footer"><span>© {new Date().getFullYear()} StudyPilot AI</span><span>Made for the way you learn.</span></footer>

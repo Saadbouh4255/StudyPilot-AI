@@ -1940,3 +1940,39 @@ html[lang="ar"] .eyebrow,html[lang="ar"] .sidebar-label,html[lang="ar"] .breadcr
 @media (prefers-reduced-motion: reduce){
   .busy-bar,.ai-dots span,.skeleton-line{ animation:none !important }
 }
+
+/* ===== Mistake Detective workspace ===== */
+.mistake-selectors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.mistake-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:18px}
+.mistake-summary>div{background:#f8fafd;border:1px solid #dbe3ef;border-radius:14px;padding:13px 15px}
+.mistake-summary strong{display:block;color:#182842;font-size:1.25rem;line-height:1.2}
+.mistake-summary span{color:#63748c;font-size:.85rem;font-weight:650}
+.mistake-score-bar{margin-top:14px}
+.mistake-list{display:grid;gap:18px;margin-top:18px}
+.mistake-card h3{color:#182842;font-size:1.12rem;line-height:1.5;margin:12px 0}
+.mistake-answers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 14px}
+.mistake-answers>div{border-radius:13px;padding:12px 14px;border:1px solid #dbe3ef;background:#fff}
+.mistake-answers dt{font-size:.78rem;font-weight:800;letter-spacing:.02em;text-transform:uppercase;color:#63748c}
+.mistake-answers dd{margin:5px 0 0;font-weight:750;line-height:1.5}
+.mistake-wrong{color:#b91c1c}
+.mistake-right{color:#15803d}
+.mistake-source{margin:14px 0;padding:13px 15px;border-inline-start:4px solid #2563eb;background:#eef4ff;color:#253653;border-radius:0 12px 12px 0;line-height:1.65}
+[dir="rtl"] .mistake-source{border-radius:12px 0 0 12px}
+.mistake-diagnosis,.mistake-recommendations{border:1px solid #dbe3ef;background:#f8fafd;border-radius:14px;padding:14px 16px;margin-top:14px}
+.mistake-diagnosis h4,.mistake-recommendations h4{color:#182842;margin:0 0 8px}
+.mistake-diagnosis p,.mistake-recommendations li{line-height:1.65}
+.mistake-diagnosis small,.mistake-recommendations small{display:block;color:#63748c;margin-top:7px;line-height:1.6}
+.mistake-recommendations ul{margin:0;padding-inline-start:20px}
+.mistake-recommendations li+li{margin-top:9px}
+@media(max-width:690px){
+  .mistake-selectors,.mistake-answers{grid-template-columns:1fr}
+  .mistake-summary{grid-template-columns:1fr}
+  .mistake-card{background:#0b1e45;border-color:#1e3a6e}
+  .mistake-card h3,.mistake-diagnosis h4,.mistake-recommendations h4{color:#fff}
+  .mistake-answers>div{background:#0d2350;border-color:#1d3a6e}
+  .mistake-answers dd{color:#dbe7ff}
+  .mistake-source{background:#12306a;color:#dbe7ff}
+  .mistake-diagnosis,.mistake-recommendations{background:#0d2350;border-color:#1d3a6e}
+  .mistake-summary>div{background:#0d2350;border-color:#1d3a6e}
+  .mistake-summary strong{color:#fff}
+}

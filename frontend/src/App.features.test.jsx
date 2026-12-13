@@ -86,4 +86,136 @@ describe('Phase C-G UI integration', () => {
     expect(await screen.findByText(/Offline pack saved/)).toBeInTheDocument()
     expect(localStorage.getItem('studypilot.offline.learner')).toContain('Physics')
   })
+
+  const mistakeAttempt = { id: 'attempt-1', quiz_id: 'quiz-1', course_id: course.id, course_title: 'Physics', correct: 0, total: 1, wrong_count: 1, completed_at: '2026-01-02T00:00:00Z' }
+  const mistakeData = {
+    courses: [{ id: course.id, title: 'Physics', attempt_count: 1, wrong_count: 1, latest_attempt_id: 'attempt-1' }],
+    attempts: [mistakeAttempt],
+    selected_attempt: mistakeAttempt,
+    wrong_items: [{
+      question_index: 0, question: 'What keeps planets in orbit?', options: ['Wind', 'Gravity', 'Rain', 'Sound'],
+      selected_index: 0, selected_text: 'Wind', correct_index: 1, correct_text: 'Gravity',
+      explanation: 'Gravity is responsible for orbital motion.',
+      source_quote: 'Gravity keeps planets in orbit.',
+      recommendations: [{ kind: 'concept', title: 'Gravity', detail: 'It attracts objects.', source_quote: 'Gravity keeps planets in orbit.' }],
+      diagnosis: null,
+    }],
+    wrong_count: 1, diagnosed_count: 0,
+  }
+  const mistakeOverrides = {
+    '/mistake-detective/': async () => mistakeData,
+    '/mistake-detective/?course_id=course-1': async () => mistakeData,
+    '/mistake-detective/?attempt_id=attempt-1&course_id=course-1': async () => mistakeData,
+    '/mistake-diagnosis/': async () => ({
+      hypothesis: 'Wind may have seemed strong enough to hold planets.',
+      misconceptions: [{ title: 'Wind', detail: 'Wind may have seemed strong enough to hold planets.', source_quote: 'Gravity keeps planets in orbit.' }],
+      mistake_case_id: 'case-1', cached: false, attempt_id: 'attempt-1', question_index: 0,
+    }),
+    '/quiz/corrective/': async () => ({
+      quiz_id: 'quiz-corrective',
+      questions: [{ question: 'Which force keeps planets in orbit?', options: ['Gravity', 'Wind', 'Rain', 'Sound'] }],
+    }),
+  }
+
+  it('opens Mistake Detective from the sidebar, diagnoses on demand, and launches corrective practice', async () => {
+    mockBackend(mistakeOverrides)
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Mistake Detective' }))
+    expect(await screen.findByRole('heading', { name: 'Mistake Detective' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Completed quiz attempt')).toBeInTheDocument()
+    expect(screen.getByText('What keeps planets in orbit?')).toBeInTheDocument()
+    expect(screen.getByText('Wind')).toBeInTheDocument()
+    expect(screen.getAllByText('Gravity').length).toBeGreaterThan(0)
+    expect(screen.getByText(/Gravity is responsible for orbital motion/)).toBeInTheDocument()
+    expect(screen.getAllByText(/Gravity keeps planets in orbit/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/It attracts objects/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Diagnose this mistake/ }))
+    expect(await screen.findByText(/Wind may have seemed strong enough/)).toBeInTheDocument()
+    expect(api).toHaveBeenCalledWith('/mistake-diagnosis/', expect.objectContaining({
+      method: 'POST',
+      body: expect.objectContaining({ course_id: 'course-1', attempt_id: 'attempt-1', question_index: 0 }),
+    }))
+
+    fireEvent.click(screen.getByRole('button', { name: /Corrective practice/ }))
+    expect(await screen.findByText('Which force keeps planets in orbit?')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Practice quiz' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('opens the preselected attempt from Progress and from a dashboard review task', async () => {
+    const result = [{ id: 'attempt-1', quiz_id: 'quiz-1', course_id: 'course-1', course_title: 'Physics', correct: 0, total: 1, answers: [0], questions: [{ question: 'What keeps planets in orbit?', options: ['Wind', 'Gravity', 'Rain', 'Sound'], correct_index: 1 }], completed_at: '2026-01-02T00:00:00Z' }]
+    mockBackend({
+      ...mistakeOverrides,
+      '/quiz/results/': async () => ({ results: result }),
+      '/dashboard/': async () => ({ profile, stats, recent_courses: [{ id: course.id, title: course.title, summary: course.analysis.summary }], recent_results: [{ id: 'attempt-1', quiz_id: 'quiz-1', course_id: 'course-1', course_title: 'Physics', correct: 0, total: 1 }] }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /Review your mistakes: Physics/ }))
+    expect(await screen.findByRole('heading', { name: 'Mistake Detective' })).toBeInTheDocument()
+    expect(api.mock.calls.some(([path]) => path === '/mistake-detective/?attempt_id=attempt-1&course_id=course-1')).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Progress' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Review mistakes in a course/ }))
+    expect(await screen.findByRole('heading', { name: 'Mistake Detective' })).toBeInTheDocument()
+    expect(screen.getByText('What keeps planets in orbit?')).toBeInTheDocument()
+  })
+
+  it('provides direct Mistake Detective access from inside a course', async () => {
+    mockBackend({ ...mistakeOverrides, '/quiz/results/': async () => ({ results: [{ id: 'attempt-1', quiz_id: 'quiz-1', course_id: 'course-1', course_title: 'Physics', correct: 0, total: 1, answers: [0], questions: [], completed_at: '2026-01-02T00:00:00Z' }] }) })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue learning' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Mistake Detective' }))
+    expect(await screen.findByRole('heading', { name: 'Mistake Detective' })).toBeInTheDocument()
+    expect(screen.getByText('What keeps planets in orbit?')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Course')).not.toBeInTheDocument()
+  })
+
+  it('learning-tool sidebar entries open their actual course tabs and modes', async () => {
+    render(<App />)
+    await screen.findByRole('button', { name: 'Continue learning' })
+    fireEvent.click(screen.getByRole('button', { name: 'Knowledge DNA' }))
+    expect(await screen.findByRole('tab', { name: 'Knowledge DNA' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Teach Back AI' }))
+    expect(await screen.findByRole('tab', { name: 'AI tutor' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: 'Teach Back' })).toHaveClass('selected')
+    fireEvent.click(screen.getByRole('button', { name: 'Exam Rescue Mode' }))
+    expect(screen.getByRole('button', { name: 'Exam Rescue' })).toHaveClass('selected')
+    fireEvent.click(screen.getByRole('button', { name: 'Offline Study Pack' }))
+    expect(await screen.findByRole('heading', { name: 'Available offline' })).toBeInTheDocument()
+  })
+
+  it('shows the Mistake Detective workspace in French', async () => {
+    const frenchProfile = { ...profile, language: 'fr' }
+    mockBackend({
+      ...mistakeOverrides,
+      '/auth/me/': async () => frenchProfile,
+      '/dashboard/': async () => ({ profile: frenchProfile, stats, recent_courses: [{ id: course.id, title: course.title, summary: course.analysis.summary }], recent_results: [] }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: "Détective d'erreurs" }))
+    expect(await screen.findByRole('heading', { name: "Détective d'erreurs" })).toBeInTheDocument()
+    expect(screen.getByLabelText('Tentative de quiz terminée')).toBeInTheDocument()
+    expect(screen.getByText('Votre réponse')).toBeInTheDocument()
+    expect(screen.getByText('Bonne réponse')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Analyser cette erreur/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Exercice correctif/ })).toBeInTheDocument()
+  })
+
+  it('shows the Mistake Detective workspace in Arabic RTL', async () => {
+    const arabicProfile = { ...profile, language: 'ar' }
+    mockBackend({
+      ...mistakeOverrides,
+      '/auth/me/': async () => arabicProfile,
+      '/dashboard/': async () => ({ profile: arabicProfile, stats, recent_courses: [{ id: course.id, title: course.title, summary: course.analysis.summary }], recent_results: [] }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'محقق الأخطاء' }))
+    expect(await screen.findByRole('heading', { name: 'محقق الأخطاء' })).toBeInTheDocument()
+    expect(screen.getByLabelText('محاولة اختبار مكتملة')).toBeInTheDocument()
+    expect(screen.getByText('إجابتك')).toBeInTheDocument()
+    expect(screen.getByText('الإجابة الصحيحة')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /شخّص هذا الخطأ/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /تدريب تصحيحي/ })).toBeInTheDocument()
+    expect(document.documentElement).toHaveAttribute('dir', 'rtl')
+  })
 })

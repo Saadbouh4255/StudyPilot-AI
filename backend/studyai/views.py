@@ -3,6 +3,7 @@ import logging
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -557,12 +558,335 @@ def knowledge_dna(request):
     return _error("invalid_input", "Send a JSON body.", 400)
 
 
+_MISTAKE_STOPWORDS = {
+    "the", "and", "for", "with", "what", "which", "when", "where", "how", "are", "does", "that", "this",
+    "les", "des", "une", "est", "dans", "pour", "que", "qui", "sur", "avec", "aux", "par", "pas",
+    "في", "من", "إلى", "على", "أن", "ما", "هو", "هي",
+}
+
+
+def _mistake_tokens(*values):
+    tokens = set()
+    for value in values:
+        if isinstance(value, str):
+            tokens.update(token for token in re.findall(r"\w{3,}", value.casefold())
+                          if token not in _MISTAKE_STOPWORDS)
+    return tokens
+
+
+def _related_recommendations(course, question):
+    """Saved-course materials related to one missed question (no AI call)."""
+    candidates = []
+    analysis = course.analysis if isinstance(course.analysis, dict) else {}
+
+    def add(kind, title, detail, quote):
+        if isinstance(title, str) and title.strip() and isinstance(detail, str) and detail.strip():
+            candidates.append({
+                "kind": kind, "title": title.strip(), "detail": detail.strip(),
+                "source_quote": quote if isinstance(quote, str) else "",
+            })
+
+    for item in analysis.get("concepts", []) or []:
+        if isinstance(item, dict):
+            add("concept", item.get("title"), item.get("detail"), item.get("source_quote"))
+    for item in analysis.get("key_definitions", []) or []:
+        if isinstance(item, dict):
+            add("definition", item.get("term"), item.get("definition"), item.get("source_quote"))
+    for item in analysis.get("revision_notes", []) or []:
+        if isinstance(item, dict):
+            add("note", item.get("title"), item.get("detail"), item.get("source_quote"))
+    question_tokens = _mistake_tokens(
+        question.get("question"), question.get("explanation"),
+        " ".join(question.get("options", []) if isinstance(question.get("options"), list) else []),
+    )
+    scored = []
+    for order, item in enumerate(candidates):
+        score = 3 * len(question_tokens & _mistake_tokens(item["title"]))
+        score += len(question_tokens & _mistake_tokens(item["detail"]))
+        if score:
+            scored.append((-score, order, item))
+    scored.sort(key=lambda entry: (entry[0], entry[1]))
+    recommendations, seen = [], set()
+    for _, _, item in scored:
+        key = (item["title"].casefold(), item["source_quote"])
+        if key not in seen:
+            seen.add(key)
+            recommendations.append(item)
+        if len(recommendations) >= 3:
+            break
+    if not recommendations and question.get("source_quote"):
+        recommendations.append({
+            "kind": "source_review", "title": "",
+            "detail": question.get("explanation", "") if isinstance(question.get("explanation"), str) else "",
+            "source_quote": question.get("source_quote", ""),
+        })
+    return recommendations
+
+
+def _serialize_mistake_case(case):
+    quotes = [str(q) for q in (case.supporting_quotes or []) if isinstance(q, str) and q.strip()]
+    misconceptions = []
+    if case.hypothesis:
+        misconceptions.append({
+            "title": "", "detail": case.hypothesis,
+            "source_quote": quotes[0] if quotes else "",
+        })
+    return {
+        "id": str(case.id), "hypothesis": case.hypothesis, "confidence": case.confidence,
+        "supporting_quotes": quotes, "source_quotes": quotes,
+        "resolution": case.resolution, "created_at": case.created_at.isoformat() if case.created_at else None,
+        "misconceptions": misconceptions,
+    }
+
+
+def _attempt_payload(attempt):
+    questions = attempt.quiz.questions or []
+    answers = attempt.answers or []
+    wrong_count = sum(
+        1 for index, question in enumerate(questions)
+        if index < len(answers) and isinstance(question, dict)
+        and answers[index] != question.get("correct_index")
+    )
+    return {
+        "id": str(attempt.id), "quiz_id": str(attempt.quiz_id),
+        "course_id": str(attempt.quiz.course_id), "course_title": attempt.quiz.course.title,
+        "correct": attempt.correct, "total": attempt.total, "wrong_count": wrong_count,
+        "completed_at": attempt.completed_at.isoformat() if attempt.completed_at else None,
+    }
+
+
+@require_GET
+@authenticated
+def mistake_detective(request):
+    """Saved attempts and wrong answers for the Mistake Detective workspace.
+
+    This read path never calls an AI provider: explanations and source quotes
+    come from the stored quiz, diagnoses from stored MistakeCase rows, and
+    recommendations from the already analyzed course.
+    """
+    attempts = list(
+        QuizAttempt.objects.filter(user=request.user, quiz__course__owner=request.user)
+        .select_related("quiz__course").order_by("-completed_at", "-id")
+    )
+    attempt_payloads = [_attempt_payload(attempt) for attempt in attempts]
+    courses, courses_by_id = [], {}
+    for payload in attempt_payloads:
+        entry = courses_by_id.get(payload["course_id"])
+        if entry is None:
+            entry = {
+                "id": payload["course_id"], "title": payload["course_title"],
+                "attempt_count": 0, "wrong_count": 0, "latest_attempt_id": payload["id"],
+            }
+            courses_by_id[payload["course_id"]] = entry
+            courses.append(entry)
+        entry["attempt_count"] += 1
+        entry["wrong_count"] += payload["wrong_count"]
+
+    def parse_uuid(name):
+        raw = request.GET.get(name)
+        if not raw:
+            return None, None
+        try:
+            return uuid.UUID(raw), None
+        except (ValueError, TypeError, AttributeError):
+            return None, _error("not_found", "The requested attempt was not found.", 404)
+
+    attempt_id, error = parse_uuid("attempt_id")
+    if error is not None:
+        return error
+    course_id, error = parse_uuid("course_id")
+    if error is not None:
+        return error
+
+    selected = None
+    if attempt_id is not None:
+        selected = next((a for a in attempts if a.id == attempt_id), None)
+        if selected is None:
+            return _error("not_found", "The requested attempt was not found.", 404)
+    else:
+        candidates = [a for a in attempts if course_id is None or a.quiz.course_id == course_id]
+        selected = next((a for a in candidates if _attempt_payload(a)["wrong_count"]), None)
+        if selected is None and candidates:
+            selected = candidates[0]
+
+    wrong_items = []
+    if selected is not None:
+        cases = {
+            case.question_index: case
+            for case in MistakeCase.objects.filter(
+                user=request.user, originating_attempt=selected,
+            ).order_by("created_at")
+            if case.question_index is not None
+        }
+        answers = selected.answers or []
+        for index, question in enumerate(selected.quiz.questions or []):
+            if index >= len(answers) or not isinstance(question, dict):
+                continue
+            selected_index = answers[index]
+            correct_index = question.get("correct_index")
+            if selected_index == correct_index:
+                continue
+            options = question.get("options") if isinstance(question.get("options"), list) else []
+            case = cases.get(index)
+            wrong_items.append({
+                "question_index": index,
+                "question": question.get("question", ""),
+                "options": options,
+                "selected_index": selected_index,
+                "selected_text": options[selected_index] if isinstance(selected_index, int) and 0 <= selected_index < len(options) else "",
+                "correct_index": correct_index,
+                "correct_text": options[correct_index] if isinstance(correct_index, int) and 0 <= correct_index < len(options) else "",
+                "explanation": question.get("explanation", ""),
+                "source_quote": question.get("source_quote", ""),
+                "recommendations": _related_recommendations(selected.quiz.course, question),
+                "diagnosis": _serialize_mistake_case(case) if case else None,
+            })
+    selected_payload = _attempt_payload(selected) if selected is not None else None
+    return JsonResponse({
+        "courses": courses,
+        "attempts": attempt_payloads,
+        "selected_attempt": selected_payload,
+        "wrong_items": wrong_items,
+        "wrong_count": len(wrong_items),
+        "diagnosed_count": sum(1 for item in wrong_items if item["diagnosis"]),
+    })
+
+
+def _attempt_mistake_payload(result, attempt, question_index, case, cached):
+    questions = attempt.quiz.questions or []
+    question = questions[question_index] if 0 <= question_index < len(questions) else {}
+    diagnosis = _serialize_mistake_case(case)
+    payload = dict(result or {})
+    payload.update({
+        "course_id": str(attempt.quiz.course_id),
+        "attempt_id": str(attempt.id),
+        "question_index": question_index,
+        "selected_index": (attempt.answers or [])[question_index],
+        "correct_index": question.get("correct_index"),
+        "correct_option": question.get("correct_index"),
+        "mistake_case_id": str(case.id),
+        "hypothesis": case.hypothesis,
+        "supporting_quotes": diagnosis["supporting_quotes"],
+        "misconception_count": len(diagnosis["misconceptions"]),
+        "misconceptions": diagnosis["misconceptions"] if cached else payload.get("misconceptions", []),
+        "cached": cached,
+        "provisional": True,
+    })
+    if cached:
+        payload["mistake"] = [{
+            "question": question.get("question", ""),
+            "selected_option": payload["selected_index"],
+            "is_correct": False,
+            "explanation": question.get("explanation", ""),
+        }]
+    return payload
+
+
 @require_POST
 @authenticated
 def mistake_diagnosis(request):
-    if request.content_type == "application/json":
+    if request.content_type != "application/json":
+        return _error("invalid_input", "Send a JSON body.", 400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except (ValueError, TypeError, UnicodeDecodeError):
+        return _error("invalid_input", "Send a JSON body.", 400)
+    if not isinstance(data, dict):
+        return _error("invalid_input", "Send a JSON body.", 400)
+    if data.get("attempt_id") is None and data.get("question_index") is None:
         return _execute(request, "mistake_diagnosis")
-    return _error("invalid_input", "Send a JSON body.", 400)
+
+    try:
+        attempt_id = uuid.UUID(str(data.get("attempt_id", "")))
+    except (ValueError, TypeError, AttributeError):
+        return _error("not_found", "The requested attempt was not found.", 404)
+    question_index = data.get("question_index")
+    if isinstance(question_index, bool) or not isinstance(question_index, int):
+        return _error("invalid_input", "Select a question from a completed attempt.", 400)
+    attempt = (
+        QuizAttempt.objects.filter(user=request.user, quiz__course__owner=request.user)
+        .select_related("quiz__course").filter(id=attempt_id).first()
+    )
+    if attempt is None:
+        return _error("not_found", "The requested attempt was not found.", 404)
+    questions = attempt.quiz.questions or []
+    answers = attempt.answers or []
+    if not (0 <= question_index < len(questions) and question_index < len(answers)):
+        return _error("invalid_input", "Select a question from a completed attempt.", 400)
+    question = questions[question_index]
+    if not isinstance(question, dict) or answers[question_index] == question.get("correct_index"):
+        return _error("invalid_input", "Diagnoses are available for incorrect answers.", 400)
+
+    existing = (
+        MistakeCase.objects.filter(user=request.user, originating_attempt=attempt, question_index=question_index)
+        .order_by("-created_at").first()
+    )
+    if existing is not None:
+        return JsonResponse(_attempt_mistake_payload({}, attempt, question_index, existing, cached=True))
+
+    course = attempt.quiz.course
+    if course.analysis_state != "ready":
+        return _error("course_not_ready", "This course is still being analyzed. Check its progress.", 409)
+    options = question.get("options") if isinstance(question.get("options"), list) else []
+    selected_index = answers[question_index]
+    correct_index = question.get("correct_index")
+    details = (
+        f"Question: {question.get('question', '')}\n"
+        + "\n".join(
+            f"{chr(65 + i) if i < 26 else i + 1}. {option}"
+            for i, option in enumerate(options)
+        )
+        + f"\nSelected: {options[selected_index] if isinstance(selected_index, int) and 0 <= selected_index < len(options) else ''}"
+        + f"\nCorrect: {options[correct_index] if isinstance(correct_index, int) and 0 <= correct_index < len(options) else ''}"
+    )
+    language = data.get("language", profile_for(request.user).language)
+    if language != "auto" and language not in LANGUAGES:
+        language = profile_for(request.user).language
+    if language == "auto":
+        language = detect_course_language(course.content, profile_for(request.user).language)
+    try:
+        result = run_task(
+            "mistake_diagnosis", course_context(course, "mistake_diagnosis", details), language,
+            details=details, service=get_service("mistake_diagnosis", priority=0),
+        )
+    except GroqError as exc:
+        response = JsonResponse({"error": {
+            "code": exc.code, "message": str(exc),
+            **({"retry_after": exc.retry_after} if exc.retry_after is not None else {}),
+        }}, status=exc.status)
+        if exc.retry_after is not None:
+            response["Retry-After"] = str(exc.retry_after)
+        return response
+
+    misconceptions = [m for m in (result.get("misconceptions") or []) if isinstance(m, dict)]
+    mistake_data = (result.get("mistake") or [{}])[0] if isinstance(result.get("mistake"), list) else {}
+    hypothesis = ""
+    if misconceptions and isinstance(misconceptions[0].get("detail"), str):
+        hypothesis = misconceptions[0]["detail"]
+    elif isinstance(mistake_data, dict) and isinstance(mistake_data.get("explanation"), str):
+        hypothesis = mistake_data["explanation"]
+    quotes = []
+    for item in misconceptions:
+        quote = item.get("source_quote")
+        if isinstance(quote, str) and quote.strip() and quote not in quotes:
+            quotes.append(quote)
+    if not quotes and isinstance(question.get("source_quote"), str) and question["source_quote"].strip():
+        quotes.append(question["source_quote"])
+    concept = None
+    for recommendation in _related_recommendations(course, question):
+        concept = CourseConcept.objects.filter(course=course, title__iexact=recommendation["title"]).first()
+        if concept is not None:
+            break
+    case = MistakeCase.objects.create(
+        user=request.user, concept=concept, originating_attempt=attempt,
+        question_index=question_index, hypothesis=hypothesis[:500], confidence="low",
+        supporting_quotes=quotes[:5], resolution="Provisional hypothesis only. Verify with a server-graded corrective question.",
+    )
+    MistakeObservation.objects.create(
+        case=case, attempt=attempt, question_index=question_index,
+        selected_option=selected_index if isinstance(selected_index, int) else None, is_correct=False,
+    )
+    return JsonResponse(_attempt_mistake_payload(result, attempt, question_index, case, cached=False))
 
 
 @require_POST

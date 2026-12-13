@@ -236,7 +236,8 @@ def dashboard(request):
         "profile": profile_data(request.user), "stats": statistics(request.user),
         "recent_courses": [{"id": str(c.id), "title": c.title, "summary": c.analysis.get("summary", "")}
                            for c in recent_courses],
-        "recent_results": [{"quiz_id": str(a.quiz_id), "course_title": a.quiz.course.title,
+        "recent_results": [{"id": str(a.id), "quiz_id": str(a.quiz_id),
+                            "course_id": str(a.quiz.course_id), "course_title": a.quiz.course.title,
                             "correct": a.correct, "total": a.total} for a in attempts],
     })
 
@@ -293,7 +294,8 @@ def submit_quiz(request):
 def attempts(request):
     entries = QuizAttempt.objects.filter(user=request.user).select_related("quiz__course").order_by("-completed_at")
     return JsonResponse({"results": [{
-        "id": str(a.id), "quiz_id": str(a.quiz_id), "course_title": a.quiz.course.title,
+        "id": str(a.id), "quiz_id": str(a.quiz_id), "course_id": str(a.quiz.course_id),
+        "course_title": a.quiz.course.title,
         "correct": a.correct, "total": a.total, "answers": a.answers,
         "questions": a.quiz.questions, "completed_at": a.completed_at.isoformat(),
     } for a in entries]})
