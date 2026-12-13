@@ -379,6 +379,10 @@ class TeachBackTurn(models.Model):
     role = models.CharField(max_length=10, choices=[["student", "Student"], ["ai", "AI"]], default="student")
     content = models.TextField()
     source_quotes = models.JSONField(default=list, blank=True, help_text="Quotes from course content referenced in this turn.")
+    # AI turns only: the feedback/follow-up given that turn, so later turns
+    # can be reminded of earlier corrections (continuity across turns).
+    feedback = models.TextField(blank=True, default="")
+    follow_up_question = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

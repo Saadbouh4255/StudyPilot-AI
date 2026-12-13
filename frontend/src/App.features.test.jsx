@@ -48,7 +48,8 @@ describe('Phase C-G UI integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Teach Back' }))
     fireEvent.change(screen.getByLabelText('Ask your tutor'), { target: { value: 'Gravity pulls objects.' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send question' }))
-    expect(await screen.findByText(/Feedback \(provisional\):/)).toBeInTheDocument()
+    expect(await screen.findByText(/Feedback:/)).toBeInTheDocument()
+    expect(screen.queryByText(/provisoire|provisional/i)).not.toBeInTheDocument()
     expect(api).toHaveBeenCalledWith('/teach-back/', expect.objectContaining({ method: 'POST' }))
   })
 

@@ -1485,7 +1485,7 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
         {readyCourses.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select></div>}
     <p className="muted">{mode === 'teach_back'
-      ? tr3('Explain the concept in your own words. The AI will ask follow-up questions and give provisional grounded feedback.', 'Expliquez le concept avec vos propres mots. L’IA posera des questions de suivi et donnera un retour provisoire fondé sur le cours.', 'اشرح المفهوم بكلماتك. سيطرح الذكاء الاصطناعي أسئلة متابعة ويقدم ملاحظات مؤقتة مستندة إلى المقرر.')
+      ? tr3('Explain the concept in your own words. The AI will ask follow-up questions and give grounded feedback.', 'Expliquez le concept avec vos propres mots. L’IA posera des questions de suivi et donnera un retour fondé sur le cours.', 'اشرح المفهوم بكلماتك. سيطرح الذكاء الاصطناعي أسئلة متابعة ويقدم ملاحظات مستندة إلى المقرر.')
       : course
         ? tr3('Ask anything — your whole course library is searched, with this course prioritized when relevant.', 'Posez vos questions — toute votre bibliothèque est recherchée, avec priorité à ce cours lorsqu’il est pertinent.', 'اسأل أي شيء — يتم البحث في مكتبتك كلها مع أولوية لهذا المقرر عند الصلة.')
         : tr3('Ask anything across all your courses, general knowledge, or the web when recent information is needed.', 'Posez vos questions sur tous vos cours, en connaissances générales ou sur le web lorsque des informations récentes sont nécessaires.', 'اسأل أي شيء عبر مقرراتك كلها أو المعرفة العامة أو الويب عند الحاجة إلى معلومات حديثة.')}</p>
@@ -1501,7 +1501,7 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
           {sending && !live.answer
             ? <span className="typing-dots" role="status" aria-label={s.tutorThinking}><span /><span /><span /></span>
             : <><BasisBadge basis={live.basis} lang={lang} /><RichText text={live.answer} />
-              {live.feedback ? <p><strong>{tr3('Feedback (provisional):', 'Retour (provisoire) :', 'ملاحظات (مؤقتة):')}</strong> {live.feedback}</p> : null}
+              {live.feedback ? <p><strong>{tr3('Feedback:', 'Retour :', 'ملاحظات:')}</strong> {live.feedback}</p> : null}
               {live.follow_up_question ? <p><strong>{tr3('Follow-up:', 'Suivi :', 'متابعة:')}</strong> {live.follow_up_question}</p> : null}
               <SourceReferences sources={live.sources} sourceQuote={live.source_quote} courseTitle={course?.title || teachCourse?.title} lang={lang} />
               <WebSources sources={live.web_sources} lang={lang} />

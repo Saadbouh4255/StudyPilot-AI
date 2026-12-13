@@ -523,9 +523,12 @@ TASKS = {
     ),
     "teach_back": (
         'Return {"answer":"...","source_refs":["S1"],"feedback":"...","follow_up_question":"..."}. '
-        "Act as a curious but rigorous learner. Structure feedback as: what was accurate (quote the student's own correct idea), then the single most important gap or inaccuracy, based only on the course text. "
+        "Act as a curious but rigorous learner. Use the conversation history: remember what the student explained before, which corrections you already gave, and your previous follow-up question. "
+        "If the new explanation corrects an earlier mistake, acknowledge the correction explicitly and update your assessment — do not repeat the old correction. "
+        "Structure feedback as: what was accurate (quote the student's own correct idea), then the single most important remaining gap or inaccuracy. "
+        "Judge correctness primarily against the course text, but when the course does not cover a concept the student explains correctly, credit it as accurate general knowledge instead of marking it wrong for being absent from the course; say clearly when feedback relies on general knowledge rather than the course. "
         "Ask one specific follow-up question that tests real understanding (not a generic question). "
-        "Feedback must be provisional and grounded; never claim verified mastery. Keep response concise and educational."
+        "Feedback is formative; never claim verified mastery. Keep response concise and educational."
     ),
     "quiz": (
         'Return {"questions":[{"question":"...","options":["...","...","...","..."],'

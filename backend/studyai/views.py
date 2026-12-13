@@ -548,9 +548,13 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
                     details=details, language=language, smart=data.get("smart") is True,
                 )
                 return JsonResponse(_job_payload(job), status=202)
+        history_value = data.get("history")
+        if kind == "teach_back":
+            history_value = _teachback_history(
+                _resolve_teachback_session(request.user, data.get("session_id")), history_value)
         result = run_task(
             kind, course_text, language,
-            details=details, history=data.get("history"),
+            details=details, history=history_value,
             # Small synchronous quizzes are user-waiting (interactive priority);
             # large ones take the background-job path above and never reach here.
             # Synchronous user-waiting requests (small quizzes, Knowledge
@@ -735,7 +739,7 @@ def _execute(request, kind, course_text=None, course_title=None, force_async=Fal
                 session = TeachBackSession.objects.create(user=request.user, course=course, language=language, state="active", turn_count=0)
             turn_number = (session.turn_records.last().turn_number + 1) if session.turn_records.exists() else 1
             TeachBackTurn.objects.create(session=session, turn_number=turn_number, role="student", content=details, source_quotes=[])
-            TeachBackTurn.objects.create(session=session, turn_number=turn_number, role="ai", content=result.get("answer", ""), source_quotes=[result.get("source_quote", "")] if result.get("source_quote") else [])
+            TeachBackTurn.objects.create(session=session, turn_number=turn_number, role="ai", content=result.get("answer", ""), source_quotes=[result.get("source_quote", "")] if result.get("source_quote") else [], feedback=result.get("feedback", ""), follow_up_question=result.get("follow_up_question", ""))
             session.turn_count = session.turn_records.filter(role="student").count()
             evaluation = {"feedback": result.get("feedback", ""), "follow_up_question": result.get("follow_up_question", ""), "provisional": True}
             session.evaluation = json.dumps(evaluation, ensure_ascii=False)
@@ -1151,6 +1155,49 @@ def _teachback_evaluation(raw):
         except (ValueError, TypeError, SyntaxError):
             return {}
     return {}
+
+
+def _teachback_history(session, client_history=None):
+    """Conversation history for the next Teach Back turn, rebuilt from the
+    persisted session turns (student explanations + AI answers with the
+    feedback/follow-up given that turn) so corrections and earlier
+    explanations are remembered across submissions, navigation and
+    refresh. Falls back to the client-supplied history for new sessions.
+    """
+    if session is None:
+        return client_history
+    turns = list(session.turn_records.order_by("turn_number", "created_at"))
+    if not turns:
+        return client_history
+    evaluation = _teachback_evaluation(getattr(session, "evaluation", ""))
+    messages = []
+    for index, turn in enumerate(turns):
+        content = (turn.content or "")[:800]
+        if turn.role == "ai":
+            feedback = getattr(turn, "feedback", "") or ""
+            follow_up = getattr(turn, "follow_up_question", "") or ""
+            if not feedback and index == len(turns) - 1:
+                feedback = evaluation.get("feedback", "")
+                follow_up = follow_up or evaluation.get("follow_up_question", "")
+            if feedback:
+                content += f"\n[Your previous feedback: {feedback[:400]}]"
+            if follow_up:
+                content += f"\n[Your previous follow-up question: {follow_up[:200]}]"
+        messages.append({
+            "role": "user" if turn.role == "student" else "assistant",
+            "content": content,
+        })
+    return messages[-12:]
+
+
+def _resolve_teachback_session(user, session_id):
+    if not session_id:
+        return None
+    try:
+        return TeachBackSession.objects.filter(
+            id=uuid.UUID(str(session_id)), user=user).first()
+    except (ValueError, TypeError, AttributeError):
+        return None
 
 
 @require_GET
@@ -2316,6 +2363,14 @@ def tutor_stream(request):
     if language != "auto" and language not in LANGUAGES:
         return _error("invalid_input", "language must be en, fr, ar, or auto", 400)
     history = data.get("history")
+    teachback_session = (
+        _resolve_teachback_session(request.user, data.get("session_id"))
+        if mode == "teach_back" else None)
+    if teachback_session is not None:
+        # Continuity: the model sees earlier explanations, corrections and
+        # follow-up questions from the persisted session — not just what
+        # the client happened to resend.
+        history = _teachback_history(teachback_session, history)
     if mode == "tutor":
         # Intent before retrieval: pure greetings/social messages get a
         # localized conversational reply with no model call, no course
@@ -2413,7 +2468,8 @@ def tutor_stream(request):
             TeachBackTurn.objects.create(session=session, turn_number=turn_number, role="student", content=details, source_quotes=[])
             TeachBackTurn.objects.create(
                 session=session, turn_number=turn_number, role="ai", content=validated.get("answer", ""),
-                source_quotes=[validated.get("source_quote", "")] if validated.get("source_quote") else [])
+                source_quotes=[validated.get("source_quote", "")] if validated.get("source_quote") else [],
+                feedback=validated.get("feedback", ""), follow_up_question=validated.get("follow_up_question", ""))
             session.turn_count = session.turn_records.filter(role="student").count()
             evaluation = {"feedback": validated.get("feedback", ""), "follow_up_question": validated.get("follow_up_question", ""), "provisional": True}
             session.evaluation = json.dumps(evaluation, ensure_ascii=False)
