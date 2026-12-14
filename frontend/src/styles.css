@@ -2236,3 +2236,36 @@ label{letter-spacing:.01em}
 @media (prefers-reduced-motion: reduce){
   .upload-loading-bar span{animation:none;width:100%}
 }
+
+/* ===== Mobile refinement layer (≤900px / ≤690px only; desktop unchanged) =====
+   Audit 2026-12-14 (Chrome device emulation, 320-390px):
+   - .course-content-grid never collapsed -> Overview card overflowed to
+     610px at a 390px viewport. Single column now at ≤900px.
+   - Fixed bottom nav (73px) covered page footers and the sticky tutor
+     composer: content gets bottom clearance, composer sticks above nav.
+   - .progress-track had no stylesheet rule at all (invisible bar);
+     styled here for mobile only per the preserve-desktop constraint. */
+@media (max-width:900px){
+  .course-content-grid{grid-template-columns:minmax(0,1fr)}
+  .course-content-grid>*{min-width:0}
+}
+@media (max-width:850px){
+  .sidebar{width:min(280px,85vw);min-width:0;overscroll-behavior:contain}
+}
+@media (max-width:690px){
+  .main-content{padding-bottom:calc(73px + env(safe-area-inset-bottom,0px) + 14px)}
+  .chat-form{bottom:calc(73px + env(safe-area-inset-bottom,0px))}
+  .progress-track{width:100%;height:10px;border-radius:99px;background:#dbe7f5;overflow:hidden;margin:14px 0 10px}
+  .progress-track>div{height:100%;border-radius:99px;background:linear-gradient(90deg,#2f7bff,#22d3ee);transition:width .4s ease}
+  .tabs button{min-height:44px}
+  input,select,textarea{font-size:16px}
+  .page-heading h1{overflow-wrap:anywhere}
+  .prose{overflow-wrap:break-word}
+  .concept-list small,.source-line,.note-row small,.plan-list small{overflow-wrap:anywhere}
+  .prose pre,.rich-text pre,.chat-bubble pre{max-width:100%;overflow-x:auto}
+  .prose table,.rich-text table,.chat-bubble table{display:block;overflow-x:auto;max-width:100%}
+  .welcome-banner{padding:20px}
+}
+@media (prefers-reduced-motion: reduce){
+  .progress-track>div{transition:none}
+}

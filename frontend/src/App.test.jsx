@@ -396,6 +396,44 @@ describe('StudyPilot interface', () => {
     expect(await screen.findByRole('heading', { name: /Welcome back, learner/i })).toBeInTheDocument()
   })
 
+  it('mobile drawer: Escape closes, scroll locks, aria-expanded tracks state', async () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = (query) => ({
+      matches: query.includes('690px'),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })
+    try {
+      render(<App />)
+      const openButton = await screen.findByRole('button', { name: 'Open menu' })
+      expect(openButton).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(openButton)
+      await waitFor(() => expect(openButton).toHaveAttribute('aria-expanded', 'true'))
+      expect(document.body.style.overflow).toBe('hidden')
+      fireEvent.keyDown(document, { key: 'Escape' })
+      await waitFor(() => expect(openButton).toHaveAttribute('aria-expanded', 'false'))
+      expect(document.body.style.overflow).toBe('')
+    } finally {
+      window.matchMedia = originalMatchMedia
+    }
+  })
+
+  it('processing page shows the auto-update reassurance once, not duplicated', async () => {
+    const processing = { ...course, title: 'Processing course', status: 'processing',
+      progress: 17, total: 48, analysis: {} }
+    mockBackend({
+      '/courses/': async () => ({ courses: [processing] }),
+      '/courses/course-1/status/': async () => ({ status: 'processing', progress: 17, total: 48, message: '' }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: /Processing course/i }))
+    expect(await screen.findByRole('progressbar', { name: 'Course analysis progress' }))
+      .toHaveAttribute('aria-valuenow', '17')
+    expect(screen.getAllByText(/updates automatically/i)).toHaveLength(1)
+  })
+
   it('ships the favicon and manifest icons every page references (no 404s)', () => {
     const root = process.cwd()
     const html = readFileSync(join(root, 'index.html'), 'utf8')

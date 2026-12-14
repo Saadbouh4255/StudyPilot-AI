@@ -1728,8 +1728,7 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
     const stage = progress < 34 ? s.analysisReading : progress < 67 ? s.analysisFinding : progress < 100 ? s.analysisPreparing : s.analysisReady
     return <>
       <button className="back-link" onClick={back}><ArrowLeft size={17} /> Back to courses</button>
-      <div className="page-heading"><div><span className="eyebrow">YOUR COURSE</span><h1>{course.title}</h1>
-        <p>{s.analysisWaiting}</p></div></div>
+      <div className="page-heading"><div><span className="eyebrow">YOUR COURSE</span><h1>{course.title}</h1></div></div>
       <section className="surface inner-card" role="status" aria-live="polite">
         <div className="card-heading"><div><span className="eyebrow">YOUR COURSE IS SAFE</span>
           <h3>{course.status === 'failed' ? s.analysisFailedTitle : stage}</h3></div>
@@ -2537,6 +2536,25 @@ export default function App() {
     mq.addEventListener?.('change', update)
     return () => mq.removeEventListener?.('change', update)
   }, [])
+  // Mobile drawer a11y: lock background scroll, Escape closes and returns
+  // focus to the opener, focus moves into the drawer on open.
+  useEffect(() => {
+    if (!menuOpen || !isMobile) return undefined
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false)
+        document.querySelector('.menu-button')?.focus()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    document.querySelector('.sidebar .mobile-close')?.focus()
+    return () => {
+      document.body.style.overflow = previousOverflow
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [menuOpen, isMobile])
   const currentStatus = courses.find((course) => course.id === selectedCourse)?.status
   // Pre-login there is no profile language yet: fall back to the browser
   // language (as AuthScreen does) so auth errors are localized too.
@@ -2821,7 +2839,7 @@ export default function App() {
     </aside>
     {menuOpen && <button className="sidebar-backdrop" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
     <div className="main-column">
-      <header className="topbar"><button className="icon-button menu-button" aria-label="Open menu" onClick={() => setMenuOpen(true)}><Menu size={22} /></button>
+      <header className="topbar"><button className="icon-button menu-button" aria-label="Open menu" aria-haspopup="true" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}><Menu size={22} /></button>
         <div className="breadcrumb">YOUR WORKSPACE <span>/</span> <strong>{currentCourse ? currentCourse.title : t[view]}</strong></div>
         <div className="topbar-actions"><button className="topbar-search" onClick={() => navigate('search')} aria-label="Search all learning materials">
           <Search size={18} /><span>Search anything...</span><kbd>/</kbd></button>
@@ -2865,7 +2883,7 @@ export default function App() {
     {isMobile && <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
       <button type="button" className={`mnav ${view === 'dashboard' ? 'active' : ''}`} aria-current={view === 'dashboard' ? 'page' : undefined} onClick={() => navigate('dashboard')}><span className="mnav-icon"><LayoutDashboard size={20} /></span><span>{t.dashboard}</span></button>
       <button type="button" className={`mnav ${view === 'courses' ? 'active' : ''}`} aria-current={view === 'courses' ? 'page' : undefined} onClick={() => navigate('courses')}><span className="mnav-icon"><BookOpen size={20} /></span><span>{t.courses}</span></button>
-      <button type="button" className="mnav" onClick={() => setMenuOpen(true)}><span className="mnav-icon"><Menu size={20} /></span><span>{t.tools}</span></button>
+      <button type="button" className="mnav" aria-haspopup="true" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}><span className="mnav-icon"><Menu size={20} /></span><span>{t.tools}</span></button>
       <button type="button" className={`mnav ${view === 'progress' ? 'active' : ''}`} aria-current={view === 'progress' ? 'page' : undefined} onClick={() => navigate('progress')}><span className="mnav-icon"><Trophy size={20} /></span><span>{t.progress}</span></button>
       <button type="button" className={`mnav ${view === 'preferences' ? 'active' : ''}`} aria-current={view === 'preferences' ? 'page' : undefined} onClick={() => navigate('preferences')}><span className="mnav-icon"><Settings2 size={20} /></span><span>{t.preferences}</span></button>
     </nav>}
