@@ -1783,10 +1783,8 @@ def _store_image_course_background(request, uploaded, data, title_stem):
             "ocr_unavailable",
             "No OCR engine is available on the server to read this image.",
             supported_details()))
-    from django.conf import settings as dj_settings
+    from .source_storage import store_source
 
-    upload_dir = dj_settings.UPLOAD_DIR
-    os.makedirs(upload_dir, exist_ok=True)
     file_hash = hashlib.sha256(data).hexdigest()
     existing = Course.objects.filter(owner=request.user, source_file_hash=file_hash).first()
     if existing:
@@ -1796,9 +1794,7 @@ def _store_image_course_background(request, uploaded, data, title_stem):
     ext = os.path.splitext(uploaded.name or "")[1].lower()
     if ext not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"):
         ext = ".png"
-    stored_path = os.path.join(upload_dir, f"{uuid.uuid4()}{ext}")
-    with open(stored_path, "wb") as fh:
-        fh.write(data)
+    stored_path = store_source(data, ext)
     language = request.POST.get("language") or profile_for(request.user).language
     if language not in LANGUAGES:
         language = "en"
@@ -2107,19 +2103,15 @@ def analyze(request):
                         "This PDF looks like a scan and no OCR engine is available "
                         "on the server to read it.",
                         supported_details()))
-                from django.conf import settings as dj_settings
+                from .source_storage import store_source
 
-                upload_dir = dj_settings.UPLOAD_DIR
-                os.makedirs(upload_dir, exist_ok=True)
                 file_hash = hashlib.sha256(data).hexdigest()
                 existing = Course.objects.filter(owner=request.user, source_file_hash=file_hash).first()
                 if existing:
                     if existing.analysis_state != "ready":
                         return JsonResponse(_course_progress(existing), status=202)
                     return JsonResponse({**existing.analysis, "course_id": str(existing.id), "already_exists": True})
-                stored_path = os.path.join(upload_dir, f"{uuid.uuid4()}.pdf")
-                with open(stored_path, "wb") as fh:
-                    fh.write(data)
+                stored_path = store_source(data, ".pdf")
                 language = requested_lang
                 if language == "auto" or language not in LANGUAGES:
                     language = detect_course_language("\n".join(digital), profile_for(request.user).language)

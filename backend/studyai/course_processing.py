@@ -104,18 +104,22 @@ def _extract_course_text(course):
 
     from pypdf import PdfReader
 
+    from .source_storage import materialize, read_source_bytes
     from .views import _extract_pdf_sections, _ocr_languages
 
     course.analysis_state = "extracting"
     course.analysis_error = ""
     course.analysis_error_code = ""
     course.save(update_fields=["analysis_state", "analysis_error", "analysis_error_code"])
+    _cleanup = lambda: None
     try:
+        # Remote (Supabase) sources are materialized to a temp file for
+        # pypdf; local paths are used in place. Cleanup runs on every exit.
+        local_path, _cleanup = materialize(course.source_pdf_path)
         if (getattr(course, "source_format", "pdf") or "pdf") == "image":
             from .document_extraction import extract_document as _extract_doc
 
-            with open(course.source_pdf_path, "rb") as fh:
-                raw = fh.read()
+            raw = read_source_bytes(course.source_pdf_path)
             text = _extract_doc(
                 raw, os.path.basename(course.source_pdf_path),
                 langs=_ocr_languages(course.language))["text"]
@@ -123,7 +127,7 @@ def _extract_course_text(course):
             if not readable:
                 raise ValueError("no readable text could be extracted")
         else:
-            reader = PdfReader(course.source_pdf_path)
+            reader = PdfReader(local_path)
             if getattr(reader, "is_encrypted", False) is True:
                 from .document_extraction import DocumentError
 
@@ -137,7 +141,7 @@ def _extract_course_text(course):
                 course.save(update_fields=["analysis_progress", "analysis_total"])
 
             sections, unreadable, _ocr = _extract_pdf_sections(
-                reader, course.source_pdf_path, _ocr_languages(course.language),
+                reader, local_path, _ocr_languages(course.language),
                 on_progress=_progress, allow_rapidocr=True)
             # Form-feed between pages preserves page numbers for citations.
             text = "\f".join(sections)
@@ -165,6 +169,7 @@ def _extract_course_text(course):
             course.save(update_fields=[
                 "analysis", "analysis_state", "analysis_progress", "analysis_total", "content", "content_hash"])
             _remove_source_file(course)
+            _cleanup()
             return False  # already analyzed elsewhere; nothing to do
         course.content = text
         course.content_hash = content_hash
@@ -177,8 +182,10 @@ def _extract_course_text(course):
             "analysis_total", "analysis_state",
         ])
         _remove_source_file(course)
+        _cleanup()
         return True
     except Exception as exc:
+        _cleanup()
         import logging
 
         from .document_extraction import DocumentError
@@ -198,13 +205,10 @@ def _extract_course_text(course):
 
 
 def _remove_source_file(course):
-    import os
+    from .source_storage import delete_source
 
     if course.source_pdf_path:
-        try:
-            os.unlink(course.source_pdf_path)
-        except OSError:
-            pass
+        delete_source(course.source_pdf_path)
         course.source_pdf_path = ""
         course.save(update_fields=["source_pdf_path"])
 
