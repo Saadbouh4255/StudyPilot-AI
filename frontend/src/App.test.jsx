@@ -419,6 +419,21 @@ describe('StudyPilot interface', () => {
     }
   })
 
+  it('French course page has no leftover English chrome labels', async () => {
+    mockBackend({
+      '/auth/me/': async () => ({ ...profile, language: 'fr' }),
+      '/dashboard/': async () => ({ profile: { ...profile, language: 'fr' }, stats, recent_courses: [{ id: course.id, title: course.title, summary: course.analysis.summary }], recent_results: [] }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Mes cours' }))
+    fireEvent.click(screen.getByRole('button', { name: /Physics Gravity keeps planets/i }))
+    expect(await screen.findByText('Retour aux cours')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Tuteur IA' }).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'AI tutor' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Aperçu' })).toBeInTheDocument()
+    expect(screen.queryByText('Back to courses')).not.toBeInTheDocument()
+  })
+
   it('processing page shows the auto-update reassurance once, not duplicated', async () => {
     const processing = { ...course, title: 'Processing course', status: 'processing',
       progress: 17, total: 48, analysis: {} }

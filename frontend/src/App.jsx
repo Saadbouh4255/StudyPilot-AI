@@ -12,13 +12,13 @@ import { savePack as saveOfflinePackDb, getPack as getOfflinePackDb, removePack 
 const words = {
   en: { dashboard: 'Dashboard', courses: 'My courses', search: 'Search', progress: 'Progress',
     plan: 'Study plan', exports: 'Export center', preferences: 'Preferences', welcome: 'Welcome back', signout: 'Sign out',
-    dna: 'Knowledge DNA', mistakes: 'Mistake Detective', teachback: 'Teach Back AI', examrescue: 'Exam Rescue Mode', offlinepack: 'Offline Study Pack', tools: 'Tools', addCourse: 'Add a course', tutor: 'AI Tutor', aiTutor: 'AI Tutor' },
+    dna: 'Knowledge DNA', mistakes: 'Mistake Detective', teachback: 'Teach Back AI', examrescue: 'Exam Rescue Mode', offlinepack: 'Offline Study Pack', tools: 'Tools', addCourse: 'Add a course', tutor: 'AI Tutor', aiTutor: 'AI Tutor', workspaceLabel: 'Workspace', learningToolsLabel: 'Learning tools', yourWorkspace: 'Your workspace', searchAnything: 'Search anything...', skipToMain: 'Skip to main content', loadingSpace: 'Loading your space...', mainNav: 'Main navigation', closeMenu: 'Close menu', openMenu: 'Open menu', progressNextLevel: 'Progress to next level', searchAllMaterials: 'Search all learning materials', languageLabel: 'Language', mobileNavLabel: 'Mobile navigation', loadingLabel: 'Loading', madeForLearn: 'Made for the way you learn.' },
   fr: { dashboard: 'Tableau de bord', courses: 'Mes cours', search: 'Recherche', progress: 'Progrès',
     plan: 'Plan de révision', exports: "Centre d'export", preferences: 'Préférences', welcome: 'Bon retour', signout: 'Déconnexion',
-    dna: 'ADN des connaissances', mistakes: "Détective d'erreurs", teachback: 'Teach Back AI', examrescue: 'Mode Exam Rescue', offlinepack: 'Pack hors ligne', tools: 'Outils', addCourse: 'Ajouter un cours', tutor: 'Tuteur IA', aiTutor: 'Tuteur IA' },
+    dna: 'ADN des connaissances', mistakes: "Détective d'erreurs", teachback: 'Teach Back AI', examrescue: 'Mode Exam Rescue', offlinepack: 'Pack hors ligne', tools: 'Outils', addCourse: 'Ajouter un cours', tutor: 'Tuteur IA', aiTutor: 'Tuteur IA', workspaceLabel: 'Espace de travail', learningToolsLabel: 'Outils d’apprentissage', yourWorkspace: 'Votre espace', searchAnything: 'Rechercher...', skipToMain: 'Aller au contenu principal', loadingSpace: 'Chargement de votre espace...', mainNav: 'Navigation principale', closeMenu: 'Fermer le menu', openMenu: 'Ouvrir le menu', progressNextLevel: 'Progression vers le niveau suivant', searchAllMaterials: 'Rechercher dans tous vos supports', languageLabel: 'Langue', mobileNavLabel: 'Navigation mobile', loadingLabel: 'Chargement', madeForLearn: 'Conçu pour votre façon d’apprendre.' },
   ar: { dashboard: 'لوحة التحكم', courses: 'دوراتي', search: 'بحث', progress: 'تقدمي',
     plan: 'خطة الدراسة', exports: 'مركز التصدير', preferences: 'التفضيلات', welcome: 'مرحبًا بعودتك', signout: 'تسجيل الخروج',
-    dna: 'خريطة المعرفة', mistakes: 'محقق الأخطاء', teachback: 'علّم الذكاء الاصطناعي', examrescue: 'إنقاذ الامتحان', offlinepack: 'حزمة دون اتصال', tools: 'الأدوات', addCourse: 'إضافة مقرر', tutor: 'المعلم الذكي', aiTutor: 'المعلم الذكي' },
+    dna: 'خريطة المعرفة', mistakes: 'محقق الأخطاء', teachback: 'علّم الذكاء الاصطناعي', examrescue: 'إنقاذ الامتحان', offlinepack: 'حزمة دون اتصال', tools: 'الأدوات', addCourse: 'إضافة مقرر', tutor: 'المعلم الذكي', aiTutor: 'المعلم الذكي', workspaceLabel: 'مساحة العمل', learningToolsLabel: 'أدوات التعلم', yourWorkspace: 'مساحة عملك', searchAnything: 'ابحث عن أي شيء...', skipToMain: 'تخطَّ إلى المحتوى الرئيسي', loadingSpace: 'جارٍ تحميل مساحتك...', mainNav: 'التنقل الرئيسي', closeMenu: 'إغلاق القائمة', openMenu: 'فتح القائمة', progressNextLevel: 'التقدم نحو المستوى التالي', searchAllMaterials: 'البحث في جميع المواد', languageLabel: 'اللغة', mobileNavLabel: 'التنقل عبر الجوال', loadingLabel: 'جارٍ التحميل', madeForLearn: 'صُنع ليتناسب مع طريقة تعلمك.' },
 }
 // Student-facing copy for loading / waiting / error states, fully localized.
 // Technical details (provider names, quotas, retries, endpoints) stay in
@@ -220,6 +220,20 @@ const STR = {
     passwordRules: 'يرجى اختيار كلمة مرور أقوى — ٨ أحرف على الأقل، وليست شائعة أو رقمية بالكامل.',
   },
 }
+
+// Additional localized copy (merged into STR locales above).
+const STR_EXTRA = {
+  en: { quizGenerationProgress: 'Quiz generation progress', quizProgress: 'Quiz progress',
+    quizAnswered: '{done} of {total} answered', suggestedFollowups: 'Suggested follow-up questions',
+    keyTakeaway: 'Key takeaway' },
+  fr: { quizGenerationProgress: 'Progression de la génération du quiz', quizProgress: 'Progression du quiz',
+    quizAnswered: '{done} sur {total} répondues', suggestedFollowups: 'Questions de suivi suggérées',
+    keyTakeaway: 'À retenir' },
+  ar: { quizGenerationProgress: 'تقدم إنشاء الاختبار', quizProgress: 'تقدم الاختبار',
+    quizAnswered: 'تمت الإجابة عن {done} من {total}', suggestedFollowups: 'أسئلة متابعة مقترحة',
+    keyTakeaway: 'خلاصة أساسية' },
+}
+for (const _locale of ['en', 'fr', 'ar']) Object.assign(STR[_locale], STR_EXTRA[_locale])
 const uiText = (lang) => STR[lang] || STR.en
 
 // Map any raw (possibly technical) server message to friendly student copy.
@@ -331,9 +345,11 @@ const navigation = [
   { id: 'preferences', icon: Settings2, label: 'preferences' },
 ]
 
-function Brand() {
+function Brand({ lang }) {
+  const brandLang = lang || (typeof navigator !== 'undefined' && navigator.language?.startsWith('fr') ? 'fr' : typeof navigator !== 'undefined' && navigator.language?.startsWith('ar') ? 'ar' : 'en')
+  const tagline = brandLang === 'fr' ? 'N’étudiez pas seulement. Comprenez.' : brandLang === 'ar' ? 'لا تدرس فقط. افهم.' : "Don't just study. Understand."
   return <span className="brand"><span className="brand-mark"><GraduationCap size={21} strokeWidth={2.5} /></span>
-    <span>StudyPilot<span>.</span><small>Don't just study. Understand.</small></span></span>
+    <span>StudyPilot<span>.</span><small>{tagline}</small></span></span>
 }
 
 function Notice({ notice, clear, lang = 'en' }) {
@@ -430,7 +446,7 @@ function BasisBadge({ basis, lang = 'en' }) {
   return key ? <span className={`basis-badge basis-${basis}`}>{labels[key]}</span> : null
 }
 
-function RichText({ text }) {
+function RichText({ text, lang = 'en' }) {
   const content = String(text || '').replace(/\r\n/g, '\n').trim()
   if (!content) return null
   const parts = content.split(/(```[\s\S]*?```|```[\s\S]*$)/g).filter(Boolean)
@@ -450,7 +466,7 @@ function RichText({ text }) {
       const lines = block.text.split('\n')
       if (block.text.startsWith('$$') && block.text.endsWith('$$') && block.text.length > 4) return <MathView key={i} display tex={block.text.slice(2,-2).trim()} />
       const takeaway = block.text.match(/^(?:\*\*)?Key takeaway:?(?:\*\*)?\s*(.*)$/is)
-      if (takeaway) return <div key={i} className="takeaway"><strong>Key takeaway</strong><p>{renderInline(takeaway[1].trim(), `${i}`)}</p></div>
+      if (takeaway) return <div key={i} className="takeaway"><strong>{uiText(lang).keyTakeaway}</strong><p>{renderInline(takeaway[1].trim(), `${i}`)}</p></div>
       const isTable = lines.length >= 2 && lines[0].includes('|') && lines[1].includes('|')
       if (isTable) {
         const rows = lines.filter(l => l.trim().includes('|')).map(l => l.split('|').map(c => c.trim()).filter((c, idx, arr) => !(idx === 0 && c === '') && !(idx === arr.length - 1 && c === '')))
@@ -550,12 +566,15 @@ function AuthScreen({ onAuth, notify, busy, notice = null }) {
           <button type="button" className="text-button" onClick={() => setRegister(!register)}>
             {register ? tr3('Sign in', 'Se connecter', 'تسجيل الدخول') : tr3('Create an account', 'Créer un compte', 'أنشئ حساباً')}</button></p>
       </div>
-      <p className="auth-foot">Built with StudyPilot.</p>
+      <p className="auth-foot">{tr3('Built with StudyPilot.', 'Conçu avec StudyPilot.', 'صُنع بـ StudyPilot.')}</p>
     </main>
   </div>
 }
 
-function Onboarding({ user, save, busy, notice = null }) {
+const SUBJECT_LABELS_FR = { Mathematics: 'Mathématiques', Science: 'Sciences', History: 'Histoire', Languages: 'Langues', Technology: 'Technologie', Business: 'Économie', Arts: 'Arts', Other: 'Autre' }
+const SUBJECT_LABELS_AR = { Mathematics: 'الرياضيات', Science: 'العلوم', History: 'التاريخ', Languages: 'اللغات', Technology: 'التقنية', Business: 'الأعمال', Arts: 'الفنون', Other: 'أخرى' }
+function Onboarding({ user, save, busy, notice = null, lang = 'en' }) {
+  const tr3 = (en, fr, ar) => (lang === 'fr' ? fr : lang === 'ar' ? ar : en)
   const [step, setStep] = useState(0)
   const [goals, setGoals] = useState(user.goals || '')
   const [language, setLanguage] = useState(user.language || 'en')
@@ -563,65 +582,64 @@ function Onboarding({ user, save, busy, notice = null }) {
   const [minutes, setMinutes] = useState(user.study_minutes || 30)
   const toggle = (subject) => setChosen((current) => current.includes(subject)
     ? current.filter((item) => item !== subject) : [...current, subject])
-  const stepLabels = ['Tell us your goal', 'Pick your subjects', 'Choose your language', 'Set your routine']
   return <div className="onboarding-shell" id="main">
-    <header className="onboarding-header"><Brand /><span>YOUR SPACE, YOUR PACE</span></header>
+    <header className="onboarding-header"><Brand lang={lang} /><span>{tr3('YOUR SPACE, YOUR PACE', 'VOTRE ESPACE, VOTRE RYTHME', 'مساحتك، إيقاعك')}</span></header>
     <main className="onboarding-card">
       {notice}
-      <div className="step-dots" aria-label={`Onboarding step ${step + 1} of 4`}>
+      <div className="step-dots" aria-label={`${tr3('Onboarding step', 'Étape d’introduction', 'خطوة الإعداد')} ${step + 1} ${tr3('of', 'sur', 'من')} 4`}>
         {[0, 1, 2, 3].map((item) => <span key={item} className={item <= step ? 'active' : ''} />)}
       </div>
       {step < 4 && <p className="muted centered" style={{marginBottom: '12px'}}>
-        Step {step + 1} of 4
+        {tr3('Step', 'Étape', 'الخطوة')} {step + 1} {tr3('of', 'sur', 'من')} 4
       </p>}
       {step === 0 && <div className="onboarding-body">
         <div className="onboarding-illustration"><Sparkles size={44} /><span className="illustration-ring" /></div>
-        <span className="eyebrow">WELCOME TO STUDYPILOT</span>
-        <h1>Great things start with <em>a plan.</em></h1>
-        <p>Hi {user.username}! In just a few steps, we'll shape a learning space that feels like yours. No pressure — just progress.</p>
+        <span className="eyebrow">{tr3('WELCOME TO STUDYPILOT', 'BIENVENUE SUR STUDYPILOT', 'مرحباً بك في StudyPilot')}</span>
+        <h1>{tr3('Great things start with', 'Les grandes choses commencent par', 'الأشياء العظيمة تبدأ بـ')} <em>{tr3('a plan.', 'un plan.', 'خطة.')}</em></h1>
+        <p>{tr3(`Hi ${user.username}! In just a few steps, we'll shape a learning space that feels like yours. No pressure — just progress.`, `Bonjour ${user.username} ! En quelques étapes, nous allons créer un espace d’apprentissage à votre image. Sans pression — juste des progrès.`, `مرحباً ${user.username}! في خطوات قليلة، سنصمم مساحة تعلم تناسبك. دون ضغط — فقط تقدم.`)}</p>
       </div>}
       {step === 1 && <div className="onboarding-body">
         <div className="onboarding-illustration"><Target size={42} /></div>
-        <span className="eyebrow">STEP 01 / YOUR DIRECTION</span><h1>What are you <em>working toward?</em></h1>
-        <p>Your goal gives meaning to every study session.</p>
-        <label htmlFor="learning-goals">Your learning goals</label>
+        <span className="eyebrow">{tr3('STEP 01 / YOUR DIRECTION', 'ÉTAPE 01 / VOTRE OBJECTIF', 'الخطوة 01 / اتجاهك')}</span><h1>{tr3('What are you', 'Quel est', 'ما الذي')} <em>{tr3('working toward?', 'votre objectif ?', 'تسعى إليه؟')}</em></h1>
+        <p>{tr3('Your goal gives meaning to every study session.', 'Votre objectif donne du sens à chaque session d’étude.', 'هدفك يعطي معنى لكل جلسة دراسة.')}</p>
+        <label htmlFor="learning-goals">{tr3('Your learning goals', 'Vos objectifs d’apprentissage', 'أهدافك التعليمية')}</label>
         <textarea id="learning-goals" rows="4" maxLength={500} value={goals} onChange={(e) => setGoals(e.target.value)}
-          placeholder="e.g. Prepare for my final exams, understand biology better..." />
+          placeholder={tr3('e.g. Prepare for my final exams, understand biology better...', 'ex. Préparer mes examens finaux, mieux comprendre la biologie...', 'مثال: التحضير للامتحانات النهائية، فهم الأحياء بشكل أفضل...')} />
       </div>}
       {step === 2 && <div className="onboarding-body">
         <div className="onboarding-illustration"><BookOpen size={42} /></div>
-        <span className="eyebrow">STEP 02 / YOUR INTERESTS</span><h1>What lights up <em>your curiosity?</em></h1>
-        <p>Pick the subjects you're most excited to explore.</p>
-        <fieldset className="subject-grid"><legend>Subjects of interest</legend>
+        <span className="eyebrow">{tr3('STEP 02 / YOUR INTERESTS', 'ÉTAPE 02 / VOS CENTRES D’INTÉRÊT', 'الخطوة 02 / اهتماماتك')}</span><h1>{tr3('What lights up', 'Qu’est-ce qui éveille', 'ما الذي يثير')} <em>{tr3('your curiosity?', 'votre curiosité ?', 'فضولك؟')}</em></h1>
+        <p>{tr3('Pick the subjects you\'re most excited to explore.', 'Choisissez les matières qui vous passionnent le plus.', 'اختر المواد التي تتحمس لها أكثر.')}</p>
+        <fieldset className="subject-grid"><legend>{tr3('Subjects of interest', 'Matières d’intérêt', 'المواد المفضلة')}</legend>
           {subjects.map((subject) => <label key={subject} className={`subject-choice ${chosen.includes(subject) ? 'selected' : ''}`}>
-            <input type="checkbox" checked={chosen.includes(subject)} onChange={() => toggle(subject)} />{subject}
+            <input type="checkbox" checked={chosen.includes(subject)} onChange={() => toggle(subject)} />{tr3(subject, SUBJECT_LABELS_FR[subject] || subject, SUBJECT_LABELS_AR[subject] || subject)}
             {chosen.includes(subject) && <Check size={16} />}</label>)}
         </fieldset>
       </div>}
       {step === 3 && <div className="onboarding-body">
         <div className="onboarding-illustration"><Clock3 size={42} /></div>
-        <span className="eyebrow">STEP 03 / YOUR ROUTINE</span><h1>Let's find your <em>rhythm.</em></h1>
-        <p>Small, consistent steps make the biggest difference.</p>
+        <span className="eyebrow">{tr3('STEP 03 / YOUR ROUTINE', 'ÉTAPE 03 / VOTRE RYTHME', 'الخطوة 03 / روتينك')}</span><h1>{tr3('Let\'s find your', 'Trouvons votre', 'لنجد')} <em>{tr3('rhythm.', 'rythme.', 'إيقاعك.')}</em></h1>
+        <p>{tr3('Small, consistent steps make the biggest difference.', 'De petits pas réguliers font la plus grande différence.', 'الخطوات الصغيرة المنتظمة تصنع أكبر فرق.')}</p>
         <div className="onboarding-fields">
-          <label htmlFor="study-language">Preferred language</label>
+          <label htmlFor="study-language">{tr3('Preferred language', 'Langue préférée', 'اللغة المفضلة')}</label>
           <select id="study-language" value={language} onChange={(e) => setLanguage(e.target.value)}>
             <option value="en">English</option><option value="fr">Français</option><option value="ar">العربية</option>
           </select>
-          <label htmlFor="study-minutes">Time available each day</label>
+          <label htmlFor="study-minutes">{tr3('Time available each day', 'Temps disponible chaque jour', 'الوقت المتاح كل يوم')}</label>
           <select id="study-minutes" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
-            {[15, 30, 45, 60, 90, 120, 180].map((value) => <option key={value} value={value}>{value} minutes</option>)}
+            {[15, 30, 45, 60, 90, 120, 180].map((value) => <option key={value} value={value}>{value} {tr3('minutes', 'minutes', 'دقيقة')}</option>)}
           </select>
         </div>
       </div>}
       <div className="onboarding-actions">
-        {step > 0 && <button className="text-button" onClick={() => setStep(step - 1)}><ArrowLeft size={16} /> Back</button>}
+        {step > 0 && <button className="text-button" onClick={() => setStep(step - 1)}><ArrowLeft size={16} /> {tr3('Back', 'Retour', 'رجوع')}</button>}
         <button className="button primary" disabled={step === 1 && !goals.trim()}
           onClick={() => step < 3 ? setStep(step + 1) : save({ goals, language, subjects: chosen, study_minutes: minutes })}>
-          {step === 3 ? 'Open my dashboard' : step === 0 ? "Let's begin" : 'Continue'} <ArrowRight size={16} />
+          {step === 3 ? tr3('Open my dashboard', 'Ouvrir mon tableau de bord', 'افتح لوحة التحكم') : step === 0 ? tr3("Let's begin", 'Commençons', 'لنبدأ') : tr3('Continue', 'Continuer', 'متابعة')} <ArrowRight size={16} />
         </button>
       </div>
     </main>
-    <p className="muted centered">You can change your preferences anytime.</p>
+    <p className="muted centered">{tr3('You can change your preferences anytime.', 'Vous pourrez modifier vos préférences à tout moment.', 'يمكنك تغيير تفضيلاتك في أي وقت.')}</p>
   </div>
 }
 
@@ -1057,7 +1075,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
         waitingChosen = true
       }
     }
-    setJobProgress(null); notify('Quiz generation is taking longer than expected — check back shortly.')
+    setJobProgress(null); notify(tr3('Quiz generation is taking longer than expected — check back shortly.', 'La génération du quiz prend plus de temps que prévu — revenez dans un moment.', 'يستغرق إنشاء الاختبار وقتاً أطول من المتوقع — تحقق بعد قليل.'))
     return null
   }
   const cancelJob = async () => {
@@ -1191,7 +1209,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
       </> : <>
         <span>{jobProgress.generated} of {jobProgress.total} ready. {s.quizWaiting}</span>
         {jobProgress.nextAttemptIn > 0 && <span>{(s.quizQuotaWait || '').replace('{seconds}', jobProgress.nextAttemptIn)}</span>}
-        <span className="rail-bar quiz-progress-bar" role="progressbar" aria-label="Quiz generation progress" aria-valuemin={0} aria-valuemax={jobProgress.total} aria-valuenow={jobProgress.generated}>
+        <span className="rail-bar quiz-progress-bar" role="progressbar" aria-label={s.quizGenerationProgress} aria-valuemin={0} aria-valuemax={jobProgress.total} aria-valuenow={jobProgress.generated}>
           <span style={{ width: `${jobProgress.total ? Math.round((jobProgress.generated / jobProgress.total) * 100) : 0}%` }} /></span>
         {jobProgress.showChoice && jobProgress.generated === 0 && <span>{s.quizNoQuestionsYet}</span>}
       </>}
@@ -1213,8 +1231,8 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
       }}>{course.quizzes.map((quiz, index) => <option key={quiz.id} value={quiz.id}>Quiz {index + 1} · {new Date(quiz.created_at).toLocaleDateString()}</option>)}</select></div>}
     {questions.length ? <form onSubmit={submit} className="question-list">
       <div className="quiz-progress-head">
-        <span>{active?.smart ? `${s.smartQuizLabel} · ` : ''}{result ? `Question ${questions.length} of ${questions.length} answered` : `${answeredCount} of ${questions.length} answered`}</span>
-        <span className="rail-bar quiz-progress-bar" role="progressbar" aria-label="Quiz progress" aria-valuemin={0} aria-valuemax={questions.length} aria-valuenow={result ? questions.length : answeredCount}><span style={{ width: `${questions.length ? Math.round(((result ? questions.length : answeredCount) / questions.length) * 100) : 0}%` }} /></span>
+        <span>{active?.smart ? `${s.smartQuizLabel} · ` : ''}{s.quizAnswered.replace('{done}', result ? questions.length : answeredCount).replace('{total}', questions.length)}</span>
+        <span className="rail-bar quiz-progress-bar" role="progressbar" aria-label={s.quizProgress} aria-valuemin={0} aria-valuemax={questions.length} aria-valuenow={result ? questions.length : answeredCount}><span style={{ width: `${questions.length ? Math.round(((result ? questions.length : answeredCount) / questions.length) * 100) : 0}%` }} /></span>
       </div>
       {questions.map((question, index) => <fieldset key={`${active.id || active.quiz_id}-${index}`} className="question">
         <legend><span className="question-number">{String(index + 1).padStart(2, '0')}</span>{question.question}</legend>
@@ -1586,14 +1604,14 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
       {messages.length === 0 && !live && <div className="empty-small"><Brain size={27} /><p>{tr3('Curiosity is always welcome here. Ask your first question!', 'Toutes les questions sont bienvenues. Posez la première !', 'كل الأسئلة مرحب بها. اطرح سؤالك الأول!')}</p></div>}
       {messages.map((item) => <div className="chat-pair" key={item.id}>
         <p className="chat-bubble user-bubble">{item.question}</p>
-        <div className="chat-bubble ai-bubble"><span className="ai-avatar"><Sparkles size={17} /></span><div className="chat-content"><BasisBadge basis={item.basis} lang={lang} /><RichText text={item.answer} /><SourceReferences sources={item.sources} sourceQuote={item.source_quote} courseTitle={item.course_title || course?.title} lang={lang} /><WebSources sources={item.sources?.filter((source) => source.kind === 'web')} lang={lang} /></div></div>
+        <div className="chat-bubble ai-bubble"><span className="ai-avatar"><Sparkles size={17} /></span><div className="chat-content"><BasisBadge basis={item.basis} lang={lang} /><RichText text={item.answer} lang={lang} /><SourceReferences sources={item.sources} sourceQuote={item.source_quote} courseTitle={item.course_title || course?.title} lang={lang} /><WebSources sources={item.sources?.filter((source) => source.kind === 'web')} lang={lang} /></div></div>
       </div>)}
       {live && <div className="chat-pair">
         <p className="chat-bubble user-bubble">{live.question}</p>
         {(live.answer || sending) && <div className="chat-bubble ai-bubble"><span className="ai-avatar"><Sparkles size={17} /></span><div className="chat-content">
           {sending && !live.answer
             ? <span className="typing-dots" role="status" aria-label={s.tutorThinking}><span /><span /><span /></span>
-            : <><BasisBadge basis={live.basis} lang={lang} /><RichText text={live.answer} />
+            : <><BasisBadge basis={live.basis} lang={lang} /><RichText text={live.answer} lang={lang} />
               {live.feedback ? <p><strong>{tr3('Feedback:', 'Retour :', 'ملاحظات:')}</strong> {live.feedback}</p> : null}
               {live.follow_up_question ? <p><strong>{tr3('Follow-up:', 'Suivi :', 'متابعة:')}</strong> {live.follow_up_question}</p> : null}
               <SourceReferences sources={live.sources} sourceQuote={live.source_quote} courseTitle={course?.title || teachCourse?.title} lang={lang} />
@@ -1626,7 +1644,7 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
     {(course || teachCourse) && <button className="button outline small top-gap" type="button" onClick={suggest} disabled={sending || busy}>
       <Sparkles size={16} /> {tr3('Suggest follow-up questions', 'Suggérer des questions de suivi', 'اقترح أسئلة متابعة')}
     </button>}
-    {followUps?.length > 0 && <div className="followup-list" aria-label="Suggested follow-up questions">
+    {followUps?.length > 0 && <div className="followup-list" aria-label={s.suggestedFollowups}>
       {followUps.map((item, index) => <button className="followup-item" key={index} onClick={() => {
         setQuestion(item.title); document.getElementById('tutor-question')?.focus()
       }}><strong>{item.title}</strong><small>{item.detail} · “{item.source_quote}”</small></button>)}
@@ -1727,13 +1745,13 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
     const s = uiText(user?.language || 'en')
     const stage = progress < 34 ? s.analysisReading : progress < 67 ? s.analysisFinding : progress < 100 ? s.analysisPreparing : s.analysisReady
     return <>
-      <button className="back-link" onClick={back}><ArrowLeft size={17} /> Back to courses</button>
-      <div className="page-heading"><div><span className="eyebrow">YOUR COURSE</span><h1>{course.title}</h1></div></div>
+      <button className="back-link" onClick={back}><ArrowLeft size={17} /> {tr3('Back to courses', 'Retour aux cours', 'العودة إلى المقررات')}</button>
+      <div className="page-heading"><div><span className="eyebrow">{tr3('YOUR COURSE', 'VOTRE COURS', 'مقررك')}</span><h1>{course.title}</h1></div></div>
       <section className="surface inner-card" role="status" aria-live="polite">
-        <div className="card-heading"><div><span className="eyebrow">YOUR COURSE IS SAFE</span>
+        <div className="card-heading"><div><span className="eyebrow">{tr3('YOUR COURSE IS SAFE', 'VOTRE COURS EST EN SÉCURITÉ', 'مقررك آمن')}</span>
           <h3>{course.status === 'failed' ? s.analysisFailedTitle : stage}</h3></div>
           {course.status !== 'failed' && <AiDots />}</div>
-        <div className="progress-track" role="progressbar" aria-label="Course analysis progress"
+        <div className="progress-track" role="progressbar" aria-label={tr3('Course analysis progress', 'Progression de l’analyse du cours', 'تقدم تحليل المقرر')}
           aria-valuenow={course.progress || 0} aria-valuemin={0} aria-valuemax={course.total || 1}>
           <div style={{ width: `${progress}%` }} /></div>
         {course.status === 'failed'
@@ -1745,12 +1763,12 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
     </>
   }
   return <>
-    <button className="back-link" onClick={back}><ArrowLeft size={17} /> Back to courses</button>
+    <button className="back-link" onClick={back}><ArrowLeft size={17} /> {tr3('Back to courses', 'Retour aux cours', 'العودة إلى المقررات')}</button>
     <div className="course-band">
     <div className="page-heading course-band-head"><div><span className="eyebrow">{tr3('COURSE WORKSPACE', 'ESPACE DU COURS', 'فضاء المقرر')}</span><h1>{course.title}</h1>
       <p>{tr3('Your course, distilled into the things that matter most.', 'Votre cours, distillé en l’essentiel.', 'مقررك مختصراً في أهم ما فيه.')}</p>
       <div className="course-chips"><span><BookOpen size={13} /> {analysis.concepts?.length || 0} {tr3('key concepts', 'concepts clés', 'مفاهيم أساسية')}</span><span><FileQuestion size={13} /> {course.quizzes?.length || 0} {tr3('quizzes', 'quiz', 'اختبارات')}</span></div></div>
-      <div className="action-row"><button className="button outline" aria-current={tab === 'tutor' ? 'page' : undefined} onClick={() => changeTab('tutor')}>AI tutor</button><button className="button outline" onClick={async () => { await run(`/courses/${course.id}/reanalyze/`, {}); await refresh() }}><RefreshCw size={15} /> {uiText(user?.language || 'en').refreshAnalysis}</button><button className="button outline" onClick={() => {
+      <div className="action-row"><button className="button outline" aria-current={tab === 'tutor' ? 'page' : undefined} onClick={() => changeTab('tutor')}>{tr3('AI tutor', 'Tuteur IA', 'المعلم الذكي')}</button><button className="button outline" onClick={async () => { await run(`/courses/${course.id}/reanalyze/`, {}); await refresh() }}><RefreshCw size={15} /> {uiText(user?.language || 'en').refreshAnalysis}</button><button className="button outline" onClick={() => {
         const key = `studypilot.offline.${user?.username || 'anon'}`
         const existing = JSON.parse(localStorage.getItem(key) || '{"courses":{}}')
         existing.courses = existing.courses || {}
@@ -1758,7 +1776,7 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
         localStorage.setItem(key, JSON.stringify(existing))
 
       }}>{tr3('Save offline', 'Enregistrer hors ligne', 'حفظ دون اتصال')}</button><span className="heading-icon"><BookOpen size={28} /></span></div></div>
-    <div className="tabs" role="tablist" aria-label="Course sections">
+    <div className="tabs" role="tablist" aria-label={tr3('Course sections', 'Sections du cours', 'أقسام المقرر')}>
       {tabIds.map((id) => { const label = tabLabel(id); return (
         <button key={id} id={`course-tab-${id}`} type="button" role="tab" aria-selected={tab === id}
           aria-current={tab === id ? 'page' : undefined}
@@ -1768,27 +1786,27 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
     <div id="course-panel" role="tabpanel" aria-labelledby={`course-tab-${tab}`} tabIndex={0}>
     {tab === 'overview' && <div className="course-content-grid">
       <section className="surface inner-card"><div className="card-heading"><div><span className="eyebrow">{tr3('THE BIG PICTURE', 'L’ESSENTIEL', 'الصورة العامة')}</span><h3>{tr3('Course summary', 'Résumé du cours', 'ملخص المقرر')}</h3></div>
-        <button className="icon-button" onClick={() => exportPdf('summary', course.id)} aria-label="Download course summary PDF"><Download size={18} /></button></div>
+        <button className="icon-button" onClick={() => exportPdf('summary', course.id)} aria-label={tr3('Download course summary PDF', 'Télécharger le résumé du cours en PDF', 'تنزيل ملخص المقرر PDF')}><Download size={18} /></button></div>
         {analysis.sections?.length > 1
           ? analysis.sections.map((section) => <article className="note-row" key={section.number}>
             <span className="note-bullet">{section.number}</span><div>
-              <h4>Section {section.number}</h4><p className="prose">{section.summary}</p>
-              <small>Based on: “{section.source_quote}”</small>
+              <h4>{tr3('Section', 'Section', 'القسم')} {section.number}</h4><RichText text={section.summary} lang={user?.language || 'en'} />
+              <small>{tr3('Based on', 'Basé sur', 'المصدر')}: “{section.source_quote}”</small>
             </div></article>)
-          : <><p className="prose">{analysis.summary}</p><p className="source-line">Based on: “{analysis.source_quote}”</p></>}</section>
+          : <><RichText text={analysis.summary} lang={user?.language || 'en'} /><p className="source-line">{tr3('Based on', 'Basé sur', 'المصدر')}: “{analysis.source_quote}”</p></>}</section>
       <section className="surface inner-card"><div className="card-heading"><div><span className="eyebrow">{tr3('REMEMBER THESE', 'À RETENIR', 'تذكّر هذه')}</span><h3>{tr3('Key concepts', 'Concepts clés', 'المفاهيم الأساسية')}</h3></div><Sparkles size={21} className="accent-icon" /></div>
         <div className="concept-list">{analysis.concepts?.map((concept, index) => <article key={index}>
           <span className="concept-number">{String(index + 1).padStart(2, '0')}</span>
-          <div><h4>{concept.title}</h4><p>{concept.detail}</p><small>“{concept.source_quote}”</small></div></article>)}</div></section>
+          <div><h4>{concept.title}</h4><RichText text={concept.detail} lang={user?.language || 'en'} /><small>“{concept.source_quote}”</small></div></article>)}</div></section>
     </div>}
     {tab === 'notes' && <section className="surface inner-card"><div className="card-heading"><div><span className="eyebrow">{tr3('YOUR STUDY COMPANION', 'VOTRE COMPAGNON DE RÉVISION', 'رفيق مراجعتك')}</span><h3>{tr3('Revision notes', 'Notes de révision', 'ملاحظات المراجعة')}</h3></div>
       <button className="button outline small" onClick={() => exportPdf('notes', course.id)}><Download size={16} /> {tr3('Download PDF', 'Télécharger le PDF', 'تنزيل PDF')}</button></div>
       {analysis.revision_notes?.map((note, index) => <article className="note-row" key={index}>
-        <span className="note-bullet">{index + 1}</span><div><h4>{note.title}</h4><p>{note.detail}</p><small>From your course: “{note.source_quote}”</small></div></article>)}
+        <span className="note-bullet">{index + 1}</span><div><h4>{note.title}</h4><RichText text={note.detail} lang={user?.language || 'en'} /><small>{tr3('From your course', 'Tiré de votre cours', 'من مقررك')}: “{note.source_quote}”</small></div></article>)}
       {analysis.key_definitions?.length > 0 && <>
         <div className="card-heading top-gap"><div><span className="eyebrow">{tr3('SAY IT IN ONE BREATH', 'EN UNE PHRASE', 'في جملة واحدة')}</span><h3>{tr3('Key definitions', 'Définitions clés', 'التعريفات الأساسية')}</h3></div></div>
         {analysis.key_definitions.map((def, index) => <article className="note-row" key={index}>
-          <span className="note-bullet">{index + 1}</span><div><h4>{def.term}</h4><p>{def.definition}</p><small>From your course: “{def.source_quote}”</small></div></article>)}
+          <span className="note-bullet">{index + 1}</span><div><h4>{def.term}</h4><RichText text={def.definition} lang={user?.language || 'en'} /><small>{tr3('From your course', 'Tiré de votre cours', 'من مقررك')}: “{def.source_quote}”</small></div></article>)}
       </>}</section>}
     {tab === 'quiz' && <QuizPanel course={course} run={run} busy={busy} refresh={refresh} notify={notify} user={user} initialGenerated={initialGeneratedQuiz} onOpenMistakes={onOpenMistakes} />}
     {tab === 'tutor' && <TutorPanel course={course} courses={courses} history={history} run={run} busy={busy} refresh={refresh} notify={notify} stats={stats} lang={user?.language || 'en'} mode={tutorMode} onModeChange={changeTutorMode} />}
@@ -1799,7 +1817,7 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
       {dnaLoading && <div role="status"><p className="muted">{uiText(user?.language || 'en').dnaLoading}</p><SkeletonLines count={4} /></div>}
       {!dnaLoading && !dna?.concepts?.length && <div className="empty-small"><Brain size={27} /><p>{tr3('No Knowledge DNA yet. Generate it to see concepts and prerequisites. Mastery levels appear after you complete a quiz.', 'Aucun ADN des connaissances pour le moment. Générez-le pour voir les concepts et prérequis. Les niveaux de maîtrise apparaîtront après un quiz.', 'لا توجد خريطة معرفة بعد. أنشئها لترى المفاهيم والمتطلبات. ستظهر مستويات الإتقان بعد إكمال اختبار.')}</p></div>}
       {!!dna?.concepts?.length && dna.concepts.every((c) => !(c.mastery?.evidence_count)) && <p className="muted">{tr3('Mastery levels appear after you complete a quiz on this course.', 'Les niveaux de maîtrise apparaîtront après un quiz sur ce cours.', 'ستظهر مستويات الإتقان بعد إكمال اختبار في هذا المقرر.')}</p>}
-      {!!dna?.concepts?.length && <><div className="dna-graph-wrap"><svg className="dna-big-graph" viewBox="0 0 400 212" role="img" aria-label="Knowledge DNA concept graph">
+      {!!dna?.concepts?.length && <><div className="dna-graph-wrap"><svg className="dna-big-graph" viewBox="0 0 400 212" role="img" aria-label={tr3('Knowledge DNA concept graph', 'Graphe conceptuel ADN des connaissances', 'رسم خريطة المعرفة')}>
         {dnaNodes.flatMap(({ c, x, y }) => (c.relations || []).map((r, ri) => { const t = dnaNodes.find((n) => n.c.title === r.to_title); return t ? <line key={`${c.title}-${ri}`} x1={x} y1={y} x2={t.x} y2={t.y} stroke="#7dd3fc" strokeWidth="2" opacity="0.7" /> : null }))}
         {dnaNodes.map(({ c, x, y }, index) => <circle key={c.id || c.title} cx={x} cy={y} r="23" fill={dnaColors[c.mastery?.category] || dnaColors.unassessed} stroke="#fff" strokeWidth="2.5" style={{ cursor: 'pointer' }} onClick={() => document.getElementById(`dna-concept-${index}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })} />)}
         <circle cx="200" cy="104" r="29" fill="#2563eb" stroke="#22d3ee" strokeWidth="2.5" />
@@ -1810,7 +1828,7 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
         <span className="note-bullet"><Brain size={14} /></span>
         <div>
           <h4>{concept.title}</h4>
-          <p>{concept.detail}</p>
+          <RichText text={concept.detail} lang={user?.language || 'en'} />
           <small>{tr3('Source', 'Source', 'المصدر')}: “{concept.source_quote}”</small>
           <p className="muted"><strong>{tr3('Mastery', 'Maîtrise', 'الإتقان')}:</strong> {tr3(
             { consistent_recent_practice: 'consistent recent practice', developing: 'developing', needs_practice: 'needs practice', unassessed: 'not assessed yet' }[concept.mastery?.category || 'unassessed'] || (concept.mastery?.category || 'unassessed'),
@@ -1831,27 +1849,28 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
   </>
 }
 
-function SearchPage({ query, setQuery, results, perform, busy, open }) {
+function SearchPage({ query, setQuery, results, perform, busy, open, lang = 'en' }) {
+  const tr3 = (en, fr, ar) => (lang === 'fr' ? fr : lang === 'ar' ? ar : en)
   const inputRef = useRef(null)
   const [typeFilter, setTypeFilter] = useState('all')
   useEffect(() => { inputRef.current?.focus() }, [])
   const typeGroups = [
-    ['all', 'All', () => true],
-    ['course', 'Courses', (i) => i.type === 'course' || i.type === 'summary'],
-    ['notes', 'Notes', (i) => i.type === 'notes'],
-    ['quiz', 'Quizzes', (i) => i.type === 'quiz'],
-    ['conversation', 'Tutor chats', (i) => i.type === 'conversation'],
+    ['all', tr3('All', 'Tous', 'الكل'), () => true],
+    ['course', tr3('Courses', 'Cours', 'المقررات'), (i) => i.type === 'course' || i.type === 'summary'],
+    ['notes', tr3('Notes', 'Notes', 'الملاحظات'), (i) => i.type === 'notes'],
+    ['quiz', tr3('Quizzes', 'Quiz', 'الاختبارات'), (i) => i.type === 'quiz'],
+    ['conversation', tr3('Tutor chats', 'Discussions avec le tuteur', 'محادثات المعلم'), (i) => i.type === 'conversation'],
   ]
   const visibleResults = (results || []).filter((item) => (typeGroups.find(([k]) => k === typeFilter) || typeGroups[0])[2](item))
-  return <><div className="course-band"><div className="page-heading course-band-head"><div><span className="eyebrow">FIND YOUR NEXT ANSWER</span><h1>Search everything</h1>
-    <p>One place to find courses, notes, quizzes and tutor conversations.</p></div><span className="heading-icon"><Search size={28} /></span></div></div>
+  return <><div className="course-band"><div className="page-heading course-band-head"><div><span className="eyebrow">{tr3('FIND YOUR NEXT ANSWER', 'TROUVEZ VOTRE PROCHAINE RÉPONSE', 'ابحث عن إجابتك التالية')}</span><h1>{tr3('Search everything', 'Tout rechercher', 'ابحث في كل شيء')}</h1>
+    <p>{tr3('One place to find courses, notes, quizzes and tutor conversations.', 'Un seul endroit pour trouver cours, notes, quiz et conversations avec le tuteur.', 'مكان واحد للعثور على المقررات والملاحظات والاختبارات ومحادثات المعلم.')}</p></div><span className="heading-icon"><Search size={28} /></span></div></div>
     <form className="surface search-box" onSubmit={(event) => { event.preventDefault(); perform(query) }} role="search">
-      <label htmlFor="global-search" className="sr-only">Search your learning materials</label><Search size={22} />
+      <label htmlFor="global-search" className="sr-only">{tr3('Search your learning materials', 'Rechercher dans vos supports', 'ابحث في موادك التعليمية')}</label><Search size={22} />
       <input id="global-search" ref={inputRef} type="search" value={query} onChange={(e) => setQuery(e.target.value)}
-        minLength={2} maxLength={100} required placeholder="Search a concept, course, question..." />
-      <button className="button primary" type="submit">Search <ArrowRight size={16} /></button></form>
-    <div className="section-heading"><div><span className="eyebrow">YOUR RESULTS</span><h2>{results ? `${results.length} matches found` : 'Everything in reach'}</h2></div></div>
-    {results?.length > 1 && <div className="search-chips" role="group" aria-label="Filter results by type">
+        minLength={2} maxLength={100} required placeholder={tr3('Search a concept, course, question...', 'Rechercher un concept, un cours, une question...', 'ابحث عن مفهوم أو مقرر أو سؤال...')} />
+      <button className="button primary" type="submit">{tr3('Search', 'Rechercher', 'بحث')} <ArrowRight size={16} /></button></form>
+    <div className="section-heading"><div><span className="eyebrow">{tr3('YOUR RESULTS', 'VOS RÉSULTATS', 'نتائجك')}</span><h2>{results ? tr3(`${results.length} matches found`, `${results.length} résultats trouvés`, `${results.length} نتيجة`) : tr3('Everything in reach', 'Tout est à portée de main', 'كل شيء في متناول يدك')}</h2></div></div>
+    {results?.length > 1 && <div className="search-chips" role="group" aria-label={tr3('Filter results by type', 'Filtrer les résultats par type', 'تصفية النتائج حسب النوع')}>
       {typeGroups.filter(([, , test]) => typeFilter === 'all' || results.some(test)).map(([key, label]) => (
         <button key={key} type="button" className={typeFilter === key ? 'search-chip selected' : 'search-chip'}
           aria-pressed={typeFilter === key} onClick={() => setTypeFilter(key)}>{label}</button>))}
@@ -1862,8 +1881,8 @@ function SearchPage({ query, setQuery, results, perform, busy, open }) {
           item.type === 'conversation' ? <MessageCircle size={21} /> : <BookOpen size={21} />}</span>
         <span><span className="result-category">{item.type}</span><strong>{item.title}</strong><small>{item.snippet}</small></span>
         <ArrowRight size={18} /></button>)}</div> : <div className="empty-state"><Search size={34} />
-      <h3>{results ? 'No matches just yet' : 'Your knowledge is a search away'}</h3>
-      <p>{results ? 'Try another keyword or a shorter phrase.' : 'Search across all your saved learning materials.'}</p></div>}
+      <h3>{results ? tr3('No matches just yet', 'Aucun résultat pour le moment', 'لا نتائج بعد') : tr3('Your knowledge is a search away', 'Vos connaissances à une recherche', 'معرفتك على بعد بحث')}</h3>
+      <p>{results ? tr3('Try another keyword or a shorter phrase.', 'Essayez un autre mot-clé ou une expression plus courte.', 'جرّب كلمة أخرى أو عبارة أقصر.') : tr3('Search across all your saved learning materials.', 'Recherchez dans tous vos supports enregistrés.', 'ابحث في جميع موادك المحفوظة.')}</p></div>}
   </>
 }
 
@@ -2159,7 +2178,7 @@ function ProgressPage({ stats, results, onNavigate, onOpenCourse, onMistakes, co
           <button type="button" className="button outline small" onClick={() => onMistakes ? onMistakes(m.courseId, m.latestAttemptId) : onNavigate?.('mistakes')}>{tr('Review', 'Revoir', 'مراجعة')}</button></div>)}</div>
           : <p className="muted top-gap">{tr('No mistakes recorded yet. Complete a quiz and your patterns will appear here.', 'Aucune erreur enregistrée pour le moment. Terminez un quiz et vos tendances apparaîtront ici.', 'لا أخطاء مسجلة بعد. أكمل اختباراً وستظهر أنماطك هنا.')}</p>}
         <button className="link-arrow lower-link" onClick={() => onMistakes ? onMistakes(mistakesByCourse[0]?.courseId || '', mistakesByCourse[0]?.latestAttemptId || '') : onNavigate?.('mistakes')}>{tr('Review mistakes in a course', 'Revoir les erreurs d’un cours', 'راجع أخطاء مقرر')} <ArrowRight size={15} /></button></section>
-      <section className="inner-card surface"><div className="card-heading"><div><span className="eyebrow">KNOWLEDGE DNA</span><h3>{tr('Your understanding', 'Votre compréhension', 'فهمك')}</h3></div><Brain size={21} className="muted" /></div>
+      <section className="inner-card surface"><div className="card-heading"><div><span className="eyebrow">{tr('KNOWLEDGE DNA', 'ADN DES CONNAISSANCES', 'خريطة المعرفة')}</span><h3>{tr('Your understanding', 'Votre compréhension', 'فهمك')}</h3></div><Brain size={21} className="muted" /></div>
         <p className="muted">{tr('Open Knowledge DNA inside a course to map its concepts, prerequisites, and evidence-based mastery. Mastery is never guessed — it comes from your graded answers.', 'Ouvrez l’ADN des connaissances dans un cours pour cartographier concepts, prérequis et maîtrise fondée sur des preuves. La maîtrise n’est jamais devinée — elle vient de vos réponses corrigées.', 'افتح خريطة المعرفة داخل مقرر لرسم مفاهيمه ومتطلباته وإتقانه القائم على الأدلة. لا يُخمن الإتقان أبداً — بل يأتي من إجاباتك المصححة.')}</p>
         <button className="button outline small" onClick={() => {
           const dnaCourse = courses.find((course) => course.id === mistakesByCourse[0]?.courseId) || courses[0]
@@ -2253,24 +2272,24 @@ function PlanPage({ courses, profile, results, run, busy, initialMode = 'regular
         <input id="exam-at" type="datetime-local" value={examAt} onChange={(e) => setExamAt(e.target.value)} />
         <label htmlFor="exam-timezone">{tr3('Time zone', 'Fuseau horaire', 'المنطقة الزمنية')}</label>
         <select id="exam-timezone" value={timezone} onChange={(e) => setTimezone(e.target.value)}>
-          <option value="UTC">UTC</option><option value="en">English locale</option><option value="fr">French locale</option><option value="ar">Arabic locale</option>
+          <option value="UTC">UTC</option><option value="en">{tr3('English locale', 'Anglais (local)', 'الإنجليزية (محلية)')}</option><option value="fr">{tr3('French locale', 'Français (local)', 'الفرنسية (محلية)')}</option><option value="ar">{tr3('Arabic locale', 'Arabe (local)', 'العربية (محلية)')}</option>
         </select>
         <label htmlFor="exam-minutes">{tr3('Available study time (minutes)', 'Temps d’étude disponible (minutes)', 'وقت الدراسة المتاح (دقائق)')}</label>
         <input id="exam-minutes" type="number" min="15" max="1440" value={availableMinutes} onChange={(e) => setAvailableMinutes(Number(e.target.value))} />
         <button className="button primary" type="button" onClick={createExamRescue} disabled={busy || !examAt}><Target size={17} /> {tr3('Create Exam Rescue plan', 'Créer le plan Exam Rescue', 'أنشئ خطة إنقاذ الامتحان')}</button>
       </div>}
     </div>
-    {[['Your plan', plan], ['Areas to revisit', weaknesses], ['Recommended next steps', recommendations]].map(([heading, items]) =>
-      items && <section key={heading} className="inner-card surface top-gap"><span className="eyebrow">GROUNDED IN YOUR COURSE</span><h3>{heading}</h3>
+    {[[tr3('Your plan', 'Votre plan', 'خطتك'), plan], [tr3('Areas to revisit', 'Points à retravailler', 'نقاط يجب مراجعتها'), weaknesses], [tr3('Recommended next steps', 'Prochaines étapes recommandées', 'الخطوات التالية الموصى بها'), recommendations]].map(([heading, items]) =>
+      items && <section key={heading} className="inner-card surface top-gap"><span className="eyebrow">{tr3('GROUNDED IN YOUR COURSE', 'FONDÉ SUR VOTRE COURS', 'مستند إلى مقررك')}</span><h3>{heading}</h3>
         <div className="plan-list">{items.map((item, index) => <article key={index}><span>{String(index + 1).padStart(2, '0')}</span>
           <div><h4>{item.title}</h4><p>{item.detail}</p><SourceReferences sourceQuote={item.source_quote} courseTitle={courses.find((course) => course.id === selected)?.title} lang={lang} /></div></article>)}</div></section>)}
-    {examPlan && <section className="inner-card surface top-gap"><span className="eyebrow">EXAM RESCUE</span><h3>Exam Rescue plan</h3>
-      <p className="muted">Exam: {examPlan.exam_at || examAt} · Time zone: {examPlan.timezone || timezone} · Available: {examPlan.available_minutes || availableMinutes} min</p>
-      <p className="muted">{doneTasks.length} of {(examPlan.tasks || examPlan.plan || []).length} tasks completed. After new quiz results, create the plan again to adapt it to your latest evidence.</p>
-      <div className="rail-bar" role="progressbar" aria-label="Exam Rescue progress" aria-valuemin={0} aria-valuemax={(examPlan.tasks || examPlan.plan || []).length || 1} aria-valuenow={doneTasks.length}><span style={{ width: `${(examPlan.tasks || examPlan.plan || []).length ? Math.round((doneTasks.length / (examPlan.tasks || examPlan.plan || []).length) * 100) : 0}%` }} /></div>
+    {examPlan && <section className="inner-card surface top-gap"><span className="eyebrow">{tr3('EXAM RESCUE', 'EXAM RESCUE', 'إنقاذ الامتحان')}</span><h3>{tr3('Exam Rescue plan', 'Plan Exam Rescue', 'خطة إنقاذ الامتحان')}</h3>
+      <p className="muted">{tr3('Exam', 'Examen', 'الامتحان')}: {examPlan.exam_at || examAt} · {tr3('Time zone', 'Fuseau horaire', 'المنطقة الزمنية')}: {examPlan.timezone || timezone} · {tr3('Available', 'Disponible', 'المتاح')}: {examPlan.available_minutes || availableMinutes} min</p>
+      <p className="muted">{tr3(`${doneTasks.length} of ${(examPlan.tasks || examPlan.plan || []).length} tasks completed. After new quiz results, create the plan again to adapt it to your latest evidence.`, `${doneTasks.length} tâche(s) terminée(s) sur ${(examPlan.tasks || examPlan.plan || []).length}. Après de nouveaux résultats de quiz, recréez le plan pour l’adapter à vos dernières preuves.`, `اكتملت ${doneTasks.length} من ${(examPlan.tasks || examPlan.plan || []).length} مهام. بعد نتائج اختبار جديدة، أنشئ الخطة مجدداً لتكييفها مع أحدث أدلتك.`)}</p>
+      <div className="rail-bar" role="progressbar" aria-label={tr3('Exam Rescue progress', 'Progression Exam Rescue', 'تقدم إنقاذ الامتحان')} aria-valuemin={0} aria-valuemax={(examPlan.tasks || examPlan.plan || []).length || 1} aria-valuenow={doneTasks.length}><span style={{ width: `${(examPlan.tasks || examPlan.plan || []).length ? Math.round((doneTasks.length / (examPlan.tasks || examPlan.plan || []).length) * 100) : 0}%` }} /></div>
       <div className="plan-list">{(examPlan.tasks || examPlan.plan || []).map((item, index) => <article key={index} className={doneTasks.includes(index) ? 'task-done' : ''}><span>{String(index + 1).padStart(2, '0')}</span>
-        <div><h4>{item.title || item.task_type || 'Task'}</h4><p>{item.detail || `Type: ${item.task_type || 'review'} · ${item.duration_minutes || 0} minutes`}</p>{item.source_quote && <SourceReferences sourceQuote={item.source_quote} lang={lang} />}</div>
-        <label className="exam-task-check"><input type="checkbox" checked={doneTasks.includes(index)} onChange={(e) => setDoneTasks((old) => e.target.checked ? [...old, index] : old.filter((i) => i !== index))} /> Done</label></article>)}</div></section>}
+        <div><h4>{item.title || item.task_type || 'Task'}</h4><p>{item.detail || tr3(`Type: ${item.task_type || 'review'} · ${item.duration_minutes || 0} minutes`, `Type : ${item.task_type || 'révision'} · ${item.duration_minutes || 0} minutes`, `النوع: ${item.task_type || 'مراجعة'} · ${item.duration_minutes || 0} دقائق`)}</p>{item.source_quote && <SourceReferences sourceQuote={item.source_quote} lang={lang} />}</div>
+        <label className="exam-task-check"><input type="checkbox" checked={doneTasks.includes(index)} onChange={(e) => setDoneTasks((old) => e.target.checked ? [...old, index] : old.filter((i) => i !== index))} /> {tr3('Done', 'Terminé', 'تم')}</label></article>)}</div></section>}
   </>
 }
 
@@ -2321,11 +2340,11 @@ function ExportPage({ courses, exportPdf, busy, user, notify, focusOffline = fal
         encryptedSaved = true
       }
     } catch (e) {
-      setOfflineStatus(`Offline pack saved for "${course.title}" (metadata). Encrypted private content not saved: ${e.message}`)
+      setOfflineStatus(tr3(`Offline pack saved for "${course.title}" (metadata). Encrypted private content not saved: ${e.message}`, `Pack hors ligne enregistré pour « ${course.title} » (métadonnées). Contenu privé chiffré non enregistré : ${e.message}`, `تم حفظ حزمة دون اتصال لـ "${course.title}" (بيانات وصفية). لم يُحفظ المحتوى الخاص المشفر: ${e.message}`))
 
       return
     }
-    setOfflineStatus(`Offline pack saved for "${course.title}". ${encryptedSaved ? 'Private content encrypted on this device.' : 'Set a passphrase to encrypt private content.'} ${serverPack?.pack_id ? 'Server pack registered for sync.' : 'Connect to register for sync.'}`)
+    setOfflineStatus(tr3(`Offline pack saved for "${course.title}". ${encryptedSaved ? 'Private content encrypted on this device.' : 'Set a passphrase to encrypt private content.'} ${serverPack?.pack_id ? 'Server pack registered for sync.' : 'Connect to register for sync.'}`, `Pack hors ligne enregistré pour « ${course.title} ». ${encryptedSaved ? 'Contenu privé chiffré sur cet appareil.' : 'Définissez une phrase de passe pour chiffrer le contenu privé.'} ${serverPack?.pack_id ? 'Pack serveur enregistré pour la synchronisation.' : 'Connectez-vous pour enregistrer la synchronisation.'}`, `تم حفظ حزمة دون اتصال لـ "${course.title}". ${encryptedSaved ? 'المحتوى الخاص مشفر على هذا الجهاز.' : 'عيّن عبارة مرور لتشفير المحتوى الخاص.'} ${serverPack?.pack_id ? 'تم تسجيل الحزمة على الخادم للمزامنة.' : 'اتصل لتسجيل المزامنة.'}`))
 
   }
   const clearOfflinePack = async () => {
@@ -2339,7 +2358,7 @@ function ExportPage({ courses, exportPdf, busy, user, notify, focusOffline = fal
     localStorage.removeItem(accountKey)
     try { await clearAccountOfflineData(accountKey) } catch {}
     lockPack(accountKey); setUnlocked(false); setOfflinePackData(null)
-    setOfflineStatus('Offline study pack removed from this device.')
+    setOfflineStatus(tr3('Offline study pack removed from this device.', 'Pack d’étude hors ligne supprimé de cet appareil.', 'تمت إزالة حزمة الدراسة دون اتصال من هذا الجهاز.'))
 
   }
   const [offlinePackData, setOfflinePackData] = useState(null)
@@ -2357,18 +2376,18 @@ function ExportPage({ courses, exportPdf, busy, user, notify, focusOffline = fal
     try {
       if (!unlocked) await ensureUnlocked()
       const pack = await getOfflinePackDb(accountKey)
-      if (!pack || pack.locked) { setOfflineStatus(pack?.legacy ? 'Legacy unencrypted pack found. Remove it and save a new encrypted pack.' : 'Offline pack is locked.'); return }
+      if (!pack || pack.locked) { setOfflineStatus(pack?.legacy ? tr3('Legacy unencrypted pack found. Remove it and save a new encrypted pack.', 'Ancien pack non chiffré trouvé. Supprimez-le et enregistrez un nouveau pack chiffré.', 'وُجدت حزمة قديمة غير مشفرة. أزلها واحفظ حزمة مشفرة جديدة.') : tr3('Offline pack is locked.', 'Le pack hors ligne est verrouillé.', 'حزمة دون اتصال مقفلة.')); return }
       setOfflinePackData(pack)
       await refreshPendingCount()
-      setOfflineStatus('Offline pack loaded.')
+      setOfflineStatus(tr3('Offline pack loaded.', 'Pack hors ligne chargé.', 'تم تحميل الحزمة دون اتصال.'))
     } catch (e) {
-      setOfflineStatus(e.message || 'Could not load offline pack.')
+      setOfflineStatus(e.message || tr3('Could not load offline pack.', 'Impossible de charger le pack hors ligne.', 'تعذر تحميل الحزمة دون اتصال.'))
     }
   }
   const saveOfflineAttempt = async () => {
     if (!offlineQuiz) return
     const ordered = offlineQuiz.questions.map((_, i) => offlineAnswers[i])
-    if (ordered.some((a) => a === undefined)) { setOfflineStatus('Answer all questions before saving.'); return }
+    if (ordered.some((a) => a === undefined)) { setOfflineStatus(tr3('Answer all questions before saving.', 'Répondez à toutes les questions avant d’enregistrer.', 'أجب عن جميع الأسئلة قبل الحفظ.')); return }
     try {
       const clientAttemptId = crypto?.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`
       let payloadHash = ''
@@ -2383,7 +2402,7 @@ function ExportPage({ courses, exportPdf, busy, user, notify, focusOffline = fal
       setOfflineStatus('Offline attempt saved (encrypted). It will sync when you reconnect.')
 
     } catch (e) {
-      setOfflineStatus(e.message || 'Could not save offline attempt.')
+      setOfflineStatus(e.message || tr3('Could not save offline attempt.', 'Impossible d’enregistrer la tentative hors ligne.', 'تعذر حفظ المحاولة دون اتصال.'))
     }
   }
   return <><div className="course-band"><div className="page-heading course-band-head"><div><span className="eyebrow">{tr3('YOUR WORK, YOUR WAY', 'VOTRE TRAVAIL, VOTRE FAÇON', 'عملك بأسلوبك')}</span><h1>{tr3('Export center', 'Centre d’export', 'مركز التصدير')}</h1>
@@ -2415,25 +2434,25 @@ function ExportPage({ courses, exportPdf, busy, user, notify, focusOffline = fal
         <h4>Downloaded: {offlinePackData.course.title}</h4>
         <p className="muted">Saved: {offlinePackData.saved_at ? new Date(offlinePackData.saved_at).toLocaleString() : 'Unknown'} · Pending attempts: {pendingCount}</p>
         {offlinePackData.course.analysis?.summary && <p><strong>Summary:</strong> {offlinePackData.course.analysis.summary}</p>}
-        {offlinePackData.course.analysis?.revision_notes?.length > 0 && <div><strong>Revision notes</strong><ul>{offlinePackData.course.analysis.revision_notes.map((n,i)=><li key={i}><strong>{n.title}:</strong> {n.detail}</li>)}</ul></div>}
-        {offlinePackData.course.analysis?.key_definitions?.length > 0 && <div><strong>Key definitions</strong><ul>{offlinePackData.course.analysis.key_definitions.map((d,i)=><li key={i}><strong>{d.term}:</strong> {d.definition}</li>)}</ul></div>}
-        {offlinePackData.course.analysis?.concepts?.length > 0 && <div><strong>Knowledge DNA concepts</strong><ul>{offlinePackData.course.analysis.concepts.map((c,i)=><li key={i}><strong>{c.title}:</strong> {c.detail}</li>)}</ul></div>}
+        {offlinePackData.course.analysis?.revision_notes?.length > 0 && <div><strong>{tr3('Revision notes', 'Notes de révision', 'ملاحظات المراجعة')}</strong><ul>{offlinePackData.course.analysis.revision_notes.map((n,i)=><li key={i}><strong>{n.title}:</strong> {n.detail}</li>)}</ul></div>}
+        {offlinePackData.course.analysis?.key_definitions?.length > 0 && <div><strong>{tr3('Key definitions', 'Définitions clés', 'التعريفات الأساسية')}</strong><ul>{offlinePackData.course.analysis.key_definitions.map((d,i)=><li key={i}><strong>{d.term}:</strong> {d.definition}</li>)}</ul></div>}
+        {offlinePackData.course.analysis?.concepts?.length > 0 && <div><strong>{tr3('Knowledge DNA concepts', 'Concepts ADN des connaissances', 'مفاهيم خريطة المعرفة')}</strong><ul>{offlinePackData.course.analysis.concepts.map((c,i)=><li key={i}><strong>{c.title}:</strong> {c.detail}</li>)}</ul></div>}
         {offlinePackData.course.quizzes?.length > 0 && <div className="top-gap">
-          <strong>Offline quizzes</strong>
+          <strong>{tr3('Offline quizzes', 'Quiz hors ligne', 'اختبارات دون اتصال')}</strong>
           <div className="action-row">{offlinePackData.course.quizzes.map((q, idx) => <button key={q.id || idx} type="button" className="button outline small" onClick={() => { setOfflineQuiz(q); setOfflineAnswers({}); }}>Practice quiz {idx + 1}</button>)}</div>
         </div>}
         {offlineQuiz && <div className="inner-card top-gap">
-          <h4>Offline practice (will sync for server grading)</h4>
+          <h4>{tr3('Offline practice (will sync for server grading)', 'Exercice hors ligne (synchronisation pour correction serveur)', 'تدريب دون اتصال (سيُزامَن للتصحيح على الخادم)')}</h4>
           {offlineQuiz.questions?.map((q, i) => <fieldset key={i} className="question"><legend>{q.question}</legend>
             <div className="options">{(q.options || []).map((opt, oi) => <label key={oi} className={`option ${offlineAnswers[i] === oi ? 'chosen' : ''}`}>
               <input type="radio" name={`offline-q-${i}`} checked={offlineAnswers[i] === oi} onChange={() => setOfflineAnswers((a) => ({ ...a, [i]: oi }))} />
               <span className="option-letter">{String.fromCharCode(65 + oi)}</span>{opt}</label>)}</div>
           </fieldset>)}
           <div className="action-row">
-            <button type="button" className="button primary" onClick={saveOfflineAttempt}>Save offline answers</button>
-            <button type="button" className="button outline" onClick={() => { setOfflineQuiz(null); setOfflineAnswers({}); }}>Cancel</button>
+            <button type="button" className="button primary" onClick={saveOfflineAttempt}>{tr3('Save offline answers', 'Enregistrer les réponses hors ligne', 'حفظ الإجابات دون اتصال')}</button>
+            <button type="button" className="button outline" onClick={() => { setOfflineQuiz(null); setOfflineAnswers({}); }}>{tr3('Cancel', 'Annuler', 'إلغاء')}</button>
           </div>
-          <p className="muted">Answers are saved encrypted on this device. Correct answers and XP are confirmed only after reconnection and server grading.</p>
+          <p className="muted">{tr3('Answers are saved encrypted on this device. Correct answers and XP are confirmed only after reconnection and server grading.', 'Les réponses sont enregistrées chiffrées sur cet appareil. Les réponses correctes et les XP ne sont confirmés qu’après reconnexion et correction serveur.', 'تُحفظ الإجابات مشفرة على هذا الجهاز. لا تُؤكَّد الإجابات الصحيحة ونقاط الخبرة إلا بعد إعادة الاتصال والتصحيح على الخادم.')}</p>
         </div>}
       </div>}
     </section>
@@ -2450,7 +2469,7 @@ function PreferencesPage({ profile, save, busy }) {
     ? current.filter((item) => item !== subject) : [...current, subject])
   const offlineKey = `studypilot.offline.${profile?.username || 'anon'}`
   const [offlineInfo, setOfflineInfo] = useState(() => {
-    try { return localStorage.getItem(offlineKey) ? 'Offline pack is stored on this device for this account.' : 'No offline pack stored on this device.' } catch { return 'Offline storage unavailable.' }
+    try { return localStorage.getItem(offlineKey) ? (language === 'fr' ? 'Le pack hors ligne est stocké sur cet appareil pour ce compte.' : language === 'ar' ? 'حزمة دون اتصال محفوظة على هذا الجهاز لهذا الحساب.' : 'Offline pack is stored on this device for this account.') : (language === 'fr' ? 'Aucun pack hors ligne stocké sur cet appareil.' : language === 'ar' ? 'لا حزمة دون اتصال محفوظة على هذا الجهاز.' : 'No offline pack stored on this device.') } catch { return language === 'fr' ? 'Stockage hors ligne indisponible.' : language === 'ar' ? 'التخزين دون اتصال غير متاح.' : 'Offline storage unavailable.' }
   })
   const langName = language === 'fr' ? 'Français' : language === 'ar' ? 'العربية' : 'English'
   const tr3 = (en, fr, ar) => (language === 'fr' ? fr : language === 'ar' ? ar : en)
@@ -2790,9 +2809,9 @@ export default function App() {
     lockAllPacks()
     setUser(null); setCourses([]); setDashboard(null); setSelectedCourse(null); setView('dashboard')
   })
-  if (user === undefined) return <div className="loading-screen" role="status"><Brand /><span className="spinner" /> Loading your space...</div>
-  if (!user) return <><a className="skip-link" href="#main">Skip to main content</a><AuthScreen onAuth={auth} busy={busy} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
-  if (!user.onboarded) return <><a className="skip-link" href="#main">Skip to main content</a><Onboarding user={user} save={saveOnboarding} busy={busy} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
+  if (user === undefined) return <div className="loading-screen" role="status"><Brand /><span className="spinner" /> {t.loadingSpace}</div>
+  if (!user) return <><a className="skip-link" href="#main">{t.skipToMain}</a><AuthScreen onAuth={auth} busy={busy} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
+  if (!user.onboarded) return <><a className="skip-link" href="#main">{t.skipToMain}</a><Onboarding user={user} save={saveOnboarding} busy={busy} lang={lang} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
   const currentCourse = courses.find((course) => course.id === selectedCourse)
   const readyCourses = courses.filter((course) => !course.status || course.status === 'ready')
   const activeNav = view === 'tutor'
@@ -2813,16 +2832,16 @@ export default function App() {
     },
   }[pendingTool.toolKey === 'dna' ? 'dna' : 'teachback'][lang] || '' : ''
   return <div className="app-shell">
-    <a className="skip-link" href="#main">Skip to main content</a>
-    <aside className={`sidebar ${menuOpen ? 'open' : ''}`} aria-label="Main navigation">
-      <div className="sidebar-brand"><Brand /><button className="icon-button mobile-close" aria-label="Close menu" onClick={() => setMenuOpen(false)}><X size={20} /></button></div>
+    <a className="skip-link" href="#main">{t.skipToMain}</a>
+    <aside className={`sidebar ${menuOpen ? 'open' : ''}`} aria-label={t.mainNav}>
+      <div className="sidebar-brand"><Brand lang={lang} /><button className="icon-button mobile-close" aria-label={t.closeMenu} onClick={() => setMenuOpen(false)}><X size={20} /></button></div>
       <nav>
-      <div className="sidebar-label">WORKSPACE</div>
+      <div className="sidebar-label">{t.workspaceLabel}</div>
       {navigation.filter((item) => ['dashboard', 'courses', 'search', 'progress', 'tutor', 'plan'].includes(item.id)).map(({ id, icon: Icon, label }) => <button key={id}
         className={`nav-item ${activeNav === id ? 'active' : ''}`} aria-current={activeNav === id ? 'page' : undefined}
         onClick={() => navigate(id)}><Icon size={20} strokeWidth={1.9} /><span>{t[label]}</span></button>)}
         <button className="nav-item" onClick={() => navigate('courses', { focusCourseTitle: true })}><Plus size={20} strokeWidth={1.9} /><span>{t.addCourse || 'Add a course'}</span></button>
-      <div className="sidebar-label">LEARNING TOOLS</div>
+      <div className="sidebar-label">{t.learningToolsLabel}</div>
         <button type="button" className={`nav-item ${activeNav === 'dna' ? 'active' : ''}`} aria-current={activeNav === 'dna' ? 'page' : undefined} onClick={() => openToolCourse(4, {}, 'dna')}><Brain size={20} strokeWidth={1.9} /><span>{t.dna}</span></button>
         <button type="button" className={`nav-item ${activeNav === 'mistakes' ? 'active' : ''}`} aria-current={activeNav === 'mistakes' ? 'page' : undefined} onClick={() => openMistakes()}><FileQuestion size={20} strokeWidth={1.9} /><span>{t.mistakes}</span></button>
         <button type="button" className={`nav-item ${activeNav === 'teachback' ? 'active' : ''}`} aria-current={activeNav === 'teachback' ? 'page' : undefined} onClick={() => openToolCourse(3, { tutorMode: 'teach_back' }, 'teachback')}><MessageCircle size={20} strokeWidth={1.9} /><span>{t.teachback}</span></button>
@@ -2833,18 +2852,18 @@ export default function App() {
         onClick={() => navigate(id)}><Icon size={20} strokeWidth={1.9} /><span>{t[label]}</span></button>)}
       </nav>
       <div className="sidebar-bottom"><div className="sidebar-promo"><div className="promo-level"><Trophy size={18} /><strong>Level {dashboard?.stats?.level || 1}</strong></div>
-        <div className="promo-bar" role="progressbar" aria-label="Progress to next level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={(dashboard?.stats?.xp || 0) % 100}><span style={{ width: `${(dashboard?.stats?.xp || 0) % 100}%` }} /></div>
+        <div className="promo-bar" role="progressbar" aria-label={t.progressNextLevel} aria-valuemin={0} aria-valuemax={100} aria-valuenow={(dashboard?.stats?.xp || 0) % 100}><span style={{ width: `${(dashboard?.stats?.xp || 0) % 100}%` }} /></div>
         <p>{(dashboard?.stats?.xp || 0) % 100} / 100 XP</p></div>
         <button className="nav-item signout" onClick={signout}><LogOut size={20} />{t.signout}</button></div>
     </aside>
-    {menuOpen && <button className="sidebar-backdrop" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
+    {menuOpen && <button className="sidebar-backdrop" aria-label={t.closeMenu} onClick={() => setMenuOpen(false)} />}
     <div className="main-column">
-      <header className="topbar"><button className="icon-button menu-button" aria-label="Open menu" aria-haspopup="true" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}><Menu size={22} /></button>
-        <div className="breadcrumb">YOUR WORKSPACE <span>/</span> <strong>{currentCourse ? currentCourse.title : t[view]}</strong></div>
-        <div className="topbar-actions"><button className="topbar-search" onClick={() => navigate('search')} aria-label="Search all learning materials">
-          <Search size={18} /><span>Search anything...</span><kbd>/</kbd></button>
-          <label className="topbar-lang"><span className="sr-only">Language</span>
-            <select aria-label="Language" value={user?.language || 'en'} onChange={(e) => savePreferences({ goals: user.goals, subjects: user.subjects, study_minutes: user.study_minutes, language: e.target.value })}>
+      <header className="topbar"><button className="icon-button menu-button" aria-label={t.openMenu} aria-haspopup="true" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}><Menu size={22} /></button>
+        <div className="breadcrumb">{t.yourWorkspace} <span>/</span> <strong>{currentCourse ? currentCourse.title : t[view]}</strong></div>
+        <div className="topbar-actions"><button className="topbar-search" onClick={() => navigate('search')} aria-label={t.searchAllMaterials}>
+          <Search size={18} /><span>{t.searchAnything}</span><kbd>/</kbd></button>
+          <label className="topbar-lang"><span className="sr-only">{t.languageLabel}</span>
+            <select aria-label={t.languageLabel} value={user?.language || 'en'} onChange={(e) => savePreferences({ goals: user.goals, subjects: user.subjects, study_minutes: user.study_minutes, language: e.target.value })}>
               <option value="en">EN</option><option value="fr">FR</option><option value="ar">AR</option>
             </select>
           </label>
@@ -2865,7 +2884,7 @@ export default function App() {
             initialTutorMode={courseToolOptions.tutorMode} initialGeneratedQuiz={courseToolOptions.generatedQuiz} />
           : <>{pendingTool && <section className="surface inner-card tool-selector-banner" role="status"><strong>{pendingToolText}</strong></section>}
             <CourseList courses={courses} open={openCourseFromList} onUpload={upload} busy={busy} autofocus={focusCourseTitle} lang={lang} /></>)}
-        {view === 'search' && <div><SearchPage query={query} setQuery={setQuery} results={searchResults}
+        {view === 'search' && <div><SearchPage query={query} setQuery={setQuery} results={searchResults} lang={lang}
           perform={performSearch} busy={busy} open={(item) => openCourse(item.course_id,
             item.type === 'quiz' ? 2 : item.type === 'conversation' ? 3 : item.type === 'notes' ? 1 : 0)} /></div>}
         {view === 'mistakes' && <MistakeDetectivePage key={`${mistakeIntent.courseId}-${mistakeIntent.attemptId}`} lang={user?.language || 'en'} run={run} busy={busy} notify={setNotice}
@@ -2878,15 +2897,15 @@ export default function App() {
         {view === 'exports' && <ExportPage courses={readyCourses} exportPdf={exportPdf} busy={busy} user={user} notify={setNotice} focusOffline={exportOfflineFocus} />}
         {view === 'preferences' && <PreferencesPage profile={user} save={savePreferences} busy={busy} />}
       </main>
-      <footer className="app-footer"><span>© {new Date().getFullYear()} StudyPilot AI</span><span>Made for the way you learn.</span></footer>
+      <footer className="app-footer"><span>© {new Date().getFullYear()} StudyPilot AI</span><span>{t.madeForLearn}</span></footer>
     </div>
-    {isMobile && <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+    {isMobile && <nav className="mobile-bottom-nav" aria-label={t.mobileNavLabel}>
       <button type="button" className={`mnav ${view === 'dashboard' ? 'active' : ''}`} aria-current={view === 'dashboard' ? 'page' : undefined} onClick={() => navigate('dashboard')}><span className="mnav-icon"><LayoutDashboard size={20} /></span><span>{t.dashboard}</span></button>
       <button type="button" className={`mnav ${view === 'courses' ? 'active' : ''}`} aria-current={view === 'courses' ? 'page' : undefined} onClick={() => navigate('courses')}><span className="mnav-icon"><BookOpen size={20} /></span><span>{t.courses}</span></button>
       <button type="button" className="mnav" aria-haspopup="true" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}><span className="mnav-icon"><Menu size={20} /></span><span>{t.tools}</span></button>
       <button type="button" className={`mnav ${view === 'progress' ? 'active' : ''}`} aria-current={view === 'progress' ? 'page' : undefined} onClick={() => navigate('progress')}><span className="mnav-icon"><Trophy size={20} /></span><span>{t.progress}</span></button>
       <button type="button" className={`mnav ${view === 'preferences' ? 'active' : ''}`} aria-current={view === 'preferences' ? 'page' : undefined} onClick={() => navigate('preferences')}><span className="mnav-icon"><Settings2 size={20} /></span><span>{t.preferences}</span></button>
     </nav>}
-    {busy && <div className="busy-bar" role="status" aria-label="Loading" />}
+    {busy && <div className="busy-bar" role="status" aria-label={t.loadingLabel} />}
   </div>
 }
