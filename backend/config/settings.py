@@ -53,7 +53,9 @@ def parse_database_url(url):
     }
 
 
-if os.getenv("DATABASE_URL"):
+# Postgres is opt-in so local development/tests keep SQLite even when
+# DATABASE_URL is present in backend/.env (used for prod injection).
+if os.getenv("DATABASE_URL") and os.getenv("DJANGO_USE_POSTGRES", "false").lower() == "true":
     DATABASES = {"default": parse_database_url(os.environ["DATABASE_URL"])}
 else:
     DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3",
