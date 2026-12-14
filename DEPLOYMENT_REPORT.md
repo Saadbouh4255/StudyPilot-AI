@@ -46,12 +46,16 @@ Free). No credit card was used and no paid plan was enabled.
   were left untouched and remain independent.
 - `backend/db.sqlite3`, `backend/.env` and `backend/uploads/` are excluded
   from Git.
-- Final verification after testing (below): `auth_user = 0`,
+- Final verification after testing (below) showed `auth_user = 0`,
   `studyai_course = 0`, `studyai_quiz = 0`, `studyai_quizgenerationjob = 0`,
   `studyai_tutormessage = 0`, `studyai_tutorattachment = 0`,
   `django_session = 0`; storage bucket object count = 0.
 - New students register normally (verified live, see below) and the
   temporary verification account was deleted with all of its data.
+- Note recorded honestly: after that zero check, the account `saadbouh`
+  (the project owner, registered 2026-12-14 20:08 UTC, 1 course uploaded)
+  appeared in production through normal use of the public URL. It is the
+  owner's own account, not verification data, and was preserved.
 
 ## Automatic deployment
 
