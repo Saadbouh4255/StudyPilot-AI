@@ -50,3 +50,14 @@ urlpatterns = [
     path("api/search/", premium.search),
     path("api/export/", reports.export),
 ]
+
+# Slash-optional variants: behind the Vercel rewrite (trailingSlash:false)
+# requests arrive slashless; locally/directly they arrive with a slash.
+# Both must match the same view without redirect loops.
+from django.urls import URLPattern as _URLPattern
+
+urlpatterns += [
+    path(str(pattern.pattern).rstrip("/"), pattern.callback)
+    for pattern in list(urlpatterns)
+    if isinstance(pattern, _URLPattern) and str(pattern.pattern).endswith("/")
+]

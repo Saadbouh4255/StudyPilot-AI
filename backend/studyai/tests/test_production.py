@@ -8,10 +8,20 @@ import os
 import tempfile
 from unittest import mock
 
-from django.test import SimpleTestCase, override_settings
+from django.test import Client, SimpleTestCase, override_settings
 
 from config.settings import parse_database_url
 from studyai import source_storage
+
+
+class SlashlessRouteTests(SimpleTestCase):
+    """Vercel trailingSlash:false makes proxied requests slashless."""
+
+    def test_status_and_me_without_trailing_slash(self):
+        client = Client()
+        self.assertEqual(client.get("/api/status").status_code, 200)
+        self.assertEqual(client.get("/api/auth/me").status_code, 200)
+        self.assertEqual(client.get("/api/status/").status_code, 200)
 
 
 class DatabaseUrlParsingTests(SimpleTestCase):
