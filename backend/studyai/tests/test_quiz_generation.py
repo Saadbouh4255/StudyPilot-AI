@@ -138,6 +138,12 @@ class WorkerRefillTests(TestCase):
             difficulty="mixed", coverage="entire_course", details="Gravity.",
             language="en", concepts=[])
 
+    def test_job_payload_includes_created_at_for_deadline_anchor(self):
+        from studyai.views import _job_payload
+
+        payload = _job_payload(self.job)
+        self.assertEqual(payload["created_at"], self.job.created_at.isoformat())
+
     def test_quiz_jobs_run_at_interactive_priority(self):
         # Regression (quiz stuck in preparation): quiz jobs are always
         # user-waiting, so every batch bypasses the scheduler reserve

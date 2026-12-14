@@ -271,6 +271,9 @@ def _job_payload(job):
         if job.retry_at and job.status == "queued" else 0,
         "cancellable": job.status in ("queued", "processing"),
         "resumable": job.status in ("cancelled", "failed") and job.generated_count < job.requested_count,
+        # Lets the frontend anchor the 60s Smart deadline to the job's
+        # real start, surviving navigation away/back (no timer reset).
+        "created_at": job.created_at.isoformat() if job.created_at else None,
     }
     if job.status == "ready" and job.quiz_id:
         payload["quiz_id"] = str(job.quiz_id)

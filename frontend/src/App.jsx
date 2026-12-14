@@ -785,11 +785,13 @@ function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
   const [showUpload, setShowUpload] = useState(false)
   const [analysisLang, setAnalysisLang] = useState('auto')
   const [libraryQuery, setLibraryQuery] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const [uploadError, setUploadError] = useState(null)
   const [driveUrl, setDriveUrl] = useState('')
   useEffect(() => { if (autofocus) setShowUpload(true) }, [autofocus])
   useEffect(() => { if (showUpload && autofocus) document.getElementById('course-title')?.focus() }, [showUpload, autofocus])
   const pickFile = (picked) => {
+    if (submitting) return
     setFile(picked || null)
     setUploadError(picked ? validateCourseFile(picked) : null)
   }
@@ -798,27 +800,42 @@ function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
     const input = document.getElementById('course-file')
     if (input) input.value = ''
   }
+  const uploadErrorFrom = (error, fileName) => ({
+    code: error?.code || '', kind: error?.kind || '', retryAfter: error?.retryAfter,
+    message: error?.message || '', fileName: fileName || '',
+  })
   const doSubmit = async () => {
-    if (mode === 'pdf') {
-      if (!file || uploadError) return
-      const body = new FormData()
-      body.append('file', file)
-      body.append('title', title.trim() || file.name.replace(/\.[^.]+$/, ''))
-      body.append('language', analysisLang)
-      const data = await onUpload(body, (error) => setUploadError({ ...error, fileName: file.name }))
-      if (data) { removeFile(); setTitle(''); setUploadError(null) }
-      return
+    if (submitting) return
+    setSubmitting(true)
+    try {
+      if (mode === 'pdf') {
+        if (!file || uploadError) return
+        const body = new FormData()
+        body.append('file', file)
+        body.append('title', title.trim() || file.name.replace(/\.[^.]+$/, ''))
+        body.append('language', analysisLang)
+        const data = await onUpload(body, (error) => setUploadError(uploadErrorFrom(error, file.name)))
+        if (data) { removeFile(); setTitle(''); setUploadError(null) }
+        return
+      }
+      const data = await onUpload({ title: title.trim() || 'My course', course_text: text, language: analysisLang })
+      if (data) { setText(''); setTitle('') }
+    } finally {
+      setSubmitting(false)
     }
-    const data = await onUpload({ title: title.trim() || 'My course', course_text: text, language: analysisLang })
-    if (data) { setText(''); setTitle('') }
   }
   const submit = (event) => { event.preventDefault(); doSubmit() }
   const importGoogle = async () => {
-    if (!driveUrl.trim()) return
-    const data = await onUpload(
-      { drive_url: driveUrl.trim(), title: title.trim(), language: analysisLang },
-      (error) => setUploadError({ ...error }))
-    if (data) { setDriveUrl(''); setUploadError(null) }
+    if (!driveUrl.trim() || submitting) return
+    setSubmitting(true)
+    try {
+      const data = await onUpload(
+        { drive_url: driveUrl.trim(), title: title.trim(), language: analysisLang },
+        (error) => setUploadError(uploadErrorFrom(error, '')))
+      if (data) { setDriveUrl(''); setUploadError(null) }
+    } finally {
+      setSubmitting(false)
+    }
   }
   return <>
     <div className="page-heading"><div><span className="eyebrow">{tr3('YOUR KNOWLEDGE LIBRARY', 'VOTRE BIBLIOTHÈQUE', 'مكتبة معرفتك')}</span><h1>{tr3('My courses', 'Mes cours', 'دوراتي')}</h1>
@@ -830,8 +847,8 @@ function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
       {uploadError && <div className="upload-error" role="alert" id="course-upload-error"><span>{localizedError(uploadError, lang, file?.name || uploadError.fileName || '')}</span>
         {file && !validateCourseFile(file) && <button className="button outline small" type="button" onClick={doSubmit}>{tr3('Try again', 'Réessayer', 'حاول مجدداً')}</button>}
         {file && <button className="button outline small" type="button" onClick={removeFile}>{tr3('Remove file', 'Retirer le fichier', 'إزالة الملف')}</button>}</div>}
-      <div className="segmented" aria-label={tr3('Course input type', 'Type d’entrée du cours', 'نوع إدخال المقرر')}><button type="button" className={mode === 'pdf' ? 'selected' : ''} onClick={() => setMode('pdf')}>{tr3('Upload a file', 'Importer un fichier', 'رفع ملف')}</button>
-        <button type="button" className={mode === 'text' ? 'selected' : ''} onClick={() => setMode('text')}>{tr3('Paste text', 'Coller du texte', 'لصق نص')}</button></div>
+      <div className="segmented" aria-label={tr3('Course input type', 'Type d’entrée du cours', 'نوع إدخال المقرر')}><button type="button" disabled={submitting} className={mode === 'pdf' ? 'selected' : ''} onClick={() => setMode('pdf')}>{tr3('Upload a file', 'Importer un fichier', 'رفع ملف')}</button>
+        <button type="button" disabled={submitting} className={mode === 'text' ? 'selected' : ''} onClick={() => setMode('text')}>{tr3('Paste text', 'Coller du texte', 'لصق نص')}</button></div>
       <form className="upload-form" onSubmit={submit}>
         <label htmlFor="course-title">{tr3('Course title', 'Titre du cours', 'عنوان المقرر')}</label>
         <input id="course-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={180}
@@ -859,8 +876,8 @@ function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
             <small id="course-text-limit" className={text.length > 1000000 ? 'text-warning' : 'muted'}>
               {text.length.toLocaleString()} {tr3('characters. Long courses are prepared in full — nothing is cut off.', 'caractères. Les longs cours sont préparés en entier — rien n’est tronqué.', 'حرفاً. يتم تجهيز المقررات الطويلة كاملة — لا يُحذف شيء.')}
             </small></>}
-        <button className="button primary" disabled={(mode === 'text' && text.length > 1000000) || (mode === 'pdf' && !!uploadError)} type="submit">
-          {tr3('Analyze course', 'Analyser le cours', 'حلّل المقرر')} <Sparkles size={17} /></button>
+        <button className="button primary" disabled={submitting || (mode === 'text' && text.length > 1000000) || (mode === 'pdf' && !!uploadError)} type="submit">
+          {submitting ? <><AiDots /> {tr3('Analysing…', 'Analyse en cours…', 'جارٍ التحليل…')}</> : <>{tr3('Analyze course', 'Analyser le cours', 'حلّل المقرر')} <Sparkles size={17} /></>}</button>
       </form>
       <div className="upload-google">
         <label htmlFor="drive-url">{tr3('Import from Google Drive (Docs, Sheets, Slides)', 'Importer depuis Google Drive (Docs, Sheets, Slides)', 'استيراد من Google Drive ‏(Docs وSheets وSlides)')}</label>
@@ -945,15 +962,25 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
       return fin
     } catch { return null }
   }
-  const pollJob = async (jobId, total, isSmart = false) => {
+  const quizMountedRef = useRef(true)
+  useEffect(() => {
+    quizMountedRef.current = true
+    return () => { quizMountedRef.current = false }
+  }, [])
+  const pollJob = async (jobId, total, isSmart = false, createdAt = null) => {
     // 60-second initial-wait rule: Smart finalizes automatically with the
     // validated questions available; Manual asks the student to start
     // with what is ready or keep waiting (generation resumes from saved
     // questions, never regenerating them).
-    const startedAt = Date.now()
+    // The deadline anchors to the JOB's creation time, not to when this
+    // component mounted: navigating away and back must not restart the
+    // 60s wait or hide the ready choice (observed live defect).
+    const parsedStart = createdAt ? Date.parse(createdAt) : NaN
+    const startedAt = Number.isFinite(parsedStart) ? parsedStart : Date.now()
     let waitingChosen = false
     const deadlinePassed = () => Date.now() - startedAt >= 60000
     for (let attempt = 0; attempt < 900; attempt += 1) {
+      if (!quizMountedRef.current) return null
       await new Promise((resolve) => setTimeout(resolve, 2000))
       let status
       try { status = await api(`/quiz/generate/${jobId}/status/`) } catch { continue }
@@ -984,6 +1011,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
         setJobProgress((prev) => (prev ? { ...prev, showChoice: true } : prev))
         let decided = null
         while (decided === null) {
+          if (!quizMountedRef.current) return null
           await new Promise((resolve) => setTimeout(resolve, 2000))
           if (quizChoiceRef.current) { decided = quizChoiceRef.current; break }
           try {
@@ -1023,7 +1051,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
     if (resumed?.job_id) {
       setResumableJob(null)
       setJobProgress({ jobId: resumed.job_id, generated: resumed.generated_count || 0, total: resumed.requested_count || resumableJob.total, status: resumed.status, cancellable: true, isSmart: !!resumableJob.smart })
-      const ready = await pollJob(resumed.job_id, resumed.requested_count || resumableJob.total, !!resumableJob.smart)
+      const ready = await pollJob(resumed.job_id, resumed.requested_count || resumableJob.total, !!resumableJob.smart, resumed.created_at)
       if (ready) await applyGenerated(ready)
     }
   }
@@ -1039,7 +1067,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
     if (data?.job_id) {
       setResumableJob(null)
       setJobProgress({ jobId: data.job_id, generated: data.generated_count || 0, total: data.requested_count || requestedCount, status: data.status || 'queued', cancellable: true, isSmart: quizMode === 'smart' })
-      const ready = await pollJob(data.job_id, requestedCount, quizMode === 'smart')
+      const ready = await pollJob(data.job_id, requestedCount, quizMode === 'smart', data.created_at)
       if (ready) await applyGenerated(ready)
       return
     }
