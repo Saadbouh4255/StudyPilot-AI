@@ -59,7 +59,8 @@ class LocalSourceStorageTests(SimpleTestCase):
 class RemoteSourceStorageTests(SimpleTestCase):
     @override_settings(SUPABASE_URL="https://proj.supabase.co",
                        SUPABASE_SERVICE_ROLE_KEY="test-service-key",
-                       SUPABASE_STORAGE_BUCKET="course-uploads")
+                       SUPABASE_STORAGE_BUCKET="course-uploads",
+                       SUPABASE_STORAGE_ENABLED=True)
     def test_remote_store_materialize_delete_mocked(self):
         stored = {}
 

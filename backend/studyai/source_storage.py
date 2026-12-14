@@ -21,7 +21,8 @@ REMOTE_PREFIX = "supabase:"
 
 def remote_enabled():
     return bool(
-        getattr(settings, "SUPABASE_URL", "")
+        getattr(settings, "SUPABASE_STORAGE_ENABLED", False)
+        and getattr(settings, "SUPABASE_URL", "")
         and getattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "")
         and getattr(settings, "SUPABASE_STORAGE_BUCKET", "")
     )

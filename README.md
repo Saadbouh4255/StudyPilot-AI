@@ -232,3 +232,22 @@ cd backend
 .venv/bin/python manage.py check   # ✓ Aucune erreur
 DJANGO_DEBUG=false DJANGO_SECRET_KEY='<secret-long>' DJANGO_ALLOWED_HOSTS=localhost DJANGO_SESSION_COOKIE_SECURE=true DJANGO_CSRF_COOKIE_SECURE=true DJANGO_SECURE_SSL_REDIRECT=true DJANGO_SECURE_HSTS_SECONDS=3600 DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS=true DJANGO_SECURE_HSTS_PRELOAD=true .venv/bin/python manage.py check --deploy  # ✓ Vérifications déploiement (avec variables prod)
 ```
+
+## Production déployée (2026-12-14)
+
+| Service | Adresse |
+|---|---|
+| Application (Vercel Hobby) | https://studypilot-ai-dusky-chi.vercel.app/ |
+| Backend (Render Free, web + worker) | https://studypilot-api-mc6v.onrender.com |
+| Base + stockage (Supabase Free) | projet `StudyPilot-AI` (`vpgzjmlrtfqktuvjcakj`), bucket privé `course-uploads` |
+
+- Branche de production approuvée : `ui/ux-premium-polish` (non mergée dans
+  `main`). Chaque push sur cette branche redéploie automatiquement le
+  backend (Render) et le frontend (Vercel, domaine assigné à la branche).
+- La base de production est **neuve et vide** : seules les migrations de
+  schéma y ont été appliquées — aucune donnée locale (SQLite, comptes,
+  cours, fichiers) n'a été importée. Le développement local reste sur
+  SQLite (`DJANGO_USE_POSTGRES` non défini) et les deux bases sont
+  totalement indépendantes.
+- Détails complets (architecture, vérifications réelles en Chrome, limites
+  connues) : voir [`DEPLOYMENT_REPORT.md`](DEPLOYMENT_REPORT.md).

@@ -66,6 +66,11 @@ else:
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 SUPABASE_STORAGE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "course-uploads")
+# Remote storage only in the Postgres (production) environment, so a
+# local dev server sharing backend/.env can never write prod buckets.
+SUPABASE_STORAGE_ENABLED = bool(
+    SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
+    and os.getenv("DJANGO_USE_POSTGRES", "false").lower() == "true")
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")  # legacy shared key; feature services never fall back to it
 # Multi-provider keys (backend-only; never exposed to the frontend).
