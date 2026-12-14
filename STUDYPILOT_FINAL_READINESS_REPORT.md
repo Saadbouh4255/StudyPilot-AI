@@ -121,6 +121,16 @@ when a course itself repeats sections (dedupe is by exact title).
 
 ## 7. Remaining limitations (honest)
 
+0. **OpenRouter key currently empty in `backend/.env`** (detected during
+   this audit): an accidental paste overwrote the `OPENROUTER_API_KEY`
+   line with prompt prose; the file was cleaned to legitimate assignments
+   (backup: `/tmp/opencode/env-backup-pre-cleanup`) with an empty
+   placeholder. The key was verified valid (`sk-or-v1-…`, free tier)
+   earlier the same day before the accident. **Action for the user:**
+   re-paste `OPENROUTER_API_KEY` into `backend/.env`, then restart +
+   one minimal verification call. Until then routing uses
+   Gemini+Groq only, with no functional loss observed.
+
 - Groq free TPM (8k/min) still bounds analysis/quiz latency when Gemini
   or OpenRouter are momentarily saturated (analysis 93 s, DNA 134 s in
   the final run). Targets (analysis 10–30 s) need a quiet Groq minute or
