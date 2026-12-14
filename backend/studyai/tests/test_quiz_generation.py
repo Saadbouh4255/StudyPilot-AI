@@ -138,6 +138,34 @@ class WorkerRefillTests(TestCase):
             difficulty="mixed", coverage="entire_course", details="Gravity.",
             language="en", concepts=[])
 
+    def test_first_batch_uses_interactive_priority_resume_uses_background(self):
+        # Regression (quiz stuck in preparation): the first batch must
+        # not wait behind the scheduler reserve; resumed jobs (saved
+        # questions exist) keep background priority.
+        good = [_question("What keeps planets in orbit?")]
+        service = Mock()
+        service._max_completion_tokens = 65536
+        first_job = QuizGenerationJob.objects.create(
+            owner=self.user, course=self.course, requested_count=1,
+            difficulty="mixed", coverage="entire_course", details="Gravity.",
+            language="en", concepts=[])
+        with patch("studyai.course_processing.get_service", return_value=service) as mock_get, \
+                patch("studyai.course_processing.run_task", return_value={"questions": good}):
+            process_quiz_job(first_job)
+        first_job.refresh_from_db()
+        self.job = first_job
+        self.assertEqual(mock_get.call_args, (("quiz",), {"priority": 0}))
+        self.assertEqual(self.job.status, "ready")
+
+        resumed = QuizGenerationJob.objects.create(
+            owner=self.user, course=self.course, requested_count=2,
+            difficulty="mixed", coverage="entire_course", details="Gravity.",
+            language="en", concepts=[], questions=[_question("Saved?")], generated_count=1)
+        with patch("studyai.course_processing.get_service", return_value=service) as mock_get2, \
+                patch("studyai.course_processing.run_task", return_value={"questions": good}):
+            process_quiz_job(resumed)
+        self.assertEqual(mock_get2.call_args, (("quiz",), {"priority": None}))
+
     def test_invalid_batch_refills_instead_of_failing_job(self):
         good = [_question("What keeps planets in orbit?"), _question("Why does the Moon stay near Earth?")]
         service = Mock()

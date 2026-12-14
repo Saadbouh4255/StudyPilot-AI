@@ -234,6 +234,19 @@ correct OCR-derived summary displayed. Suites: backend **274/274**,
 frontend **60/60**, build pass (334 total). AGENTS.md gained a permanent
 rule: poll guards must include every non-terminal backend status.
 
+## Addendum — quiz first-response latency (same day)
+
+User report: Smart Quiz sat in background preparation showing
+"resumes in about 28 seconds" with no questions ready. The job did
+complete (~106 s), but the first batch was waiting behind the scheduler
+reserve (background priority) for a bucket refill. Fix: the first
+batch of a quiz job now runs at interactive priority
+(`get_service("quiz", priority=0)` when no questions are saved yet);
+resumed jobs keep background priority. Measured after the fix (real
+Smart Quiz, 15 questions): **first questions at 5.5 s, complete ready
+in 7.5 s**. Regression test:
+`test_first_batch_uses_interactive_priority_resume_uses_background`.
+
 ## 9. Verdict
 
 **Ready for hackathon judging, with the capacity caveats in §7.**

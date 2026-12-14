@@ -446,7 +446,13 @@ def process_quiz_job(job, *, service=None):
     """
     from .learning import shared_learning_context
 
-    client = service or get_service("quiz")
+    # First batch runs at interactive priority: the student is watching
+    # a spinner, so the scheduler reserve must not make the first
+    # questions wait for a near-full bucket refill (measured: ~28-90s
+    # dead waits before question 1 appeared). Later batches/resumes
+    # stay background priority and defer politely.
+    _first_batch = not (job.questions or [])
+    client = service or get_service("quiz", priority=0 if _first_batch else None)
     job.refresh_from_db()
     if job.status in ("ready", "cancelled"):
         return  # finalized (e.g. student started with available questions) or cancelled
