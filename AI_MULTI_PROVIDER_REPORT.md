@@ -94,14 +94,21 @@ before (verified by the full pre-existing test suite).
 **Current state of the configured keys (verified 2026-12-14):**
 - `OPENROUTER_API_KEY` (73 chars): **works** — served Exam Rescue live
   (12.5 s and 41.4 s runs) and participated in DNA/diagnosis chains.
-- `GEMINI_API_KEY` (53 chars): **rejected by Google** —
+- `GEMINI_API_KEY` (53 chars): **rejected for inference by Google** —
   `403 PERMISSION_DENIED: "The Gemini API free tier is not available for
-  this project. To use the Gemini API, please set up billing..."`.
-  Fix on the user's side: in Google AI Studio, use a project eligible for
-  the free tier (or enable billing per Google's message), then paste that
-  project's key into `backend/.env`. Until then the router parks Gemini
-  scopes in a 6 h cooldown after the first 403 and routes around it with
-  zero repeated doomed calls (verified in logs/DB).
+  this project..."` on every `generateContent` call (verified live on
+  `gemini-2.5-flash-lite`, `gemini-3.5-flash-lite`, `gemini-3.8-flash`),
+  while `GET /v1beta/models` returns 200 (Google docs confirm listing
+  only validates key existence, not tier eligibility). Per Google's
+  troubleshooting guide ("free tier unavailability"), eligibility is
+  evaluated **at the project level**: a new key in the same project does
+  not fix it, and the project shown as "Free Tier" in AI Studio is not
+  necessarily the project the key belongs to. No-billing fix: create a
+  new personal (non-Workspace) Google Cloud project, generate the key
+  **inside that project**, and paste it into `backend/.env`. Until then
+  the router parks Gemini scopes in a 1 h cooldown after the first 403
+  and routes around it with zero repeated doomed calls (verified in
+  logs/DB; cooldowns were cleared 2026-12-14 after diagnosis).
 
 ## 5. Measured live behaviour (see final audit for per-feature tables)
 

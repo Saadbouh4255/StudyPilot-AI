@@ -232,7 +232,7 @@ class GeminiService(BaseAIService):
             state = self._state(model)
             state["last_kind"] = "daily"
             get_scheduler().record_cooldown(
-                self._scheduler_scope(model), 21600, "daily")
+                self._scheduler_scope(model), 3600, "daily")
             raise GroqError("provider_restricted", "Gemini access is restricted. Contact the administrator.", 503)
         if status == 404:
             raise GroqError("unsupported_model", "The configured Gemini model is unavailable.", 503)
