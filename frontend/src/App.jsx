@@ -1716,11 +1716,13 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
       {dnaLoading && <div role="status"><p className="muted">{uiText(user?.language || 'en').dnaLoading}</p><SkeletonLines count={4} /></div>}
       {!dnaLoading && !dna?.concepts?.length && <div className="empty-small"><Brain size={27} /><p>{tr3('No Knowledge DNA yet. Generate it to see concepts and prerequisites. Mastery levels appear after you complete a quiz.', 'Aucun ADN des connaissances pour le moment. Générez-le pour voir les concepts et prérequis. Les niveaux de maîtrise apparaîtront après un quiz.', 'لا توجد خريطة معرفة بعد. أنشئها لترى المفاهيم والمتطلبات. ستظهر مستويات الإتقان بعد إكمال اختبار.')}</p></div>}
       {!!dna?.concepts?.length && dna.concepts.every((c) => !(c.mastery?.evidence_count)) && <p className="muted">{tr3('Mastery levels appear after you complete a quiz on this course.', 'Les niveaux de maîtrise apparaîtront après un quiz sur ce cours.', 'ستظهر مستويات الإتقان بعد إكمال اختبار في هذا المقرر.')}</p>}
-      {!!dna?.concepts?.length && <><svg className="dna-big-graph" viewBox="0 0 400 212" role="img" aria-label="Knowledge DNA concept graph">
+      {!!dna?.concepts?.length && <><div className="dna-graph-wrap"><svg className="dna-big-graph" viewBox="0 0 400 212" role="img" aria-label="Knowledge DNA concept graph">
         {dnaNodes.flatMap(({ c, x, y }) => (c.relations || []).map((r, ri) => { const t = dnaNodes.find((n) => n.c.title === r.to_title); return t ? <line key={`${c.title}-${ri}`} x1={x} y1={y} x2={t.x} y2={t.y} stroke="#7dd3fc" strokeWidth="2" opacity="0.7" /> : null }))}
         {dnaNodes.map(({ c, x, y }) => <circle key={c.id || c.title} cx={x} cy={y} r="23" fill={dnaColors[c.mastery?.category] || dnaColors.unassessed} stroke="#fff" strokeWidth="2.5" />)}
         <circle cx="200" cy="104" r="29" fill="#2563eb" stroke="#22d3ee" strokeWidth="2.5" />
       </svg>
+      {dnaNodes.map(({ c, x, y }) => <span key={`label-${c.id || c.title}`} className="dna-node-label" aria-hidden="true" style={{ '--dna-label': `"${c.title}"`, left: `${(x / 400) * 100}%`, top: `${(y / 212) * 100}%` }} />)}
+      </div>
       <div className="concept-list">{dna.concepts.map((concept) => <article key={concept.id} className="note-row">
         <span className="note-bullet"><Brain size={14} /></span>
         <div>

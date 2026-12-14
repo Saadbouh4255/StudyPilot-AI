@@ -2025,3 +2025,160 @@ html[lang="ar"] .eyebrow,html[lang="ar"] .sidebar-label,html[lang="ar"] .breadcr
 @media (prefers-reduced-motion: reduce){
   .typing-dots span,.chat-feed{animation:none !important;scroll-behavior:auto !important}
 }
+
+/* ===== Premium polish pass (UI-only, 2026-12-14) =====
+   Refinement layer over the existing design system: same identity
+   (navy/blue/cyan), tighter tokens, calmer shadows, stronger focus
+   and touch behaviour. No structural or functional changes. */
+:root{
+  --sp-navy:#050f29;
+  --sp-navy-2:#0b2148;
+  --sp-blue:#2f6bff;
+  --sp-blue-deep:#2f4bd8;
+  --sp-cyan:#22d3ee;
+  --sp-ink:#182842;
+  --sp-muted:#596b83;
+  --sp-line:#dfe7f3;
+  --sp-line-strong:#c3d2e8;
+  --sp-shadow-sm:0 1px 2px rgba(13,34,80,.05),0 4px 14px rgba(13,34,80,.05);
+  --sp-shadow-md:0 2px 6px rgba(13,34,80,.06),0 14px 34px rgba(13,34,80,.09);
+  --sp-ring:0 0 0 4px rgba(59,98,243,.16);
+}
+::selection{background:rgba(34,211,238,.35)}
+*{
+  scrollbar-width:thin;
+  scrollbar-color:#b9c8e2 transparent;
+}
+*::-webkit-scrollbar{width:10px;height:10px}
+*::-webkit-scrollbar-thumb{background:#b9c8e2;border-radius:99px;border:3px solid transparent;background-clip:content-box}
+*::-webkit-scrollbar-thumb:hover{background:#93a9cf;border:3px solid transparent;background-clip:content-box}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{
+  outline:2px solid #3b62f3;
+  outline-offset:2px;
+  box-shadow:var(--sp-ring);
+}
+h1,h2,h3{letter-spacing:-.025em}
+.eyebrow{letter-spacing:.14em}
+/* Sidebar + topbar */
+.sidebar{padding:26px 14px}
+.sidebar-brand{padding:2px 12px 34px}
+.sidebar-label{padding-inline:16px}
+.nav-item{min-height:46px;padding:11px 15px;font-size:.92rem;transition:background .15s,color .15s,transform .15s}
+.nav-item svg{flex:0 0 auto;opacity:.85}
+.nav-item.active{box-shadow:0 6px 18px rgba(30,140,255,.35)}
+.sidebar-promo{border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.topbar{height:72px;min-height:72px;box-shadow:0 1px 0 rgba(255,255,255,.04)}
+.topbar-search{transition:border-color .15s,background .15s}
+.topbar-search:focus-within{border-color:#3b82f6;background:#10295c}
+.topbar-lang select{transition:border-color .15s}
+.topbar-lang select:focus{border-color:#3b82f6}
+/* Buttons */
+.button{border-radius:12px;min-height:44px;padding:10px 20px;letter-spacing:.01em}
+.button.small{min-height:40px}
+.button.primary{background:linear-gradient(135deg,var(--sp-blue-deep),#3b62f3);box-shadow:0 6px 16px rgba(47,75,216,.28),inset 0 1px 0 rgba(255,255,255,.22)}
+.button.primary:hover:not(:disabled){background:linear-gradient(135deg,#2638b8,#2f54e0);box-shadow:0 8px 20px rgba(47,75,216,.34),inset 0 1px 0 rgba(255,255,255,.22)}
+.button.outline{border-color:var(--sp-line-strong);box-shadow:0 1px 2px rgba(13,34,80,.04)}
+.button.outline:hover:not(:disabled){border-color:#8fb0f5;background:#eef3ff}
+.button.cyan-primary{box-shadow:0 6px 16px rgba(34,211,238,.30),inset 0 1px 0 rgba(255,255,255,.35)}
+.icon-button{width:40px;height:40px;border-radius:11px;transition:background .15s,color .15s}
+.icon-button:hover{background:#eef2fa;color:#2f4bd8}
+/* Forms */
+input,textarea,select{border-color:var(--sp-line-strong);border-radius:12px;transition:border-color .15s,box-shadow .15s}
+input:focus,textarea:focus,select:focus{border-color:#3b62f3;box-shadow:var(--sp-ring);outline:none}
+label{letter-spacing:.01em}
+.field{gap:7px}
+/* Cards */
+.surface,.inner-card{border-color:var(--sp-line);border-radius:18px;box-shadow:var(--sp-shadow-sm)}
+.inner-card{box-shadow:var(--sp-shadow-sm)}
+.note-row,.concept-list article{border-radius:14px}
+.note-row:hover,.concept-list article:hover{background:#f8faff}
+.course-band{border-radius:24px;box-shadow:0 18px 44px rgba(10,47,163,.28),inset 0 1px 0 rgba(255,255,255,.18)}
+.course-chips span{backdrop-filter:blur(2px)}
+/* Tabs + segmented */
+.tabs{gap:6px;padding:5px;background:#e9eff9;border:1px solid var(--sp-line);border-radius:14px}
+.tabs button{border-radius:10px;padding:10px 16px;min-height:42px}
+.tabs button.active{background:#fff;color:#1d3fae;box-shadow:0 2px 8px rgba(13,34,80,.12)}
+.segmented{border-radius:999px;padding:4px;background:#e9eff9;border-color:var(--sp-line)}
+.segmented button{border-radius:999px;min-height:40px}
+.segmented button.selected{box-shadow:0 2px 8px rgba(13,34,80,.14)}
+/* Chat */
+.chat-feed{gap:14px}
+.user-bubble{background:linear-gradient(135deg,#1d3fae,#2f6bff);border-radius:18px;border-bottom-right-radius:6px;box-shadow:0 6px 16px rgba(29,63,174,.25)}
+.ai-bubble{background:#fff;border-color:var(--sp-line);border-radius:18px;border-bottom-left-radius:6px;box-shadow:var(--sp-shadow-sm)}
+.basis-badge{letter-spacing:.02em}
+.chat-form{background:#fff;border:1px solid var(--sp-line);border-radius:18px;box-shadow:var(--sp-shadow-sm);padding:8px}
+.chat-form input{border:0;box-shadow:none!important;min-height:44px}
+.chat-form input:focus{box-shadow:none!important}
+.rich-text table{display:block;overflow-x:auto;border-collapse:collapse;max-width:100%}
+.rich-text .code-block{border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.rich-text pre{overflow-x:auto}
+/* Quiz */
+.option{border-radius:14px;min-height:48px;transition:border-color .15s,background .15s,box-shadow .15s}
+.option:hover{border-color:#9db9f2}
+.option.chosen{box-shadow:0 0 0 3px rgba(47,123,255,.16)}
+.score-panel{border-radius:18px;box-shadow:var(--sp-shadow-md)}
+.rail-bar{height:8px}
+/* DNA graph labels (pseudo-element text keeps DOM text single-sourced) */
+.dna-graph-wrap{position:relative;max-width:560px;margin:6px auto 14px}
+.dna-graph-wrap .dna-big-graph{margin:0 auto}
+.dna-node-label{position:absolute;width:104px;transform:translate(-50%,0);text-align:center;pointer-events:none}
+.dna-node-label::after{
+  content:var(--dna-label);
+  display:block;
+  font-size:.66rem;
+  font-weight:700;
+  line-height:1.25;
+  color:#33507e;
+  margin-top:3px;
+  overflow:hidden;
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+}
+/* Detective status pills: dot + label */
+.mistake-status-unresolved::before,.mistake-status-in_progress::before,.mistake-status-corrected::before{
+  content:'';
+  display:inline-block;
+  width:8px;height:8px;border-radius:50%;
+  margin-inline-end:7px;
+  background:currentColor;
+  vertical-align:1px;
+}
+.mistake-summary>div{border-radius:15px;box-shadow:var(--sp-shadow-sm)}
+/* Code + prose readability */
+.rich-text{font-size:1rem}
+.rich-text h4{border-left-color:var(--sp-blue)}
+[dir="rtl"] .rich-text h4{border-left:0;border-right:3px solid var(--sp-blue);padding-left:0;padding-right:10px}
+.prose{line-height:1.75}
+/* Dashboard */
+.dash-action{transition:transform .18s,box-shadow .18s,border-color .18s}
+.dash-action:hover{transform:translateY(-2px);border-color:#2c4f92;box-shadow:0 14px 32px rgba(4,20,60,.35)}
+.welcome-banner{box-shadow:0 18px 44px rgba(10,47,163,.30),inset 0 1px 0 rgba(255,255,255,.16)}
+/* Mobile: intentional small-screen refinements */
+@media(max-width:690px){
+  body{line-height:1.6}
+  .button{min-height:46px}
+  .button.small{min-height:42px}
+  .icon-button{width:44px;height:44px}
+  .nav-item{min-height:50px;font-size:.95rem}
+  .tabs{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tabs button{flex:0 0 auto;white-space:nowrap}
+  .chat-form{position:sticky;bottom:0;border-radius:16px;margin-inline:-4px}
+  .chat-bubble{max-width:94%}
+  .dna-node-label{width:82px}
+  .dna-node-label::after{font-size:.6rem}
+  .option{min-height:52px}
+  .topbar{padding:0 14px}
+  .course-band{padding:22px 18px 16px;border-radius:20px}
+  .inner-card{padding:18px}
+  .surface{border-radius:16px}
+}
+@media(max-width:480px){
+  .main-content{padding:18px 12px}
+  .page-heading h1{font-size:1.65rem}
+  .dna-legend{grid-template-columns:1fr 1fr;gap:6px 10px}
+  .mistake-summary{gap:8px}
+  .mistake-summary>div{padding:10px 12px}
+  .chat-feed{max-height:none}
+}
