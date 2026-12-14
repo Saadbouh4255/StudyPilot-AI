@@ -585,6 +585,36 @@ describe('Phase C-G UI integration', () => {
     } finally { dateSpy.mockRestore() }
   })
 
+  it('Smart Quiz deadline anchors to job creation, not mount time', async () => {
+    // Regression: returning to the quiz tab restarted the 60s timer
+    // (startedAt = mount time), hiding the ready/finalize choice for
+    // another full minute. The deadline must derive from created_at.
+    const realNow = Date.now
+    const now = realNow()
+    const dateSpy = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      const createdAt = new Date(now - 70000).toISOString()
+      mockBackend({
+        '/quiz/generate/': async () => ({ job_id: 'job-s2', status: 'queued', generated_count: 5, requested_count: 30, smart: true, created_at: createdAt }),
+        '/quiz/generate/job-s2/status/': async () => ({
+          status: 'processing', generated_count: 5, requested_count: 30, next_attempt_in: 0, cancellable: true, smart: true, created_at: createdAt,
+        }),
+        '/quiz/generate/job-s2/finalize/': async () => ({
+          job_id: 'job-s2', status: 'ready', quiz_id: 'quiz-fin2', generated_count: 5, requested_count: 30, smart: true,
+          questions: [{ question: 'Anchored deadline question?', options: ['Gravity', 'Wind', 'Sound', 'Light'], correct_index: 0, explanation: 'Gravity.', source_quote: 'Gravity keeps planets in orbit.' }],
+        }),
+      })
+      render(<App />)
+      fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+      fireEvent.click(screen.getByRole('button', { name: /Physics Gravity keeps planets/i }))
+      fireEvent.click(screen.getByRole('tab', { name: 'Practice quiz' }))
+      fireEvent.click(screen.getByRole('button', { name: /Generate a new quiz/i }))
+      // Deadline already passed at mount: finalize fires without waiting.
+      expect(await screen.findByText('Anchored deadline question?', {}, { timeout: 8000 })).toBeInTheDocument()
+      expect(api.mock.calls.filter(([path]) => path === '/quiz/generate/job-s2/finalize/')).toHaveLength(1)
+    } finally { dateSpy.mockRestore() }
+  })
+
   it('Manual Quiz offers start-with-available or keep waiting after 60 seconds', async () => {
     const realNow = Date.now
     let now = realNow()
