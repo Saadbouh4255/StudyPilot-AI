@@ -495,9 +495,23 @@ function AuthScreen({ onAuth, notify, busy, notice = null }) {
   const [register, setRegister] = useState(false)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const submitInFlight = useRef(false)
   const submit = async (event) => {
     event.preventDefault()
-    await onAuth(register ? '/auth/register/' : '/auth/login/', { username, password })
+    // Single-flight: a second submit while the first is in flight posts
+    // duplicate credentials; after a successful register the login()
+    // call rotates the CSRF token, so the duplicate fails with a 403
+    // (observed in production logs, 2026-12-14).
+    if (submitInFlight.current) return
+    submitInFlight.current = true
+    setSubmitting(true)
+    try {
+      await onAuth(register ? '/auth/register/' : '/auth/login/', { username, password })
+    } finally {
+      submitInFlight.current = false
+      setSubmitting(false)
+    }
   }
   return <div className="auth-shell">
     <aside className="auth-visual" aria-hidden="true">
@@ -530,7 +544,7 @@ function AuthScreen({ onAuth, notify, busy, notice = null }) {
           <input id="auth-password" required type="password" autoComplete={register ? 'new-password' : 'current-password'}
             value={password} onChange={(e) => setPassword(e.target.value)}
             placeholder={register ? tr3('At least 8 characters', 'Au moins 8 caractères', '8 أحرف على الأقل') : tr3('Enter your password', 'Entrez votre mot de passe', 'أدخل كلمة المرور')} />
-          <button type="submit" className="button primary full big">{register ? tr3('Create account', 'Créer un compte', 'أنشئ حساباً') : tr3('Sign in', 'Se connecter', 'تسجيل الدخول')} <ArrowRight size={17} /></button>
+          <button type="submit" disabled={submitting || busy} className="button primary full big">{register ? tr3('Create account', 'Créer un compte', 'أنشئ حساباً') : tr3('Sign in', 'Se connecter', 'تسجيل الدخول')} <ArrowRight size={17} /></button>
         </form>
         <p className="auth-switch">{register ? tr3('Already have an account?', 'Vous avez déjà un compte ?', 'لديك حساب بالفعل؟') : tr3('New to StudyPilot?', 'Nouveau sur StudyPilot ?', 'جديد في StudyPilot؟')}{' '}
           <button type="button" className="text-button" onClick={() => setRegister(!register)}>

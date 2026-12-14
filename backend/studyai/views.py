@@ -1681,16 +1681,38 @@ def _ocr_page_text(pdf_path, page_no, langs, dpi=250):
             return ""
 
 
-def _extract_pdf_sections(reader, pdf_path, ocr_langs, on_progress=None, allow_rapidocr=False):
+def _ocr_worker_count(ocr_langs):
+    """OCR concurrency budget. Tesseract runs as separate subprocesses
+    (bounded by OCR_MAX_WORKERS, default 2). RapidOCR (the no-Tesseract
+    fallback) peaks at >425 MB RSS per engine instance, so it is ALWAYS
+    serialized to 1 — 4 concurrent in-process engines OOM-killed the
+    shared 512 MiB Render container (2026-12-14 incident)."""
+    if not ocr_langs:
+        return 1
+    try:
+        count = int(os.getenv("OCR_MAX_WORKERS", "2"))
+    except ValueError:
+        count = 2
+    return max(1, min(count, 4))
+
+
+def _extract_pdf_sections(reader, pdf_path, ocr_langs, on_progress=None, allow_rapidocr=False,
+                          completed=None, on_page=None):
     """Extract per-page text in order. Pages whose digital text layer is
-    missing/too thin are OCR'd (only those pages, in parallel); pages that
-    remain unreadable get an explicit marker instead of being silently
-    dropped. Returns (sections, unreadable_page_numbers, ocr_page_numbers).
-    ``on_progress(done, total)`` fires as each page finishes."""
+    missing/too thin are OCR'd (only those pages); pages that remain
+    unreadable get an explicit marker instead of being silently dropped.
+    Returns (sections, unreadable_page_numbers, ocr_page_numbers).
+    ``on_progress(done, total)`` fires as each page finishes.
+    ``completed`` ({page_index: text}) resumes a previous interrupted
+    extraction without redoing finished pages; ``on_page(index, text)``
+    fires as each page's final text is known so the caller can checkpoint
+    it (post-OCR or digital text, before unreadable-marker substitution).
+    """
     sections = []
     unreadable = []
     ocr_pages = []
     needs_ocr = []
+    completed = completed or {}
     # OCR runs when Tesseract langs exist. The RapidOCR fallback is opt-in
     # (worker only): the analyze() probe passes ocr_langs=None/default and
     # must stay a fast digital-only pass (see test_no_ocr_languages_*).
@@ -1698,6 +1720,13 @@ def _extract_pdf_sections(reader, pdf_path, ocr_langs, on_progress=None, allow_r
     total_pages = len(reader.pages)
     done_pages = 0
     for index, page in enumerate(reader.pages):
+        if index in completed:
+            section = completed[index]
+            sections.append(section)
+            done_pages += 1
+            if on_progress:
+                on_progress(done_pages, total_pages)
+            continue
         section = _clean_pdf_text(_extract_page_text(page))
         sections.append(section)
         if len(section.strip()) < OCR_MIN_PAGE_CHARS and use_ocr:
@@ -1706,13 +1735,15 @@ def _extract_pdf_sections(reader, pdf_path, ocr_langs, on_progress=None, allow_r
             done_pages += 1
             if on_progress:
                 on_progress(done_pages, total_pages)
+            if on_page:
+                on_page(index, section)
     if needs_ocr:
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
         def _ocr(index):
             return index, _clean_pdf_text(_ocr_page_text(pdf_path, index + 1, ocr_langs))
 
-        with ThreadPoolExecutor(max_workers=4) as executor:
+        with ThreadPoolExecutor(max_workers=_ocr_worker_count(ocr_langs)) as executor:
             futures = [executor.submit(_ocr, index) for index in needs_ocr]
             for future in as_completed(futures):
                 index, ocr_text = future.result()
@@ -1722,6 +1753,11 @@ def _extract_pdf_sections(reader, pdf_path, ocr_langs, on_progress=None, allow_r
                 if len(ocr_text.strip()) >= OCR_MIN_PAGE_CHARS:
                     sections[index] = ocr_text
                     ocr_pages.append(index + 1)
+                if on_page:
+                    # Checkpoint the final per-page text (OCR result when
+                    # usable, otherwise the thin digital text) so a restart
+                    # never re-OCRs this page.
+                    on_page(index, sections[index])
     for index, section in enumerate(sections):
         if index in ocr_pages:
             continue

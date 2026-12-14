@@ -375,6 +375,27 @@ describe('StudyPilot interface', () => {
     expect(alert.closest('main')).not.toBeNull()
   })
 
+  it('double-submitting registration posts once (no duplicate/CSRF-403 race)', async () => {
+    let resolveRegister
+    mockBackend({
+      '/auth/me/': async () => { throw new Error('Unauthorized') },
+      '/auth/register/': async () => new Promise((resolve) => { resolveRegister = resolve }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Create an account' }))
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'newlearner' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'some-valid-pass123' } })
+    const submitButton = screen.getByRole('button', { name: /Create account/i })
+    fireEvent.click(submitButton)
+    fireEvent.click(submitButton)
+    await waitFor(() => expect(
+      api.mock.calls.filter(([path]) => path === '/auth/register/'),
+    ).toHaveLength(1))
+    expect(submitButton).toBeDisabled()
+    resolveRegister(profile)
+    expect(await screen.findByRole('heading', { name: /Welcome back, learner/i })).toBeInTheDocument()
+  })
+
   it('ships the favicon and manifest icons every page references (no 404s)', () => {
     const root = process.cwd()
     const html = readFileSync(join(root, 'index.html'), 'utf8')

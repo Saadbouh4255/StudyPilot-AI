@@ -107,10 +107,32 @@ def _extract_course_text(course):
     from .source_storage import materialize, read_source_bytes
     from .views import _extract_pdf_sections, _ocr_languages
 
+    # Bounded extraction attempts: if the worker keeps dying mid-extraction
+    # (e.g. container OOM), resumes are counted and the course eventually
+    # fails with a clear, actionable error instead of looping forever and
+    # re-spending OCR/CPU on every restart. First attempt (no checkpoint,
+    # no progress) is not counted.
+    _prior_parts = list(getattr(course, "extraction_parts", None) or [])
+    _resuming = bool(_prior_parts) or (course.analysis_progress or 0) > 0
+    if _resuming:
+        course.analysis_retry_count = (course.analysis_retry_count or 0) + 1
+        if course.analysis_retry_count > 5:
+            course.analysis_state = "failed"
+            course.analysis_error = (
+                "This document's pages could not be read on the server after "
+                "several attempts. Try a text-based PDF, a clearer scan, or "
+                "split the document into smaller parts.")
+            course.analysis_error_code = "unreadable_document"
+            course.save(update_fields=[
+                "analysis_state", "analysis_error", "analysis_error_code",
+                "analysis_retry_count"])
+            return False
+
     course.analysis_state = "extracting"
     course.analysis_error = ""
     course.analysis_error_code = ""
-    course.save(update_fields=["analysis_state", "analysis_error", "analysis_error_code"])
+    course.save(update_fields=["analysis_state", "analysis_error", "analysis_error_code",
+                               "analysis_retry_count"])
     _cleanup = lambda: None
     try:
         # Remote (Supabase) sources are materialized to a temp file for
@@ -140,9 +162,23 @@ def _extract_course_text(course):
                 course.analysis_total = total
                 course.save(update_fields=["analysis_progress", "analysis_total"])
 
+            # Resume from the persisted per-page checkpoint when present:
+            # finished pages (including OCR'd ones) are never redone after
+            # a restart, so displayed progress is monotonic.
+            _completed = {i: t for i, t in enumerate(_prior_parts) if isinstance(t, str)}
+            _parts = list(_prior_parts)
+
+            def _on_page(index, page_text):
+                while len(_parts) <= index:
+                    _parts.append(None)
+                _parts[index] = page_text
+                course.extraction_parts = list(_parts)
+                course.save(update_fields=["extraction_parts"])
+
             sections, unreadable, _ocr = _extract_pdf_sections(
                 reader, local_path, _ocr_languages(course.language),
-                on_progress=_progress, allow_rapidocr=True)
+                on_progress=_progress, allow_rapidocr=True,
+                completed=_completed, on_page=_on_page)
             # Form-feed between pages preserves page numbers for citations.
             text = "\f".join(sections)
             readable = [s for s in sections if s.strip() and not s.strip().startswith("[Page ")]
@@ -166,20 +202,23 @@ def _extract_course_text(course):
             course.analysis_total = existing.analysis_total
             course.content = text
             course.content_hash = content_hash
+            course.extraction_parts = []
             course.save(update_fields=[
-                "analysis", "analysis_state", "analysis_progress", "analysis_total", "content", "content_hash"])
+                "analysis", "analysis_state", "analysis_progress", "analysis_total", "content", "content_hash",
+                "extraction_parts"])
             _remove_source_file(course)
             _cleanup()
             return False  # already analyzed elsewhere; nothing to do
         course.content = text
         course.content_hash = content_hash
         course.analysis_parts = []
+        course.extraction_parts = []
         course.analysis_progress = 0
         course.analysis_total = len(course_sections(text))
         course.analysis_state = "processing"
         course.save(update_fields=[
             "content", "content_hash", "analysis_parts", "analysis_progress",
-            "analysis_total", "analysis_state",
+            "analysis_total", "analysis_state", "extraction_parts",
         ])
         _remove_source_file(course)
         _cleanup()
@@ -240,7 +279,8 @@ def process_course(course, *, service=None):
             elif exc.code in TRANSIENT_ERRORS and course.analysis_retry_count < 3:
                 course.analysis_retry_count += 1
                 course.analysis_state = "queued"
-                course.analysis_retry_at = timezone.now() + timedelta(seconds=30 * course.analysis_retry_count)
+                course.analysis_retry_at = timezone.now() + timedelta(
+                    seconds=min(30 * (2 ** (course.analysis_retry_count - 1)), 600))
                 course.analysis_error = "Temporary Groq interruption; the saved sections will be resumed."
             elif exc.code in ("invalid_response", "invalid_json", "ungrounded_citation") \
                     and course.analysis_retry_count < 3:
@@ -250,7 +290,8 @@ def process_course(course, *, service=None):
                 # of failing the whole course on the first bad chunk.
                 course.analysis_retry_count += 1
                 course.analysis_state = "queued"
-                course.analysis_retry_at = timezone.now() + timedelta(seconds=30 * course.analysis_retry_count)
+                course.analysis_retry_at = timezone.now() + timedelta(
+                    seconds=min(30 * (2 ** (course.analysis_retry_count - 1)), 600))
                 course.analysis_error = "A section needed another attempt; analysis will resume from saved sections."
             else:
                 course.analysis_state = "failed"

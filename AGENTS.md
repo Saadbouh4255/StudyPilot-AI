@@ -161,3 +161,27 @@ changes. Read them before editing backend or frontend code.
 - The task is not complete until existing and newly implemented features
   have both been verified. Report only verified results and name every
   remaining limitation explicitly.
+
+## OCR memory invariants (2026-12-14 production OOM incident)
+
+- RapidOCR peaks at ~425-533 MB RSS per engine instance (measured);
+  4 concurrent in-process engines = 1.38 GB. On Render Free (512 MiB,
+  web+worker in one container) that OOM-killed the container in a loop:
+  extraction restarted from page 0 (85% -> 0%) with edge 502s, confirmed
+  by Render event `oomKilled: 512Mi`.
+- RapidOCR therefore ALWAYS runs serialized (1 worker) in an isolated
+  child process (`studyai/ocr_subprocess.py`, threads pinned to 1,
+  image downscaled to 1600px). A killed child fails only that page
+  (explicit unreadable marker); it must never take the container down.
+  Tesseract (preferred when present, subprocess per page) may run with
+  up to OCR_MAX_WORKERS (default 2) threads.
+- Production installs tesseract-ocr (fra/eng/ara) + poppler-utils via
+  apt in the Render build command so the light path is used there.
+- Extraction checkpoints per page into `Course.extraction_parts`
+  (migration 0021) via `on_page`; `_extract_pdf_sections(completed=...)`
+  resumes finished pages (incl. OCR results) after any restart.
+  Extraction resume attempts are bounded (analysis_retry_count, cap 5)
+  then fail with `unreadable_document` + actionable message.
+- The Render start command supervises `process_ai_jobs` in a restart
+  loop (5s throttle) and gunicorn uses --timeout 600. Never run
+  in-process parallel RapidOCR again.

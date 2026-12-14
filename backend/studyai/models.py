@@ -540,6 +540,10 @@ class Course(models.Model):
     # its text is extracted by the worker (content stays empty until then).
     source_pdf_path = models.CharField(max_length=255, blank=True, default="")
     source_file_hash = models.CharField(max_length=64, blank=True, db_index=True)
+    # Per-page extraction checkpoint (index-aligned list, null = pending).
+    # Persisted by the worker as each page finishes so a container restart
+    # resumes extraction instead of redoing OCR from page 0.
+    extraction_parts = models.JSONField(default=list)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

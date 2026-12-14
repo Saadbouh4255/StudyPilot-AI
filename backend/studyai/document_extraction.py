@@ -186,18 +186,42 @@ def _ocr_with_tesseract(image_path, langs=None):
 
 
 def _ocr_with_rapidocr(image_path):
+    """OCR via RapidOCR in an isolated child process (see ocr_subprocess).
+
+    In-process engines peak above Render Free's 512 MiB container limit
+    and previously OOM-killed the whole web+worker container, restarting
+    extraction from page 0 in a loop (2026-12-14 production incident).
+    `OCR_RAPIDOCR_INPROCESS=1` opts back into in-process execution.
+    """
+    if os.environ.get("OCR_RAPIDOCR_INPROCESS") == "1":
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+        except Exception:
+            return None
+        try:
+            result, _elapsed = RapidOCR()(image_path)
+        except Exception:
+            return None
+        if not result:
+            return ""
+        return "\n".join(str(item[1]) for item in result if len(item) >= 2)
     try:
-        from rapidocr_onnxruntime import RapidOCR
+        import sys as _sys
+        from pathlib import Path as _Path
+
+        backend_dir = str(_Path(__file__).resolve().parent.parent)
+        env = dict(os.environ)
+        env["PYTHONPATH"] = backend_dir + os.pathsep + env.get("PYTHONPATH", "")
+        for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+            env.setdefault(var, "1")
+        out = subprocess.run(
+            [_sys.executable, "-m", "studyai.ocr_subprocess", image_path],
+            capture_output=True, text=True, timeout=300, env=env)
     except Exception:
         return None
-    try:
-        result, _elapsed = RapidOCR()(image_path)
-    except Exception:
+    if out.returncode != 0:
         return None
-    if not result:
-        return ""
-    # RapidOCR returns lines in reading order with confidences; keep order.
-    return "\n".join(str(item[1]) for item in result if len(item) >= 2)
+    return out.stdout
 
 
 def ocr_image_file(image_path, langs=None):

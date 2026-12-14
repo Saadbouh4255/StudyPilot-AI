@@ -5,8 +5,13 @@ services:
     plan: free
     rootDir: backend
     branch: ui/ux-premium-polish
-    buildCommand: pip install -r requirements.txt && python manage.py migrate --noinput && python manage.py collectstatic --noinput
-    startCommand: bash -c 'python manage.py process_ai_jobs & exec gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 300'
+    # Tesseract + poppler give the worker a light subprocess OCR path
+    # (RapidOCR needs >425 MB RSS/page and OOM-kills the 512 MiB free
+    # container). apt failure must never fail the build.
+    buildCommand: apt-get update -qq && apt-get install -y -qq poppler-utils tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng tesseract-ocr-ara || true; pip install -r requirements.txt && python manage.py migrate --noinput && python manage.py collectstatic --noinput
+    # Supervisor loop restarts the worker process if it ever exits
+    # (throttled 5s), instead of silently losing background processing.
+    startCommand: bash -c 'while true; do python manage.py process_ai_jobs; echo "worker exited, restarting in 5s"; sleep 5; done & exec gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 600 --graceful-timeout 30'
     healthCheckPath: /api/status/
     autoDeploy: true
     envVars:
