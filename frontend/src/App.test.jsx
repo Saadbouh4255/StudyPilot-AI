@@ -230,6 +230,24 @@ describe('StudyPilot interface', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('shows the dedicated analysis loading interface immediately on Analyse', async () => {
+    let resolveAnalyze
+    mockBackend({
+      '/courses/analyze/': async () => new Promise((resolve) => { resolveAnalyze = resolve }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add course' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Paste text' }))
+    fireEvent.change(screen.getByLabelText('Course content'), { target: { value: 'A course about gravity.' } })
+    fireEvent.click(screen.getByRole('button', { name: /Analyze course/i }))
+    // Loading interface appears immediately, before any response.
+    expect(await screen.findByText(/Reading your course/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Analysing/ })).toBeDisabled()
+    resolveAnalyze({ course_id: course.id, status: 'ready' })
+    await waitFor(() => expect(screen.queryByText(/Gravity keeps planets in orbit/)).toBeInTheDocument(), { timeout: 8000 })
+  })
+
   it('shows friendly copy instead of raw technical validation messages', async () => {
     mockBackend({
       '/tutor/': async () => { throw new Error('details are required for this task') },

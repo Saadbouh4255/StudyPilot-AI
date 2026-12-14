@@ -876,6 +876,11 @@ function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
             <small id="course-text-limit" className={text.length > 1000000 ? 'text-warning' : 'muted'}>
               {text.length.toLocaleString()} {tr3('characters. Long courses are prepared in full — nothing is cut off.', 'caractères. Les longs cours sont préparés en entier — rien n’est tronqué.', 'حرفاً. يتم تجهيز المقررات الطويلة كاملة — لا يُحذف شيء.')}
             </small></>}
+        {submitting && <div className="upload-loading" role="status" aria-live="polite">
+          <AiDots />
+          <div><strong>{uiText(lang).analysisReading}</strong><p>{uiText(lang).analysisWaiting}</p></div>
+          <div className="upload-loading-bar" aria-hidden="true"><span /></div>
+        </div>}
         <button className="button primary" disabled={submitting || (mode === 'text' && text.length > 1000000) || (mode === 'pdf' && !!uploadError)} type="submit">
           {submitting ? <><AiDots /> {tr3('Analysing…', 'Analyse en cours…', 'جارٍ التحليل…')}</> : <>{tr3('Analyze course', 'Analyser le cours', 'حلّل المقرر')} <Sparkles size={17} /></>}</button>
       </form>
