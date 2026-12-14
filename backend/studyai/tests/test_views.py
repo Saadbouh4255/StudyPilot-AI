@@ -45,6 +45,21 @@ class ApiTests(TestCase):
         self.assertEqual(Course.objects.count(), 0)
         self.assertEqual(self.post_json("/api/quiz/generate/", {"course_text": "Fake"}).status_code, 400)
 
+    @patch("studyai.views.get_service")
+    def test_status_live_when_any_router_candidate_is_configured(self, service):
+        # Regression: AIRouter has no demo_mode; status() used to mark
+        # every feature unconfigured (demonstration mode) whenever the
+        # Groq feature key was missing, even with Gemini/OpenRouter set.
+        from types import SimpleNamespace
+
+        service.return_value = SimpleNamespace(candidates=[
+            SimpleNamespace(demo_mode=True),          # Groq candidate: no key
+            SimpleNamespace(key="gemini-key"),        # Gemini candidate: configured
+        ])
+        body = self.client.get("/api/status/").json()
+        self.assertEqual(body["mode"], "live")
+        self.assertTrue(all(body["features"].values()))
+
     def test_models_list_endpoint_for_external_checkers(self):
         # External OpenAI-compatible checkers probe /v1/models on this port;
         # it must answer 200 with the configured model(s), without a provider call.

@@ -111,26 +111,44 @@ def status(request):
 
     from .groq import FEATURE_ENV_VARS
 
+    def _feature_configured(feature):
+        # A feature is configured when ANY routed provider candidate has
+        # credentials (Groq feature key, Gemini key, or OpenRouter key).
+        # AIRouter has no demo_mode of its own — check its candidates.
+        svc = get_service(feature)
+        candidates = getattr(svc, "candidates", None)
+        if isinstance(candidates, (list, tuple)) and candidates:
+            for candidate in candidates:
+                if hasattr(candidate, "demo_mode"):
+                    if not candidate.demo_mode:
+                        return True
+                elif getattr(candidate, "key", ""):
+                    return True
+            return False
+        return not svc.demo_mode
+
     features = {}
     for feature in FEATURE_ENV_VARS:
         try:
-            features[feature] = not get_service(feature).demo_mode
+            features[feature] = _feature_configured(feature)
         except Exception:
             features[feature] = False
-    model_configured = bool(str(getattr(dj_settings, "GROQ_MODEL", "") or "").strip())
+    model_configured = any(
+        str(getattr(dj_settings, name, "") or "").strip()
+        for name in ("GROQ_MODEL", "GEMINI_MODELS", "OPENROUTER_MODELS"))
     configured_count = sum(1 for v in features.values() if v)
     if configured_count == 0:
         mode = "demonstration"
-        message = "Demonstration mode: Groq credentials are missing; AI features are unavailable."
+        message = "Demonstration mode: AI credentials are missing; AI features are unavailable."
     elif not model_configured:
         mode = "configuration_error"
-        message = "AI is unavailable: configure a Groq model on the server."
+        message = "AI is unavailable: configure a model on the server."
     elif configured_count < len(features):
         mode = "partial"
         message = "Some AI features are configured; unconfigured features return a clear server error."
     else:
         mode = "live"
-        message = "Groq is configured; AI requests will be checked with Groq."
+        message = "AI providers are configured; requests will be routed across them."
     return JsonResponse({
         "mode": mode,
         "message": message,

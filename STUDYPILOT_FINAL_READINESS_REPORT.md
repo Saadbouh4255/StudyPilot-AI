@@ -1,0 +1,164 @@
+# StudyPilot AI — Final Production Readiness Audit
+
+Date: 2026-12-14. Context: hackathon judging (small judge pool, free tiers).
+Evidence types are labelled per claim: **[Chrome]** real browser,
+**[API]** real HTTP against the running server, **[auto]** automated suites,
+**[mock]** mocked-transport tests.
+
+## 1. Provider verification (all three operational)
+
+- **Groq**: 14/14 per-feature keys present; served most workflow steps.
+  Free ceilings observed in headers: 8,000 tok/min, 100 req/min per model;
+  daily caps hit 2026-12-13 (resets ≈21:27–21:58 UTC). **[API]**
+- **Gemini**: previous key's project was free-tier-ineligible
+  (`403 PERMISSION_DENIED` on every generation, `models.list` misleadingly
+  200 — Google docs confirm listing only validates key existence).
+  The user created a personal-account project/key; verified live:
+  direct adapter call `{'status': 'ok'}` and routed call OK. **[API]**
+  Cooldowns cleared before testing (2 DB scopes); park after a future
+  403 is 1 h.
+- **OpenRouter**: key restored by the user after an accidental `.env`
+  paste corrupted it (detected during this audit; file cleaned, backup in
+  `/tmp/opencode/env-backup-pre-cleanup`). Key valid
+  (`is_free_tier: true`, usage 0 via `/auth/key`). Free models
+  (`z-ai/glm-5.3:free`, `google/gemma-4-31b-it:free`) returned upstream
+  429s at audit time while serving earlier the same day (Exam Rescue
+  12.5 s/41.4 s live) — treated as opportunistic capacity; router falls
+  back automatically. **[API]**
+- Model selection: per-feature provider order (see
+  AI_MULTI_PROVIDER_REPORT.md), health-adaptive at runtime (cooldown
+  demotion, exhausted-model skip, soonest-retry error selection).
+
+## 2. Real sequential Chrome testing **[Chrome]**
+
+Isolated browser context, dedicated test account (deleted afterwards;
+user's own account untouched):
+- Login, 4-step onboarding completed in UI (goal, subjects, language/time).
+- Dashboard correct; course created via API appeared with real progress
+  (XP, accuracy, achievements updated after API workflow).
+- Course Overview: 3 section summaries + 12 concepts, verbatim source
+  quotes under each — accurate against the uploaded text.
+- Knowledge DNA tab and Mistake Detective tab open correctly.
+- Language switch EN→FR→EN re-renders UI (nav, tabs, detective copy).
+- AI Tutor tab: prior exchanges render with citations ([S2]/[S8],
+  "Course-based" badge); a new UI question showed the user bubble
+  immediately, "Your tutor is thinking…" status, send disabled while
+  streaming, then a correct cited answer (Rubisco → S2).
+- Console: **zero errors/warnings**; network: only 200/304 in the session.
+- Fixed during audit: `/api/status/` reported `demonstration` (preview
+  banner falsely claiming AI unavailable) because it didn't understand
+  the multi-provider router. Now reports `live` when any candidate per
+  feature is configured; regression test added. Banner verified gone
+  after reload.
+
+## 3. Sequential API workflow **[API]** (fresh account, science course 12.5k chars)
+
+All steps consecutively, no resets/restarts between features; UI-style
+single retry on temporary 429 used by the script (1 retry total):
+
+| Step | Time | HTTP | Notes |
+|---|---|---|---|
+| Register / Upload | 0.4 s | 201/202 | background analysis |
+| Course Analysis (3 chunks) | 93.4 s | 200 | Gemini→OpenRouter(429)→Groq; TPM-bound |
+| Smart Quiz (10 Q) | 75.9 s | 200 | ready; explanations present |
+| Quiz Submit (2/10) | 0.1 s | 200 | first-option answers |
+| Manual Quiz (5 Q) | 20.2 s | 200 | sync path |
+| AI Tutor | 62.8 s | 200 | non-stream API; UI stream is progressive (§2) |
+| Tutor greeting (FR) | 0.1 s | 200 | no provider call (social shortcut) |
+| Knowledge DNA | 134.1 s | 200 | slowest step; multi-provider fallthrough |
+| Follow-ups / Weaknesses / Recommendations / Study Plan | 1.6–9.4 s | 200 | |
+| Mistake Detective GET | 0.1 s | 200 | 8 wrong items, statuses intact |
+| Mistake Diagnosis | 79.3 s | 200 | OpenRouter primary → fallbacks |
+| Corrective Generate | 22.8 s (1 retry) | 200 | linked to original mistake |
+| Corrective Submit | 0.1 s | 200 | status → in_progress (correct: <75%) |
+| Detective after corrective | 0.1 s | 200 | default still original attempt; other 7 mistakes unresolved |
+| Teach Back | 1.6 s | 200 | complete evaluation + follow-up |
+| Exam Rescue | 10.9 s | 200 | |
+| Offline Study Pack | 8.6 s | 200 | |
+
+Earlier same-day runs (baselines): Groq-only analysis 93–168 s, smart quiz
+76–286 s, tutor one 37.7 s failure (script without retry), DNA/diagnosis
+429s at 5–10 s waits. Concurrent mini-test: 3 parallel tutor calls all
+200 (1.4/13.5/2.3 s). **[API]**
+
+Quality spot-checks on actual outputs: analysis summaries/concepts match
+source verbatim quotes; quiz explanations present and correct on sampled
+items; tutor answers cite [S2]/[S8] accurately; teach-back feedback
+complete; corrective tracking exact. Near-duplicate concepts can appear
+when a course itself repeats sections (dedupe is by exact title).
+
+## 4. Document formats & OCR
+
+- All extractors (PDF/DOCX/PPTX/XLSX/ODT/ODS/ODP/TXT/MD/CSV/TSV/images,
+  legacy DOC/PPT/XLS) covered by automated suite **[auto]**
+  (`test_documents.py`, `test_ocr.py` green in full run).
+- Live-verified in earlier sessions: digital PDF, scanned PDF via OCR
+  (Tesseract/RapidOCR fallback), mixed thin-page PDF (`c2 - NoSQL.pdf`
+  classification regression), DOCX/PPTX/XLSX tutor attachments.
+- This audit re-used the TXT path live; no new format-specific live calls
+  were burned. Google Drive import: tested path is the not-configured
+  localized hint (no service account configured) **[auto]**.
+
+## 5. Bugs found & fixed this audit
+
+1. `/api/status/` false "demonstration" with router services → fixed +
+   regression test (`test_status_live_when_any_router_candidate_is_configured`).
+2. `.env` corruption from an accidental paste (prose overwrote the
+   OpenRouter line): detected via key-length/format checks, file cleaned
+   to legitimate assignments only (backup kept), user re-pasted key,
+   verified format `sk-or-v1-…` (73 chars) and free-tier status.
+3. (Carried from prior work, re-verified here): chain skip of cooled
+   models, soonest-retry error selection, per-candidate completion
+   budgets, smart-quiz 20-question cap, per-feature token-estimate caps,
+   threshold cap at 70% of bucket, daily-limit no-poll frontend policy.
+
+## 6. Test results
+
+- Backend: **270/270 passed** (269 prior + 1 new status regression).
+- Frontend: **59/59 passed**. Production build: **pass**.
+- Total preserved/grown: **329 passing** (was 328).
+- Chrome: §2. API sequential: §3. Everything else labelled **[auto]/[mock]**.
+
+## 7. Remaining limitations (honest)
+
+- Groq free TPM (8k/min) still bounds analysis/quiz latency when Gemini
+  or OpenRouter are momentarily saturated (analysis 93 s, DNA 134 s in
+  the final run). Targets (analysis 10–30 s) need a quiet Groq minute or
+  healthy Gemini/OpenRouter capacity at that moment.
+- OpenRouter `:free` upstreams return bare 429s under load; capacity is
+  opportunistic, never guaranteed.
+- Gemini free-tier eligibility is project-level (Google-side); verified
+  working with the new personal project key.
+- The original incident-day HTTP 400 remains unattributable (terminal
+  stdout lost); servers now log to files.
+- Document-format/OCR live coverage rests on prior sessions + automated
+  suites (§4), not re-burned quota in this audit.
+
+## 8. Personal testing checklist (~15 min)
+
+1. Restart check: app at http://127.0.0.1:5173 should show **no** preview
+   banner (mode live). If it does, hard-refresh once.
+2. Sign in with your account; open any course → Overview.
+3. Upload a small PDF/TXT → watch analysis progress complete.
+4. Practice quiz tab → Smart quiz → wait for questions (60 s rule intact)
+   → answer & submit → check explanations/citations.
+5. AI Tutor tab → ask one question (bubble appears instantly, streamed).
+6. Teach Back mode → explain a concept → feedback + follow-up + no
+   "(provisoire)".
+7. Knowledge DNA tab → Generate if empty.
+8. Sidebar Mistake Detective → open a mistake → Corrective practice →
+   submit → Back to original quiz shows updated status; original
+   mistakes still listed.
+9. Sidebar Exam Rescue → generate a plan (120 min → tasks fill the time).
+10. Language switcher FR/AR spot-check; refresh page mid-quiz (progress
+    survives).
+
+## 9. Verdict
+
+**Ready for hackathon judging, with the capacity caveats in §7.**
+Evidence: one complete sequential real workflow (all features HTTP 200,
+quality spot-checked), Chrome session with zero console errors,
+329 passing automated tests, production build green. No unresolved
+application defects found in this audit beyond external free-tier
+capacity variance, which the routing/fallback layer now absorbs
+automatically instead of surfacing as failures.
