@@ -24,6 +24,11 @@ changes. Read them before editing backend or frontend code.
   duplicate assignments. The router ignores malformed provider keys
   (`providers._key_looks_valid`) with a server-log warning — if a provider
   suddenly disappears from routing, check `.env` integrity first.
+- Async status polling must include EVERY non-terminal backend status
+  (for course analysis: `queued`, `extracting`, `processing`). Omitting
+  `extracting` froze the UI at the extraction percentage forever while
+  the backend completed (2026-12-14 live repro on two accounts). When a
+  new backend job state is added, audit every frontend poll guard.
 - Provider fail-fast: only the LAST model in a chain may sleep-retry a
   429 in-request (`sleep_on_429`); earlier models fail fast to the next
   model/provider. A 6h-class cooldown must never surface as the user

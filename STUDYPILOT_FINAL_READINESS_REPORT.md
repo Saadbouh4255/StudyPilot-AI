@@ -204,6 +204,36 @@ zero console errors throughout. Test accounts deleted afterwards.
 Suites after all fixes: backend **273/273**, frontend **59/59**, build
 pass (332 total; +3 regression tests this pass).
 
+## Addendum — analysis progress synchronization fix (same day)
+
+User-reported: frontend progress frozen at 21–31% after PDF upload while
+backend analysis completed; only Ctrl+Shift+R revealed the result.
+Reproduced live in Chrome with two accounts (library card stuck at
+"Preparing · 50%" while backend was ready; course page frozen at the
+extraction percentage).
+
+**Root cause**: the App-level polling effect only ran for statuses
+`queued|processing`. PDF courses transition `extracting → processing`,
+and the status change to `extracting` killed the poll timer permanently
+(unchanged status string afterwards never re-triggered the effect), so
+the UI never learned about `ready` until a full reload refetched
+courses. Service worker was ruled out (dev actively unregisters it).
+
+**Fix**: include `extracting` in the pollable statuses
+(`App.jsx` analysis poll effect) — the only code change; no API,
+backend, or design changes.
+
+**Regression test**: `analysis progress keeps polling through
+extracting to ready without a refresh` (mocked status sequence
+extracting→processing→ready; fails without the fix, passes with it).
+
+**Live verification after fix**: 60-page scanned PDF uploaded via API;
+Chrome course page opened during extraction, then tracked
+53% (library) → 25% → 50% → ready overview **without any page reload**,
+correct OCR-derived summary displayed. Suites: backend **274/274**,
+frontend **60/60**, build pass (334 total). AGENTS.md gained a permanent
+rule: poll guards must include every non-terminal backend status.
+
 ## 9. Verdict
 
 **Ready for hackathon judging, with the capacity caveats in §7.**

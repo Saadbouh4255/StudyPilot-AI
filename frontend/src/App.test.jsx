@@ -281,6 +281,38 @@ describe('StudyPilot interface', () => {
     expect(screen.queryByText(/You earned 20 XP/i)).not.toBeInTheDocument()
   })
 
+  it('analysis progress keeps polling through extracting to ready without a refresh', async () => {
+    // Regression: the poll effect only ran for queued/processing, so a
+    // PDF course passing through 'extracting' froze the UI at the
+    // extraction percentage forever (backend ready, frontend stuck).
+    const pending = { ...course, id: 'long-1', title: 'Long document', status: 'extracting',
+      progress: 13, total: 48, analysis: {}, quizzes: [] }
+    const readyCourse = { ...pending, status: 'ready', progress: 4, total: 4, analysis: course.analysis }
+    const sequence = [
+      { status: 'extracting', progress: 26, total: 48, message: '' },
+      { status: 'processing', progress: 1, total: 4, message: '' },
+      { status: 'ready', progress: 4, total: 4, message: '' },
+    ]
+    let calls = 0
+    let ready = false
+    mockBackend({
+      '/courses/': async () => ({ courses: [ready ? readyCourse : pending] }),
+      '/courses/long-1/status/': async () => {
+        const step = sequence[Math.min(calls, sequence.length - 1)]
+        calls += 1
+        if (step.status === 'ready') ready = true
+        return { course_id: pending.id, ...step }
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: /Long document/i }))
+    expect(await screen.findByText(/27%/)).toBeInTheDocument()
+    // No manual reload: polling must carry extracting -> processing -> ready.
+    expect((await screen.findAllByText(/Gravity keeps planets in orbit/, {}, { timeout: 15000 })).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('progressbar', { name: 'Course analysis progress' })).not.toBeInTheDocument()
+  }, 20000)
+
   it('resumes a failed long analysis from saved progress', async () => {
     const pending = { ...course, id: 'long-1', title: 'Long document', status: 'failed',
       progress: 2, total: 4, message: 'Temporary analysis error.', analysis: {}, quizzes: [] }

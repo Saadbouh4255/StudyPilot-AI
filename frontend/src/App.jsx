@@ -2564,7 +2564,10 @@ export default function App() {
     return () => window.removeEventListener('online', syncOfflineAttempts)
   }, [user])
   useEffect(() => {
-    if (!selectedCourse || !['queued', 'processing'].includes(currentStatus)) return
+    // 'extracting' MUST be polled too: PDF courses pass through extraction
+    // between queued and processing, and omitting it froze the UI at the
+    // extraction percentage forever (backend ready, frontend stuck).
+    if (!selectedCourse || !['queued', 'processing', 'extracting'].includes(currentStatus)) return
     let active = true
     let timer
     const poll = async () => {
