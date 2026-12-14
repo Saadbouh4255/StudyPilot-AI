@@ -81,7 +81,8 @@ class BatchSizingTests(TestCase):
         self.assertEqual(dynamic_quiz_batch_size(30, 4096, 20000), 9)
 
     def test_estimate_matches_scheduler_gate(self):
-        expected = int((10000 + 3900 + 2600) / 2.5) + 2000
+        # Mirror of GroqService._estimated_tokens' quiz output cap (1600).
+        expected = int((10000 + 3900 + 2600) / 2.5) + 1600
         self.assertEqual(_quiz_est_tokens(10000, 10, 3900), expected)
 
     def test_adaptive_batch_fits_reserve_protected_budget(self):

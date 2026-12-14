@@ -174,7 +174,7 @@ def _smart_fallback_count(course):
         len(_known_topic_titles(course))
         + len(analysis.get("revision_notes") or [])
     )
-    return max(5, min(MAX_QUESTIONS, units)) if units else 10
+    return max(5, min(20, units)) if units else 10
 
 
 def _smart_plan(course, course_text, language):

@@ -284,6 +284,37 @@ class QuotaScheduler:
                 if "reset_requests_at" in values:
                     state["reset_requests_at"] = now + (values["reset_requests_at"] - timezone.now()).total_seconds()
 
+    def record_usage(self, model, prompt_tokens=0, completion_tokens=0):
+        """Record ACTUAL provider usage (for providers without quota
+        headers, e.g. Gemini): decrement tracked remaining by the real
+        token count so later gating sees true consumption. Unknown
+        remaining stays unknown (no-op beyond the timestamp)."""
+        scope = _scope(model)
+        actual = int(prompt_tokens or 0) + int(completion_tokens or 0)
+        if actual <= 0:
+            return
+        try:
+            from studyai.models import AiQuotaState
+
+            def _apply():
+                AiQuotaState.objects.filter(
+                    scope=scope, remaining_tokens__isnull=False,
+                ).update(
+                    remaining_tokens=Case(
+                        When(remaining_tokens__gte=actual,
+                             then=F("remaining_tokens") - actual),
+                        default=Value(0), output_field=IntegerField(),
+                    ),
+                    updated_at=timezone.now(),
+                )
+
+            self._db(_apply)
+        except _DBUnavailable:
+            with self._lock:
+                state = self._mem.get(scope) or {}
+                if state.get("remaining_tokens") is not None:
+                    state["remaining_tokens"] = max(0, state["remaining_tokens"] - actual)
+
     def snapshot(self, model=None):
         scope = _scope(model)
         try:
@@ -293,6 +324,8 @@ class QuotaScheduler:
                 "remaining_requests": row.remaining_requests,
                 "limit_tokens": row.limit_tokens,
                 "limit_requests": row.limit_requests,
+                "reset_tokens_at": row.reset_tokens_at,
+                "provider_retry_at": row.provider_retry_at,
                 "scope": scope,
             }
         except _DBUnavailable:
@@ -303,6 +336,8 @@ class QuotaScheduler:
                     "remaining_requests": state.get("remaining_requests"),
                     "limit_tokens": state.get("limit_tokens"),
                     "limit_requests": state.get("limit_requests"),
+                    "reset_tokens_at": state.get("reset_tokens_at"),
+                    "provider_retry_at": None,
                     "scope": scope,
                 }
 
@@ -358,7 +393,10 @@ class QuotaScheduler:
                            and now - state["_wait_since"][feature] > max_wait)
                 threshold = reserve + int(est_tokens or 0)
                 if state.get("limit_tokens") is not None:
-                    threshold = min(threshold, int(state["limit_tokens"]))
+                    # Cap at 70% of the bucket (never below est): reserve+est
+                    # on a small free-tier bucket (8000) otherwise defers
+                    # every background batch until a near-full refill.
+                    threshold = min(threshold, max(int(est_tokens or 0), int(int(state["limit_tokens"]) * 0.7)))
                 if starved or state["remaining_tokens"] >= threshold:
                     state["remaining_tokens"] -= int(est_tokens or 0)
                     if state["remaining_requests"] is not None:
@@ -411,9 +449,14 @@ class QuotaScheduler:
                 # (a full bucket still defers until the 600s starvation
                 # guard — the DNA/quiz stall). Cap the threshold at the
                 # bucket limit so a full bucket proceeds immediately.
+                # Further cap at 70% of the bucket (never below est): on
+                # free-tier 8000-token buckets, reserve(2500)+est(~3600)
+                # = 76% of the bucket made every sequential background
+                # chunk/batch wait for a near-full refill even when the
+                # remaining budget was ample for the actual call.
                 threshold = reserve + est
                 if row.limit_tokens is not None:
-                    threshold = min(threshold, int(row.limit_tokens))
+                    threshold = min(threshold, max(est, int(int(row.limit_tokens) * 0.7)))
                 if self._spend_db(scope, est, threshold=threshold):
                     self._clear_deferred(scope)
                     return

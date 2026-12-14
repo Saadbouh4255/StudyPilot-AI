@@ -57,6 +57,54 @@ class SchedulerTests(TestCase):
             self.scheduler.before_request("knowledge_dna", est_tokens=5600)
             self.assertEqual(self.scheduler.snapshot()["remaining_tokens"], 2400)
 
+    def test_background_threshold_capped_at_seventy_percent_of_bucket(self):
+        # Regression (analysis/quiz latency): reserve(2500)+est(3600)=6100
+        # on an 8000 bucket deferred sequential background chunks until a
+        # near-full refill even with 5800 tokens remaining — enough for
+        # the actual call. The threshold caps at 70% of the bucket.
+        with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0):
+            self.scheduler.record_headers({
+                "x-ratelimit-limit-tokens": "8000",
+                "x-ratelimit-remaining-tokens": "5800",
+                "x-ratelimit-reset-tokens": "45s",
+            })
+            self.scheduler.before_request("quiz", est_tokens=3600)
+            self.assertEqual(self.scheduler.snapshot()["remaining_tokens"], 2200)
+
+    def test_completion_skips_exhausted_primary_without_calling_it(self):
+        # Regression (tutor 37s stall): a cooled/drained primary model was
+        # slept through (up to 90s) before falling through. Tracked state
+        # already knows it cannot serve the request, so the chain must
+        # skip it instantly and use the fallback.
+        self.scheduler.record_headers({
+            "x-ratelimit-limit-tokens": "8000",
+            "x-ratelimit-remaining-tokens": "10",
+            "x-ratelimit-reset-tokens": "45s",
+        }, model="qwen/qwen3.8-27b")
+        service = GroqService(key="k", model="qwen/qwen3.8-27b", feature="tutor")
+        with patch.object(service, "_ordered_chain",
+                          return_value=["qwen/qwen3.8-27b", "openai/gpt-oss-20b"]), \
+                patch.object(service, "_completion_with_model", return_value="ok") as mock_call:
+            result = service._completion(
+                [{"role": "user", "content": "x" * 400}], json_mode=False)
+        self.assertEqual(result, "ok")
+        mock_call.assert_called_once()
+        self.assertEqual(mock_call.call_args.args[0], "openai/gpt-oss-20b")
+
+    def test_completion_still_attempts_last_model_when_unavailable(self):
+        self.scheduler.record_headers({
+            "x-ratelimit-limit-tokens": "8000",
+            "x-ratelimit-remaining-tokens": "10",
+            "x-ratelimit-reset-tokens": "45s",
+        }, model="qwen/qwen3.8-27b")
+        service = GroqService(key="k", model="qwen/qwen3.8-27b", feature="tutor")
+        with patch.object(service, "_ordered_chain", return_value=["qwen/qwen3.8-27b"]), \
+                patch.object(service, "_completion_with_model", return_value="ok") as mock_call:
+            result = service._completion(
+                [{"role": "user", "content": "x" * 400}], json_mode=False)
+        self.assertEqual(result, "ok")
+        mock_call.assert_called_once()
+
     def test_background_proceeds_after_reset_refills(self):
         with override_settings(AI_INTERACTIVE_TOKEN_RESERVE=2500, AI_SCHEDULER_WAIT_SECONDS=0):
             self.scheduler.record_headers({

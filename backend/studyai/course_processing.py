@@ -277,7 +277,8 @@ def _quiz_est_tokens(context_chars, ask, details_chars=0):
     600 s starvation guard.
     """
     input_chars = int(context_chars or 0) + int(details_chars or 0) + QUIZ_FIXED_OVERHEAD_CHARS
-    return int(input_chars / 2.5) + min(600 + int(ask) * 320, 2000)
+    # Output component mirrors GroqService._estimated_tokens' quiz cap.
+    return int(input_chars / 2.5) + min(600 + int(ask) * 320, 1600)
 
 
 def _best_remaining_tokens(client):
@@ -342,7 +343,7 @@ def _adaptive_quiz_batch(default_batch, context_chars, best_remaining, reserve, 
     for ask in range(default_batch, 0, -1):
         if reserve + _quiz_est_tokens(context_chars, ask, details_chars) <= remaining:
             return ask, None
-        output_tokens = min(600 + ask * 320, 2000)
+        output_tokens = min(600 + ask * 320, 1600)
         budget_tokens = remaining - reserve - output_tokens
         if budget_tokens <= 0:
             continue

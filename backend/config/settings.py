@@ -23,6 +23,21 @@ DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DI
                          "OPTIONS": {"timeout": 20}}}
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")  # legacy shared key; feature services never fall back to it
+# Multi-provider keys (backend-only; never exposed to the frontend).
+# Empty = that provider is skipped by the router and Groq-only routing applies.
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "") or os.getenv("GOOGLE_API_KEY", "")
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
+GEMINI_BASE_URL = os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
+OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+# Free-tier model chains per provider (comma-separated overrides).
+# Defaults verified against provider docs/catalogues Dec 2026; only
+# models confirmed free-tier eligible / zero-price :free are listed.
+GEMINI_MODELS = [m.strip() for m in os.getenv(
+    "GEMINI_MODELS", "gemini-3.5-flash-lite,gemini-3.8-flash").split(",") if m.strip()]
+OPENROUTER_MODELS = [m.strip() for m in os.getenv(
+    "OPENROUTER_MODELS",
+    "z-ai/glm-5.3:free,google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free",
+).split(",") if m.strip()]
 # Dedicated Groq key per AI functionality (feature/task kind -> env value).
 # Each feature exclusively uses its own key; empty means that feature is unavailable.
 GROQ_FEATURE_KEYS = {

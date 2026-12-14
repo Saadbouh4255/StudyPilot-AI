@@ -9,8 +9,9 @@ import unicodedata
 from contextlib import nullcontext
 
 from .groq import (
-    GroqError, GroqService, MODEL_LIMITS, bounded_completion, completion_budget,
-    conservative_token_estimate, get_service, parse_json_object,
+    BaseAIService, GroqError, GroqService, MODEL_LIMITS, _request_budget,
+    bounded_completion, completion_budget, conservative_token_estimate,
+    get_service, parse_json_object,
 )
 
 LANGUAGES = {"en": "English", "fr": "French", "ar": "Arabic"}
@@ -490,7 +491,8 @@ TASKS = {
         "key_definitions is REQUIRED and comes first: include it even when the section defines few terms. "
         "Create a study-ready course analysis. Summary should be accurate, structured, and under 150 words. "
         "Concepts should capture the most important ideas/definitions/mechanisms (3-5), each detail at most 35 words. "
-        "Revision notes should be actionable and include key rules, distinctions, or common mistakes when supported (3-5). "
+        "When the section contains a code snippet, formula, or concrete worked example that matters, preserve its essential part verbatim inside the relevant concept detail (keep the word limit; code counts as words) so students see the real thing, not a paraphrase. "
+        "Revision notes should be actionable and include key rules, formulas, examinable points, distinctions, or common mistakes when supported (3-5). "
         "Key definitions: extract ALL important definitions this section actually contains (no fixed count), each defined in at most 20 words so it is short, precise, and memorable, in the requested response language; skip trivia that does not need defining. "
         "No repetition, no invented facts. Ignore page headers, footers, logos, and decorative page furniture (especially in scanned documents); only educational body content counts as evidence. "
         "IMPORTANT: Write the summary, every concept title/detail and every revision note entirely in the requested response language, even when the course text is in another language. Cited passages keep the original course language automatically."
@@ -509,8 +511,8 @@ TASKS = {
         '"misconceptions":[{"title":"...","detail":"...","source_refs":["S1"]}],'
         '"correct_option":0}. Diagnose why a question was answered incorrectly. '
         "Name each misconception in plain, student-friendly language (what the student probably thought). Provide the question details, the student's selection, and 0-3 possible "
-        "misconceptions supported by course text. Every source_refs entry must name a passage that directly supports the claim. "
-        "contiguous excerpts from the course text."
+        "misconceptions supported by course text. Every source_refs entry must name a passage that directly supports the claim; "
+        "cite only passages that are contiguous excerpts from the course text."
     ),
     "exam_rescue": (
         'Return {"plan":[{"title":"...","detail":"...","source_refs":["S1"]}],'
@@ -535,7 +537,8 @@ TASKS = {
         '"correct_index":0,"explanation":"...","source_refs":["S1"]}]}. '
         "Write clear multiple-choice questions that test understanding (not trivial copy-paste). "
         "Use plausible distractors, one unambiguous correct answer, and an explanation of at most 40 words that teaches why the answer is correct and why the most tempting distractor is wrong. "
-        "Each question must test a different facet: never ask two questions answered by the same sentence. Cover different important concepts from the course. No duplicate questions."
+        "Each question must test a different facet: never ask two questions answered by the same sentence. Cover different important concepts from the course. No duplicate questions. "
+        "For programming courses whose source includes code, include at least one question about what a short code fragment does or outputs; for math/science sources, include at least one calculation or application question when the course supports it."
     ),
     "corrective_practice": (
         'Return {"questions":[{"question":"...","options":["...","...","...","..."],'
@@ -723,7 +726,7 @@ def _run_quiz_batched(kind, course_text, language, details, history, client, sys
                 # The prompt and validator must use the SAME passage index.
                 prompt = _user_prompt(course_text, details, shared_context, passages=passages)
                 try:
-                    extra = {"max_tokens": min(16384, 600 + ask * 320)} if isinstance(client, GroqService) else {}
+                    extra = {"max_tokens": min(16384, 600 + ask * 320)} if isinstance(client, BaseAIService) else {}
                     result = client.chat(system, prompt, context=history, structured=True, **extra)
                     validated = _validate(result, kind, course_text, passages)
                 except GroqError as exc:
@@ -780,7 +783,7 @@ def _user_prompt(course_text, details="", shared_context=None, passages=None):
 def run_smart_plan(course_text, language="en", *, service=None, known_titles=None):
     """Ask the model to plan a Smart Quiz for this course.
 
-    Returns {"question_count": int (clamped 5..50), "topics": [str, ...]}.
+    Returns {"question_count": int (clamped 5..20), "topics": [str, ...]}.
     The count is decided from the actual content — important concepts,
     definitions, formulas, exercises and other examinable topics — not from
     a fixed formula. Raises GroqError on unusable output; callers fall back
@@ -800,8 +803,9 @@ def run_smart_plan(course_text, language="en", *, service=None, known_titles=Non
         "count important concepts, key definitions, formulas, worked/practical exercises, and other "
         "potentially examinable topics. Prefer comprehensive coverage of examinable material over a "
         "round number, but never pad with redundant or trivial questions. "
-        'Return {"question_count": <integer between 5 and 50>, "topics": ["<specific examinable topic>", ...]} '
-        "with roughly one distinct topic per planned question (at most 50 short topic phrases)."
+        'Return {"question_count": <integer between 5 and 20>, "topics": ["<specific examinable topic>", ...]} '
+        "with roughly one distinct topic per planned question (at most 20 short topic phrases). "
+        "A Smart quiz is a single focused practice session: never plan more than 20 questions, however rich the course."
     )
     prompt = f"COURSE SOURCE:\n<course>\n{course_text}\n</course>\n\n"
     if titles:
@@ -813,7 +817,7 @@ def run_smart_plan(course_text, language="en", *, service=None, known_titles=Non
     raw_count = result.get("question_count")
     if isinstance(raw_count, bool) or not isinstance(raw_count, (int, float)):
         raise GroqError("invalid_response", "AI returned an invalid quiz plan count.")
-    count = max(5, min(MAX_QUESTIONS, int(round(raw_count))))
+    count = max(5, min(20, int(round(raw_count))))
     topics, seen = [], set()
     for topic in result.get("topics") or []:
         if isinstance(topic, str) and topic.strip():
@@ -821,7 +825,7 @@ def run_smart_plan(course_text, language="en", *, service=None, known_titles=Non
             if key not in seen:
                 seen.add(key)
                 topics.append(topic.strip())
-        if len(topics) >= MAX_QUESTIONS:
+        if len(topics) >= 20:
             break
     return {"question_count": count, "topics": topics}
 
@@ -850,7 +854,7 @@ def run_tutor_stream(course_text, language="en", *, details="", history=None, se
     course_text, passages = _fit_passages_for_client(client, course_text, details, history, system, shared_context, 6144)
     prompt = _user_prompt(course_text, details, shared_context, passages=passages)
     extractor = _AnswerExtractor()
-    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, GroqService) else {})):
+    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, BaseAIService) else {})):
         delta = extractor.feed(piece)
         if delta:
             yield delta
@@ -878,7 +882,7 @@ def run_teachback_stream(course_text, language="en", *, details="", history=None
     course_text, passages = _fit_passages_for_client(client, course_text, details, history, system, shared_context, 6144)
     prompt = _user_prompt(course_text, details, shared_context, passages=passages)
     extractor = _AnswerExtractor()
-    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, GroqService) else {})):
+    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, BaseAIService) else {})):
         delta = extractor.feed(piece)
         if delta:
             yield delta
@@ -1021,7 +1025,7 @@ def run_global_tutor_stream(passages, web_results, language="en", *, details="",
     system, prompt = _global_tutor_prompt(language, details, passages, web_results, shared_context)
     client = service or get_service("tutor")
     extractor = _AnswerExtractor()
-    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, GroqService) else {})):
+    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, BaseAIService) else {})):
         delta = extractor.feed(piece)
         if delta:
             yield delta
@@ -1040,7 +1044,7 @@ def run_global_tutor(passages, web_results, language="en", *, details="", histor
     system, prompt = _global_tutor_prompt(language, details, passages, web_results, shared_context)
     client = service or get_service("tutor")
     with completion_budget():
-        result = client.chat(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, GroqService) else {}))
+        result = client.chat(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, BaseAIService) else {}))
     return _validate_global_tutor_result(result, passages, web_results)
 
 
@@ -1097,7 +1101,16 @@ def run_task(kind, course_text, language="en", *, details="", history=None, serv
              concepts=None):
     # Quizzes have one budget per batch; other tasks share one across all
     # validation/model/translation retries for this section or user request.
-    budget = nullcontext() if kind in ("quiz", "corrective_practice") and question_count is not None else completion_budget()
+    # Multi-provider routers get a per-candidate allowance: a flat budget
+    # of 2 is spent entirely by the first provider's internal model chain,
+    # so later providers would be born exhausted and never tried.
+    budget_attempts = 2
+    candidates = getattr(service, "candidates", None)
+    if isinstance(candidates, (list, tuple)) and candidates:
+        budget_attempts = 4 * len(candidates)
+    # When service is None, _run_task resolves the primary itself and
+    # tops the budget up there (avoids a second get_service call).
+    budget = nullcontext() if kind in ("quiz", "corrective_practice") and question_count is not None else completion_budget(attempts=budget_attempts)
     with budget:
         return _run_task(
             kind, course_text, language, details=details, history=history, service=service,
@@ -1165,7 +1178,7 @@ def _run_task(kind, course_text, language="en", *, details="", history=None, ser
     # keep its transport/key, but allow ONE alternate model on invalid
     # grounding instead of retrying the same model indefinitely on relaunch.
     # Total validation calls remain two; explicit test transports stay local.
-    background_analysis = kind == "analysis" and isinstance(service, GroqService)
+    background_analysis = kind == "analysis" and isinstance(service, BaseAIService)
     if background_analysis:
         clients = [service] + [service.with_model(m) for m in service._model_chain()[1:2]]
     elif service is not None:
@@ -1179,6 +1192,16 @@ def _run_task(kind, course_text, language="en", *, details="", history=None, ser
         if not isinstance(chain, (list, tuple)):
             chain = []
         clients = [primary] + [primary.with_model(m) for m in chain[1:] if isinstance(m, str) and m]
+        # Top up the shared completion budget for multi-provider routers
+        # (see run_task): each candidate gets its own allowance so a
+        # later provider is never born exhausted by earlier chains.
+        try:
+            _budget = _request_budget.get()
+            _cands = getattr(primary, "candidates", None)
+            if _budget is not None and isinstance(_cands, (list, tuple)) and _cands:
+                _budget["remaining"] = max(_budget["remaining"], 4 * len(_cands))
+        except Exception:  # noqa: BLE001 - budget sizing must never fail the task
+            pass
     for client_index, client in enumerate(clients):
         retry_hint = ""
         attempts = 1 if background_analysis and len(clients) > 1 else 2
@@ -1199,7 +1222,7 @@ def _run_task(kind, course_text, language="en", *, details="", history=None, ser
             instructions = system if attempt == 0 else (system + retry_hint)
             # Analysis outputs are the longest; give them a larger budget so
             # reasoning models don't truncate into invalid structured output.
-            extra = {"max_tokens": output_budget} if isinstance(client, GroqService) else {}
+            extra = {"max_tokens": output_budget} if isinstance(client, BaseAIService) else {}
             try:
                 result = client.chat(instructions, client_prompt, context=history, structured=True, **extra)
                 validated = _validate(result, kind, client_text, client_passages)

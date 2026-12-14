@@ -125,12 +125,11 @@ class AdaptiveQuizBatchTests(TestCase):
         from studyai.course_processing import _adaptive_quiz_batch
 
         # With the gate-aligned estimate (2.5 chars/token + 2,600-char fixed
-        # overhead), a full 8,000-token bucket fits ask=9 only with the
-        # context sliced to 5,650 chars — previously the optimistic /3.5
-        # estimate claimed a fit the scheduler gate then always deferred.
+        # overhead + quiz output cap 1600), a full 8,000-token bucket fits
+        # ask=9 with the context sliced to 6,650 chars.
         ask, cap = _adaptive_quiz_batch(9, 8000, 8000, 2500, details_chars=500)
         self.assertEqual(ask, 9)
-        self.assertEqual(cap, 5650)
+        self.assertEqual(cap, 6650)
 
     def test_unknown_budget_keeps_default_batch(self):
         from studyai.course_processing import _adaptive_quiz_batch
@@ -143,11 +142,11 @@ class AdaptiveQuizBatchTests(TestCase):
         ask, cap = _adaptive_quiz_batch(9, 8000, 3679, 2500, details_chars=500)
         self.assertEqual(ask, 1)
         self.assertEqual(cap, 1500)
-        # Gate-aligned estimate shrinks further than the old optimistic one:
-        # ask=3 with a 1,750-char slice is what truly fits 6,000 remaining.
+        # Gate-aligned estimate: with 6,000 remaining the batch stays 9
+        # but the context slice shrinks to 1,650 chars to fit.
         ask, cap = _adaptive_quiz_batch(9, 8000, 6000, 2500, details_chars=500)
-        self.assertEqual(ask, 3)
-        self.assertEqual(cap, 1750)
+        self.assertEqual(ask, 9)
+        self.assertEqual(cap, 1650)
 
     def test_slice_window_is_verbatim_and_rotates(self):
         from studyai.course_processing import _slice_context_window
@@ -252,7 +251,7 @@ class SmartQuizTests(TestCase):
         service = Mock()
         service.chat.return_value = {"question_count": 999, "topics": ["Gravity", "gravity", "Orbits", "", 42]}
         plan = run_smart_plan(SOURCE, "en", service=service, known_titles=["Gravity"])
-        self.assertEqual(plan["question_count"], 50)
+        self.assertEqual(plan["question_count"], 20)
         self.assertEqual(plan["topics"], ["Gravity", "Orbits"])
         service.chat.return_value = {"question_count": 2, "topics": []}
         self.assertEqual(run_smart_plan(SOURCE, "en", service=service)["question_count"], 5)
