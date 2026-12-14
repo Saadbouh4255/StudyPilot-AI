@@ -1055,23 +1055,33 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
       if (ready) await applyGenerated(ready)
     }
   }
+  const generatingRef = useRef(false)
   const generate = async () => {
+    // Single-flight guard: auto-generate on mount + a manual click (or a
+    // StrictMode remount) must never start two generations/pollers for
+    // the same mount — that produced duplicate finalize calls.
+    if (generatingRef.current) return
     if (quizMode === 'custom' && countPreset === 'custom' && (!Number.parseInt(customCount, 10) || requestedCount < 1)) { notify(s.chooseCount); return }
     if (quizMode === 'custom' && coverage === 'concepts' && !selectedConcepts.length) { notify(s.chooseConcept); return }
-    const data = await run('/quiz/generate/', quizMode === 'smart'
-      ? { course_id: course.id, smart: true }
-      : {
-          course_id: course.id, question_count: requestedCount, difficulty, coverage,
-          ...(coverage === 'concepts' ? { concepts: selectedConcepts } : {}),
-        })
-    if (data?.job_id) {
-      setResumableJob(null)
-      setJobProgress({ jobId: data.job_id, generated: data.generated_count || 0, total: data.requested_count || requestedCount, status: data.status || 'queued', cancellable: true, isSmart: quizMode === 'smart' })
-      const ready = await pollJob(data.job_id, requestedCount, quizMode === 'smart', data.created_at)
-      if (ready) await applyGenerated(ready)
-      return
+    generatingRef.current = true
+    try {
+      const data = await run('/quiz/generate/', quizMode === 'smart'
+        ? { course_id: course.id, smart: true }
+        : {
+            course_id: course.id, question_count: requestedCount, difficulty, coverage,
+            ...(coverage === 'concepts' ? { concepts: selectedConcepts } : {}),
+          })
+      if (data?.job_id) {
+        setResumableJob(null)
+        setJobProgress({ jobId: data.job_id, generated: data.generated_count || 0, total: data.requested_count || requestedCount, status: data.status || 'queued', cancellable: true, isSmart: quizMode === 'smart' })
+        const ready = await pollJob(data.job_id, requestedCount, quizMode === 'smart', data.created_at)
+        if (ready) await applyGenerated(ready)
+        return
+      }
+      await applyGenerated(data)
+    } finally {
+      generatingRef.current = false
     }
-    await applyGenerated(data)
   }
   const generateCorrective = async (question, index) => {
     // Link the practice quiz to the exact original mistake so its result
@@ -1080,14 +1090,21 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
     if (data) { await applyGenerated(data) }
   }
   const autoGenerateTried = useRef(false)
+  const [mountRefreshed, setMountRefreshed] = useState(false)
+  useEffect(() => {
+    // Refresh first: courses state may be stale (a quiz finalized while
+    // the student was on another tab). Auto-generating against stale
+    // state fired a duplicate generation for an already-ready quiz.
+    refresh().catch(() => {}).finally(() => setMountRefreshed(true))
+  }, [])
   useEffect(() => {
     // Guard against StrictMode double-invocation in dev firing two
     // generations (duplicate quota consumption) for the same mount.
-    if (!generated && !stored && !autoGenerateTried.current) {
+    if (mountRefreshed && !generated && !stored && !autoGenerateTried.current) {
       autoGenerateTried.current = true
       generate()
     }
-  }, [generated, stored])
+  }, [generated, stored, mountRefreshed])
   const submit = async (event) => {
     event.preventDefault()
     const ordered = questions.map((_, index) => answers[index])

@@ -615,6 +615,27 @@ describe('Phase C-G UI integration', () => {
     } finally { dateSpy.mockRestore() }
   })
 
+  it('returning to the quiz tab does not regenerate when a stored quiz exists after refresh', async () => {
+    // Regression: QuizPanel auto-generated on mount against stale
+    // courses state (quiz finalized while away), duplicating AI calls.
+    let coursesCalls = 0
+    mockBackend({
+      '/courses/': async () => {
+        coursesCalls += 1
+        const quizzes = coursesCalls >= 2
+          ? [{ id: 'stored-q', questions: [{ question: 'Stored question?', options: ['Gravity', 'Wind', 'Sound', 'Light'], correct_index: 0, explanation: 'Gravity.', source_quote: 'Gravity keeps planets in orbit.' }] }]
+          : []
+        return { courses: [{ ...course, quizzes }] }
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: /Physics Gravity keeps planets/i }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Practice quiz' }))
+    expect(await screen.findByText('Stored question?')).toBeInTheDocument()
+    expect(api.mock.calls.filter(([path]) => path === '/quiz/generate/')).toHaveLength(0)
+  })
+
   it('Manual Quiz offers start-with-available or keep waiting after 60 seconds', async () => {
     const realNow = Date.now
     let now = realNow()
