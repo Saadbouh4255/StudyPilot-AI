@@ -247,6 +247,30 @@ Smart Quiz, 15 questions): **first questions at 5.5 s, complete ready
 in 7.5 s**. Regression test:
 `test_first_batch_uses_interactive_priority_resume_uses_background`.
 
+### Quiz first-response latency (user report: ">90 s, no question")
+
+Root causes measured in logs/DB, in order of impact:
+1. **Scheduler reserve on batch 1** (background priority): first batch
+   waited for a near-full bucket refill. Fixed: first batch interactive
+   priority → measured first questions at **5.5 s** (run A) / **9.9 s**
+   (run B, 5-question first batch by design now).
+2. **In-request 429 sleeps per cooled model**: non-last chain models
+   slept up to 90 s on cooldowns/`Retry-After` before failing over.
+   Fixed: fail-fast everywhere except a provider's very last model,
+   and the multi-provider router disables even that on non-last
+   candidates. Measured: Tutor 62.8 s → 1.9 s, DNA 134 s → 2.5 s,
+   Diagnosis 79 s → 12.7 s between the two sequential runs.
+3. **Retry cycles every ~12 s** under simultaneous provider exhaustion
+   burned 429s against RPM limits. Retry floor raised to 30 s in both
+   worker retry paths (honest countdowns preserved).
+
+Remaining variance is external: when Groq daily caps, OpenRouter
+upstream 429s, and Gemini RPM limits coincide (observed 17:43–17:47
+window), a full 8–15-question quiz still takes minutes to *complete*
+(277 s worst measured), but first questions now arrive in ~6–26 s and
+the 60 s Smart rule can finalize with what exists. No application-side
+sleep remains on the critical path.
+
 ## 9. Verdict
 
 **Ready for hackathon judging, with the capacity caveats in §7.**

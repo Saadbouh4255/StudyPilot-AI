@@ -656,4 +656,9 @@ def build_service(feature=None, priority=None):
         return GroqService(feature=feature, priority=priority)
     if len(candidates) == 1:
         return candidates[0]
+    # Non-last candidates must fail fast on 429/cooldown (no in-request
+    # sleeps): the router will try the next provider immediately.
+    for candidate in candidates[:-1]:
+        if hasattr(candidate, "_sleep_on_429_last"):
+            candidate._sleep_on_429_last = False
     return AIRouter(candidates, feature=feature, priority=priority)

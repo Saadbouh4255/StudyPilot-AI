@@ -233,6 +233,20 @@ class BuildServiceTests(TestCase):
                 names = [getattr(c, "provider_name", "groq") for c in router.candidates]
                 self.assertEqual(names, order, feature)
 
+    def test_router_disables_sleep_retry_on_non_last_candidates(self):
+        # Regression (tutor/quiz latency): non-last router candidates
+        # must fail fast on 429/cooldown instead of sleeping up to 90s
+        # per cooled model before the next provider is tried.
+        with override_settings(GEMINI_API_KEY="AIza" + "x" * 35,
+                               OPENROUTER_API_KEY="sk-or-v1-" + "a" * 64):
+            router = build_service("tutor")  # groq -> openrouter -> gemini
+            self.assertIsInstance(router, AIRouter)
+            self.assertFalse(router.candidates[0]._sleep_on_429_last)   # groq
+            self.assertFalse(router.candidates[1]._sleep_on_429_last)   # openrouter
+        with override_settings(GEMINI_API_KEY="", OPENROUTER_API_KEY=""):
+            solo = build_service("tutor")
+            self.assertTrue(solo._sleep_on_429_last)
+
     def test_malformed_provider_keys_are_ignored(self):
         # Regression (.env paste corruption): garbage key values must
         # exclude the candidate instead of producing doomed API calls.

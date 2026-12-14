@@ -286,6 +286,11 @@ class GroqService(BaseAIService):
             self.model, {}).get("max_completion_tokens", _DEFAULT_MAX_COMPLETION)
         self._rate_limited_until = 0
         self._last_rate_limit_kind = None
+        # Set False by the multi-provider router on non-last candidates:
+        # their internal chains must fail fast on 429/cooldown so the
+        # next provider is tried immediately (measured: up to ~90s of
+        # dead sleeping per cooled model before this).
+        self._sleep_on_429_last = True
         self._lock = Lock()
         self._model_states = {}
 
@@ -585,7 +590,11 @@ class GroqService(BaseAIService):
         # that will never reach the provider.
         state = self._state(effective_model)
         remaining = self._cooldown_block(effective_model, est)
-        if remaining > 0 and not self._wait_for_cooldown(effective_model, est):
+        # Only sleep through a cooldown in-request when this service is
+        # the caller's last resort (sleep_on_429): when a router has
+        # further candidates, fail fast so they can serve immediately
+        # instead of burning up to 90s per cooled model.
+        if remaining > 0 and not (sleep_on_429 and self._wait_for_cooldown(effective_model, est)):
             remaining = self._cooldown_block(effective_model, est) or remaining
             raise GroqError(
                 "rate_limited", f"Groq is rate limited. Please retry in about {remaining} seconds.",
@@ -817,7 +826,7 @@ class GroqService(BaseAIService):
                     # 429 in-request; earlier models fail fast so the
                     # next model/provider serves immediately (this was
                     # up to ~90s of dead waiting per model on tutor/DNA).
-                    sleep_on_429=index == len(chain) - 1)
+                    sleep_on_429=index == len(chain) - 1 and self._sleep_on_429_last)
             except GroqError as exc:
                 if exc.code == "request_budget_exhausted" and last_exc is not None:
                     raise last_exc
@@ -923,7 +932,7 @@ class GroqService(BaseAIService):
         _check_request_budget()
         state = self._state(model)
         remaining = self._cooldown_block(model, est)
-        if remaining > 0 and not self._wait_for_cooldown(model, est):
+        if remaining > 0 and not (self._sleep_on_429_last and self._wait_for_cooldown(model, est)):
             remaining = self._cooldown_block(model, est) or remaining
             raise GroqError(
                 "rate_limited", f"Groq is rate limited. Please retry in about {remaining} seconds.",

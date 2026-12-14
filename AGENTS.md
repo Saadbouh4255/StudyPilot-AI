@@ -29,11 +29,12 @@ changes. Read them before editing backend or frontend code.
   `extracting` froze the UI at the extraction percentage forever while
   the backend completed (2026-12-14 live repro on two accounts). When a
   new backend job state is added, audit every frontend poll guard.
-- Quiz first batch runs at interactive priority (`get_service("quiz",
-  priority=0)` when the job has no saved questions yet): the student is
-  watching a spinner, so the scheduler reserve must not defer question 1
-  behind a bucket refill (measured: first questions at 5.5 s after, vs
-  28–90 s reserve waits before). Resumed jobs stay background priority.
+- Quiz jobs run at interactive priority (`get_service("quiz",
+  priority=0)` for every batch): jobs are always user-waiting (the UI
+  polls them), so the scheduler reserve must not defer questions behind
+  bucket refills (measured: first questions at 5.5–9.9 s and full quiz
+  in seconds after, vs 28–90 s reserve waits per batch before).
+  Provider-side 429s still fall through the chain instantly.
 - Provider fail-fast: only the LAST model in a chain may sleep-retry a
   429 in-request (`sleep_on_429`); earlier models fail fast to the next
   model/provider. A 6h-class cooldown must never surface as the user

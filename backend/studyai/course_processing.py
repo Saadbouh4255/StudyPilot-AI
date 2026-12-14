@@ -228,7 +228,7 @@ def process_course(course, *, service=None):
             outcome = run_task("analysis", parts[len(completed)], course.language, service=client)
         except GroqError as exc:
             if exc.code in ("rate_limited", "quota_deferred"):
-                delay = exc.retry_after or 30
+                delay = max(30, exc.retry_after or 0)
                 course.analysis_state = "queued"
                 course.analysis_retry_at = timezone.now() + timedelta(seconds=delay)
                 reason = "provider rate limit" if exc.code == "rate_limited" else "scheduler reserve"
@@ -446,13 +446,13 @@ def process_quiz_job(job, *, service=None):
     """
     from .learning import shared_learning_context
 
-    # First batch runs at interactive priority: the student is watching
-    # a spinner, so the scheduler reserve must not make the first
-    # questions wait for a near-full bucket refill (measured: ~28-90s
-    # dead waits before question 1 appeared). Later batches/resumes
-    # stay background priority and defer politely.
-    _first_batch = not (job.questions or [])
-    client = service or get_service("quiz", priority=0 if _first_batch else None)
+    # Quiz jobs are always user-initiated and watched (the UI polls
+    # them), so every batch runs at interactive priority: the scheduler
+    # reserve must not make questions wait for a near-full bucket refill
+    # (measured: first questions at 9.9s with batch 1 interactive, but
+    # background-priority batches 2+ still deferred ~60s each under TPM
+    # pressure). Provider 429s still fall through the chain instantly.
+    client = service or get_service("quiz", priority=0)
     job.refresh_from_db()
     if job.status in ("ready", "cancelled"):
         return  # finalized (e.g. student started with available questions) or cancelled
@@ -493,6 +493,11 @@ def process_quiz_job(job, *, service=None):
             job.requested_count - len(job.questions or []),
             getattr(client, "_max_completion_tokens", None), len(course_text),
         )
+        if not job.questions:
+            # First batch small by design: first useful questions should
+            # appear within seconds (the 60s rule finalizes with what
+            # exists), then later batches fill the requested count.
+            batch = min(batch, 5)
         focus = _least_covered_concept(course, job.questions) if zero_streak > 0 else None
         details_text = _quiz_job_details(job, focus_concept=focus)
         # Quota-adaptive sizing: under a drained token bucket, shrink the
@@ -532,7 +537,7 @@ def process_quiz_job(job, *, service=None):
             if exc.code in ("rate_limited", "quota_deferred"):
                 # Provider quota cycles must not consume the transient-failure
                 # budget: a long job may legitimately wait out many cooldowns.
-                delay = exc.retry_after or 30
+                delay = max(30, exc.retry_after or 0)
                 job.status = "queued"
                 job.retry_at = timezone.now() + timedelta(seconds=delay)
                 kind_label = (

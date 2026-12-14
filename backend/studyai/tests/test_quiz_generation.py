@@ -138,10 +138,10 @@ class WorkerRefillTests(TestCase):
             difficulty="mixed", coverage="entire_course", details="Gravity.",
             language="en", concepts=[])
 
-    def test_first_batch_uses_interactive_priority_resume_uses_background(self):
-        # Regression (quiz stuck in preparation): the first batch must
-        # not wait behind the scheduler reserve; resumed jobs (saved
-        # questions exist) keep background priority.
+    def test_quiz_jobs_run_at_interactive_priority(self):
+        # Regression (quiz stuck in preparation): quiz jobs are always
+        # user-waiting, so every batch bypasses the scheduler reserve
+        # instead of deferring behind bucket refills.
         good = [_question("What keeps planets in orbit?")]
         service = Mock()
         service._max_completion_tokens = 65536
@@ -164,7 +164,7 @@ class WorkerRefillTests(TestCase):
         with patch("studyai.course_processing.get_service", return_value=service) as mock_get2, \
                 patch("studyai.course_processing.run_task", return_value={"questions": good}):
             process_quiz_job(resumed)
-        self.assertEqual(mock_get2.call_args, (("quiz",), {"priority": None}))
+        self.assertEqual(mock_get2.call_args, (("quiz",), {"priority": 0}))
 
     def test_invalid_batch_refills_instead_of_failing_job(self):
         good = [_question("What keeps planets in orbit?"), _question("Why does the Moon stay near Earth?")]
