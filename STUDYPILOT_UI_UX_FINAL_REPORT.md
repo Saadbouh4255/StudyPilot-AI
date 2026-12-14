@@ -82,11 +82,36 @@ Console: **zero errors/warnings** in the Chrome session. Network: only
 - Production build: **pass**.
 - Total: **332 passing** (baseline preserved).
 
+## Second-pass verification (proposed references + exact mobile widths)
+
+The `StudyPilot_Design_References/` folder (18 numbered proposed
+designs + contact sheet) was compared page by page against the current
+build. Adopted from the proposals, using only real application data:
+dashboard stat chips (quizzes done / accuracy), course-library title
+filter, search type chips (real API types), upload step chips,
+accuracy-over-time line chart (real attempts), quiz score ring (real
+score), mistake-status donut (real counts), DNA node labels + click-to-
+scroll. **Not adopted** (would fabricate data or features): fictional
+filter tabs (En cours/Terminés), export format radios (only PDF
+exists), Teach Back numeric scores, quiz duration, Exam Rescue action
+cards, bottom tab bar (would duplicate sidebar a11y names; existing
+off-canvas pattern preserved).
+
+Measured at exact widths (fresh-page emulation, `innerWidth` verified
+per width — 320/360/375/390/414/430/768): dashboard, course workspace
+(overview/notes/DNA/tutor/detective) and quiz page all show
+**scrollWidth ≤ viewport** after two fixes found by measurement:
+grid min-content guard (`min-width:0` on grid children — a 628px
+course-row forced overflow) and course-band header stacking at ≤690px
+(action row was squeezed beside the title). Quiz flow completed in
+Chrome: Smart generation on tab open → 10 questions → submit → 50%
+score ring + explanations on all questions, no overflow at 320/390px.
+
 ## Remaining limitations
 
-1. 320px-wide Chrome verification blocked by the local Chrome build's
-   minimum emulation width (above); CSS includes ≤480px rules ready for
-   real devices.
+1. **Resolved**: 320px verification completed via fresh-page emulation
+   (plain `320x800` metrics); two real overflow defects found and fixed
+   (above). Earlier limitation text superseded by this note.
 2. Populated-state visual checks for Study Plan/Exam Rescue/Progress
    pages rest on the preceding API E2E + automated suites from the same
    day; this pass re-verified those surfaces' shared components only.

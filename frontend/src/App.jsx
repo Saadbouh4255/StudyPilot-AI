@@ -650,6 +650,8 @@ function Dashboard({ data, onNavigate, onCourse, onMistakes, onLanguageChange })
         <p>{profile.goals || 'Every great result starts with a small step. Make today count.'}</p>
         <div className="hero-pills">
           <span className="hero-pill"><BookOpen size={16} /> {stats.courses || 0} {coursesLabel}</span>
+          <span className="hero-pill"><FileQuestion size={16} /> {stats.quizzes_completed || 0} {lang === 'ar' ? 'اختبارات' : lang === 'fr' ? 'Quiz terminés' : 'Quizzes done'}</span>
+          <span className="hero-pill"><Target size={16} /> {stats.accuracy || 0}% {lang === 'ar' ? 'الدقة' : lang === 'fr' ? 'Précision' : 'Accuracy'}</span>
           <span className="hero-pill"><Flame size={16} /> {stats.streak || 0} {streakLabel}</span>
           <span className="hero-pill"><Sparkles size={16} /> {stats.xp || 0} XP</span>
         </div>
@@ -782,6 +784,7 @@ function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
   const [mode, setMode] = useState('pdf')
   const [showUpload, setShowUpload] = useState(false)
   const [analysisLang, setAnalysisLang] = useState('auto')
+  const [libraryQuery, setLibraryQuery] = useState('')
   const [uploadError, setUploadError] = useState(null)
   const [driveUrl, setDriveUrl] = useState('')
   useEffect(() => { if (autofocus) setShowUpload(true) }, [autofocus])
@@ -837,7 +840,7 @@ function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
         <select id="analysis-language" value={analysisLang} onChange={(e) => setAnalysisLang(e.target.value)}>
           <option value="auto">{tr3('Source language (auto)', 'Langue source (auto)', 'لغة المصدر (تلقائي)')}</option><option value="en">English</option><option value="fr">Français</option><option value="ar">العربية</option>
         </select>
-        {mode === 'pdf' ? <div className={`file-drop${uploadError ? ' has-error' : ''}`}
+        {mode === 'pdf' ? <><div className={`file-drop${uploadError ? ' has-error' : ''}`}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => { e.preventDefault(); pickFile(e.dataTransfer.files?.[0] || null) }}>
           <UploadCloud size={30} /><label htmlFor="course-file">
@@ -845,6 +848,11 @@ function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
           <input id="course-file" className="file-input-hidden" type="file" accept={ACCEPT_ATTR}
             aria-invalid={!!uploadError} aria-describedby={uploadError ? 'course-upload-error' : undefined}
             onChange={(e) => pickFile(e.target.files?.[0] || null)} /></div>
+          <div className="upload-steps" aria-hidden="true">
+            <span><Sparkles size={16} /> {tr3('AI analysis', 'Analyse IA', 'تحليل الذكاء الاصطناعي')}</span>
+            <span><BookOpen size={16} /> {tr3('OCR for scanned pages', 'OCR pour pages scannées', 'OCR للصفحات الممسوحة')}</span>
+            <span><FileQuestion size={16} /> {tr3('Notes & quiz generation', 'Génération de notes et quiz', 'إنشاء الملاحظات والاختبار')}</span>
+          </div></>
           : <><label htmlFor="course-text">{tr3('Course content', 'Contenu du cours', 'محتوى المقرر')}</label><textarea id="course-text" rows={6} required
             aria-describedby="course-text-limit" value={text} onChange={(e) => setText(e.target.value)}
             placeholder={tr3('Paste your course notes or lecture content here...', 'Collez vos notes de cours ici...', 'الصق ملاحظات مقررك هنا...')} />
@@ -864,7 +872,13 @@ function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
       </div>
     </section>}
     <div className="section-heading"><div><span className="eyebrow">{tr3('READY WHEN YOU ARE', 'PRÊT QUAND VOUS L’ÊTES', 'جاهز عندما تكون')}</span><h2>{tr3('Your library', 'Votre bibliothèque', 'مكتبتك')} <span className="count-pill">{courses.length}</span></h2></div></div>
-    {courses.length ? <div className="course-grid">{courses.map((course) =>
+    {courses.length > 1 && <div className="search-box library-filter" role="search">
+      <Search size={20} />
+      <label htmlFor="library-filter" className="sr-only">{tr3('Filter your courses', 'Filtrer vos cours', 'تصفية مقرراتك')}</label>
+      <input id="library-filter" type="search" value={libraryQuery} onChange={(e) => setLibraryQuery(e.target.value)}
+        placeholder={tr3('Filter by title...', 'Filtrer par titre...', 'تصفية حسب العنوان...')} />
+    </div>}
+    {courses.length ? <><div className="course-grid">{courses.filter((course) => !libraryQuery.trim() || course.title.toLocaleLowerCase().includes(libraryQuery.trim().toLocaleLowerCase())).map((course) =>
       <button key={course.id} className="library-card" onClick={() => open(course.id)}>
         <span className="library-icon"><FileText size={25} /></span>
         <span className="library-body"><strong>{course.title}</strong><small>{
@@ -876,6 +890,7 @@ function CourseList({ courses, open, onUpload, busy, autofocus, lang = 'en' }) {
         }</small>
           <span className="library-meta">{course.quizzes.length} {course.quizzes.length === 1 ? tr3('quiz', 'quiz', 'اختبار') : tr3('quizzes', 'quiz', 'اختبارات')} · {new Date(course.created_at).toLocaleDateString()}</span></span>
         <span className="library-arrow"><ArrowRight size={18} /></span></button>)}</div>
+      {libraryQuery.trim() && courses.filter((course) => course.title.toLocaleLowerCase().includes(libraryQuery.trim().toLocaleLowerCase())).length === 0 && <p className="muted top-gap">{tr3('No course matches this filter.', 'Aucun cours ne correspond à ce filtre.', 'لا يوجد مقرر يطابق هذا المرشح.')}</p>}</>
       : <div className="empty-state"><BookOpen size={35} /><h3>{tr3('A blank page is a beginning.', 'Une page blanche est un début.', 'الصفحة الفارغة بداية جديدة.')}</h3><p>{tr3('Add your first course to see it here.', 'Ajoutez votre premier cours pour le voir ici.', 'أضف مقررك الأول لتراه هنا.')}</p>
         <button className="button primary top-gap" type="button" onClick={() => setShowUpload(true)}><Plus size={16} /> {tr3('Add your first course', 'Ajouter votre premier cours', 'أضف مقررك الأول')}</button></div>}
   </>
@@ -1163,7 +1178,12 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
           </div>}
         </div>}
       </fieldset>)}
-      {result ? <div className="score-panel"><Trophy size={27} /><span><strong>{result.correct} / {result.total} {tr3('correct', 'correctes', 'صحيحة')}</strong>
+      {result ? <div className="score-panel"><span className="score-ring" role="img" aria-label={`${result.total ? Math.round((result.correct / result.total) * 100) : 0}%`}>
+        <svg viewBox="0 0 64 64" width="64" height="64"><circle cx="32" cy="32" r="26" fill="none" stroke="#dbe7f5" strokeWidth="6" />
+        <circle cx="32" cy="32" r="26" fill="none" stroke="#22c55e" strokeWidth="6" strokeLinecap="round"
+          strokeDasharray={2 * Math.PI * 26} strokeDashoffset={2 * Math.PI * 26 * (1 - (result.total ? result.correct / result.total : 0))}
+          transform="rotate(-90 32 32)" /></svg>
+        <strong>{result.total ? Math.round((result.correct / result.total) * 100) : 0}%</strong></span><span><strong>{result.correct} / {result.total} {tr3('correct', 'correctes', 'صحيحة')}</strong>
         <small>{result.already_submitted ? tr3('Your saved first attempt', 'Votre première tentative enregistrée', 'محاولتك الأولى المحفوظة') : tr3('Keep learning, keep growing.', 'Continuez à apprendre et à progresser.', 'واصل التعلم والتقدم.')}{result.mistake_status === 'corrected' ? tr3(' The original mistake is now corrected.', ' L’erreur d’origine est maintenant corrigée.', ' تم تصحيح الخطأ الأصلي الآن.') : result.mistake_status === 'in_progress' ? tr3(' The original mistake is still in progress — practice it again when you are ready.', ' L’erreur d’origine est encore en cours — retravaillez-la quand vous serez prêt.', ' ما زال الخطأ الأصلي قيد التدريب — تدرّب عليه مجددًا عندما تكون مستعدًا.') : ''}</small></span></div>
         : <button className="button primary" type="submit" disabled={questions.some((_, index) => answers[index] === undefined)}>{tr3('Submit answers', 'Envoyer mes réponses', 'أرسل الإجابات')} <ArrowRight size={16} /></button>}
     </form> : <div className="empty-small"><FileQuestion size={27} /><p>{tr3('Generate a quiz when you feel ready to practice.', 'Générez un quiz quand vous êtes prêt à pratiquer.', 'أنشئ اختباراً عندما تكون مستعداً للتدريب.')}</p></div>}
@@ -1718,12 +1738,12 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
       {!!dna?.concepts?.length && dna.concepts.every((c) => !(c.mastery?.evidence_count)) && <p className="muted">{tr3('Mastery levels appear after you complete a quiz on this course.', 'Les niveaux de maîtrise apparaîtront après un quiz sur ce cours.', 'ستظهر مستويات الإتقان بعد إكمال اختبار في هذا المقرر.')}</p>}
       {!!dna?.concepts?.length && <><div className="dna-graph-wrap"><svg className="dna-big-graph" viewBox="0 0 400 212" role="img" aria-label="Knowledge DNA concept graph">
         {dnaNodes.flatMap(({ c, x, y }) => (c.relations || []).map((r, ri) => { const t = dnaNodes.find((n) => n.c.title === r.to_title); return t ? <line key={`${c.title}-${ri}`} x1={x} y1={y} x2={t.x} y2={t.y} stroke="#7dd3fc" strokeWidth="2" opacity="0.7" /> : null }))}
-        {dnaNodes.map(({ c, x, y }) => <circle key={c.id || c.title} cx={x} cy={y} r="23" fill={dnaColors[c.mastery?.category] || dnaColors.unassessed} stroke="#fff" strokeWidth="2.5" />)}
+        {dnaNodes.map(({ c, x, y }, index) => <circle key={c.id || c.title} cx={x} cy={y} r="23" fill={dnaColors[c.mastery?.category] || dnaColors.unassessed} stroke="#fff" strokeWidth="2.5" style={{ cursor: 'pointer' }} onClick={() => document.getElementById(`dna-concept-${index}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })} />)}
         <circle cx="200" cy="104" r="29" fill="#2563eb" stroke="#22d3ee" strokeWidth="2.5" />
       </svg>
       {dnaNodes.map(({ c, x, y }) => <span key={`label-${c.id || c.title}`} className="dna-node-label" aria-hidden="true" style={{ '--dna-label': `"${c.title}"`, left: `${(x / 400) * 100}%`, top: `${(y / 212) * 100}%` }} />)}
       </div>
-      <div className="concept-list">{dna.concepts.map((concept) => <article key={concept.id} className="note-row">
+      <div className="concept-list">{dna.concepts.map((concept, index) => <article key={concept.id} id={`dna-concept-${index}`} className="note-row">
         <span className="note-bullet"><Brain size={14} /></span>
         <div>
           <h4>{concept.title}</h4>
@@ -1750,7 +1770,16 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
 
 function SearchPage({ query, setQuery, results, perform, busy, open }) {
   const inputRef = useRef(null)
+  const [typeFilter, setTypeFilter] = useState('all')
   useEffect(() => { inputRef.current?.focus() }, [])
+  const typeGroups = [
+    ['all', 'All', () => true],
+    ['course', 'Courses', (i) => i.type === 'course' || i.type === 'summary'],
+    ['notes', 'Notes', (i) => i.type === 'notes'],
+    ['quiz', 'Quizzes', (i) => i.type === 'quiz'],
+    ['conversation', 'Tutor chats', (i) => i.type === 'conversation'],
+  ]
+  const visibleResults = (results || []).filter((item) => (typeGroups.find(([k]) => k === typeFilter) || typeGroups[0])[2](item))
   return <><div className="course-band"><div className="page-heading course-band-head"><div><span className="eyebrow">FIND YOUR NEXT ANSWER</span><h1>Search everything</h1>
     <p>One place to find courses, notes, quizzes and tutor conversations.</p></div><span className="heading-icon"><Search size={28} /></span></div></div>
     <form className="surface search-box" onSubmit={(event) => { event.preventDefault(); perform(query) }} role="search">
@@ -1759,7 +1788,12 @@ function SearchPage({ query, setQuery, results, perform, busy, open }) {
         minLength={2} maxLength={100} required placeholder="Search a concept, course, question..." />
       <button className="button primary" type="submit">Search <ArrowRight size={16} /></button></form>
     <div className="section-heading"><div><span className="eyebrow">YOUR RESULTS</span><h2>{results ? `${results.length} matches found` : 'Everything in reach'}</h2></div></div>
-    {results?.length ? <div className="search-results">{results.map((item, index) =>
+    {results?.length > 1 && <div className="search-chips" role="group" aria-label="Filter results by type">
+      {typeGroups.filter(([, , test]) => typeFilter === 'all' || results.some(test)).map(([key, label]) => (
+        <button key={key} type="button" className={typeFilter === key ? 'search-chip selected' : 'search-chip'}
+          aria-pressed={typeFilter === key} onClick={() => setTypeFilter(key)}>{label}</button>))}
+    </div>}
+    {results?.length ? <div className="search-results">{visibleResults.map((item, index) =>
       <button className="result-row" key={`${item.type}-${item.course_id}-${index}`} onClick={() => open(item)}>
         <span className="result-icon">{item.type === 'quiz' ? <FileQuestion size={21} /> :
           item.type === 'conversation' ? <MessageCircle size={21} /> : <BookOpen size={21} />}</span>
@@ -1923,6 +1957,7 @@ function MistakeDetectivePage({ lang = 'en', run, busy, notify, initialCourseId 
             </select></div>
         </div>
         <div className="mistake-summary" aria-label={c('score')}>
+          <div className="mistake-donut-tile"><span className="mistake-donut" aria-hidden="true" style={{ background: (() => { const total = Math.max(1, data.wrong_count || 0); const corr = ((data.corrected_count ?? 0) / total) * 360; const prog = ((data.in_progress_count ?? 0) / total) * 360; return `conic-gradient(#22c55e 0 ${corr}deg, #eab308 ${corr}deg ${corr + prog}deg, #ef4444 ${corr + prog}deg 360deg)` })() }}><span>{data.wrong_count}</span></span><span>{c('mistakes')}</span></div>
           <div><strong>{selectedAttempt.correct}/{selectedAttempt.total}</strong><span>{c('score')}</span></div>
           <div><strong>{data.wrong_count}</strong><span>{c('mistakes')}</span></div>
           <div><strong>{data.corrected_count ?? 0}</strong><span>{c('corrected')}</span></div>
@@ -2013,6 +2048,15 @@ function ProgressPage({ stats, results, onNavigate, onOpenCourse, onMistakes, co
     activity.push({ label: d.toLocaleDateString(undefined, { weekday: 'narrow' }), count })
   }
   const activityMax = Math.max(1, ...activity.map((a) => a.count))
+  const chartResults = [...safeResults].filter((r) => (r.total || 0) > 0)
+    .sort((a, b) => new Date(a.completed_at || 0) - new Date(b.completed_at || 0))
+  let _cumCorrect = 0; let _cumTotal = 0
+  const chartPoints = chartResults.map((r) => { _cumCorrect += r.correct || 0; _cumTotal += r.total || 0; return _cumTotal ? (_cumCorrect / _cumTotal) * 100 : 0 })
+  const chartCoords = chartPoints.map((p, i) => ({
+    x: chartPoints.length === 1 ? 320 : 20 + (i / (chartPoints.length - 1)) * 600,
+    y: 165 - p * 1.5,
+    pct: Math.round(p),
+  }))
   return <><div className="page-heading"><div><span className="eyebrow">{tr('EVERY STEP COUNTS', 'CHAQUE PAS COMPTE', 'كل خطوة مهمة')}</span><h1>{tr('Your progress', 'Votre progression', 'تقدمك')}</h1>
     <p>{tr("See how far you've come. All points come from real learning activity.", 'Voyez le chemin parcouru. Tous les points proviennent d’activités réelles.', 'شاهد تقدمك. كل النقاط من نشاط تعليمي حقيقي.')}</p></div><span className="heading-icon"><Trophy size={28} /></span></div>
     <div className="stats-grid">
@@ -2021,6 +2065,15 @@ function ProgressPage({ stats, results, onNavigate, onOpenCourse, onMistakes, co
       <StatCard icon={FileQuestion} label={tr('Quizzes completed', 'Quiz terminés', 'اختبارات مكتملة')} value={stats.quizzes_completed} detail={`${stats.correct_answers}/${stats.total_answers} ${tr('answers correct', 'réponses correctes', 'إجابات صحيحة')}`} tone="blue" />
       <StatCard icon={Target} label={tr('Accuracy', 'Précision', 'الدقة')} value={`${stats.accuracy}%`} detail={tr('Across all quizzes', 'Sur tous les quiz', 'عبر كل الاختبارات')} tone="green" />
     </div>
+    {chartCoords.length > 0 && <section className="inner-card surface top-gap"><div className="card-heading"><div><span className="eyebrow">{tr('OVER TIME', 'AU FIL DU TEMPS', 'مع مرور الوقت')}</span><h3>{tr('Accuracy over time', 'Précision dans le temps', 'الدقة عبر الزمن')}</h3></div><Target size={21} className="muted" /></div>
+      <svg className="perf-chart" viewBox="0 0 640 180" role="img" aria-label={`${tr('Cumulative quiz accuracy', 'Précision cumulée des quiz', 'الدقة التراكمية للاختبارات')}: ${chartCoords[chartCoords.length - 1].pct}%`}>
+        <line x1="20" y1="165" x2="620" y2="165" stroke="#dbe3ef" strokeWidth="1.5" />
+        <line x1="20" y1="90" x2="620" y2="90" stroke="#e8eef8" strokeWidth="1" />
+        <line x1="20" y1="15" x2="620" y2="15" stroke="#e8eef8" strokeWidth="1" />
+        {chartCoords.length > 1 && <polyline points={chartCoords.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#2f7bff" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />}
+        {chartCoords.map((p, i) => <circle key={i} cx={p.x} cy={p.y} r="4.5" fill="#22d3ee" stroke="#fff" strokeWidth="1.5" />)}
+      </svg>
+      <p className="muted">{tr('Cumulative accuracy across your completed quizzes, oldest to newest.', 'Précision cumulée de vos quiz terminés, du plus ancien au plus récent.', 'الدقة التراكمية عبر اختباراتك المنجزة، من الأقدم إلى الأحدث.')}</p></section>}
     <section className="inner-card surface top-gap"><div className="card-heading"><div><span className="eyebrow">{tr('LEVEL UP', 'MONTER DE NIVEAU', 'ارتقِ')}</span><h3>{tr('Level', 'Niveau', 'المستوى')} {stats.level}</h3></div><span className="level-pill">{stats.xp % 100}/100 XP</span></div>
       <div className="progress-track" role="progressbar" aria-label={tr('Progress to next level', 'Progression vers le niveau suivant', 'التقدم نحو المستوى التالي')} aria-valuenow={stats.xp % 100} aria-valuemin={0} aria-valuemax={100}>
         <div style={{ width: `${stats.xp % 100}%` }} /></div><p className="muted">{stats.next_level_xp} XP {tr('until level', 'avant le niveau', 'حتى المستوى')} {stats.level + 1}</p></section>

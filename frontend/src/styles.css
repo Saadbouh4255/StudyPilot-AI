@@ -2182,3 +2182,42 @@ label{letter-spacing:.01em}
   .mistake-summary>div{padding:10px 12px}
   .chat-feed{max-height:none}
 }
+
+/* ===== Proposed-design alignment pass (UI-only) ===== */
+.library-filter{max-width:520px;margin:14px 0 18px;box-shadow:var(--sp-shadow-sm)}
+.search-chips{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px}
+.search-chip{border:1px solid var(--sp-line-strong);background:#fff;color:#33507e;border-radius:999px;padding:8px 16px;min-height:38px;font-weight:700;font-size:.85rem;transition:background .15s,color .15s,border-color .15s}
+.search-chip:hover{border-color:#8fb0f5;background:#eef3ff}
+.search-chip.selected{background:linear-gradient(135deg,var(--sp-blue-deep),#3b62f3);border-color:transparent;color:#fff;box-shadow:0 4px 12px rgba(47,75,216,.28)}
+.perf-chart{width:100%;height:auto;display:block;margin-top:6px}
+.score-ring{position:relative;width:64px;height:64px;flex:0 0 auto;display:grid;place-items:center}
+.score-ring strong{position:absolute;font-size:.8rem;color:#166534}
+.mistake-summary{grid-template-columns:repeat(6,minmax(0,1fr))}
+.mistake-donut-tile{display:flex;flex-direction:column;align-items:center;gap:7px}
+.mistake-donut{width:62px;height:62px;border-radius:50%;display:grid;place-items:center;box-shadow:inset 0 0 0 1px rgba(13,34,80,.08)}
+.mistake-donut>span{background:#fff;border-radius:50%;width:38px;height:38px;display:grid;place-items:center;font-weight:800;font-size:.95rem;color:#182842}
+.file-drop{border:2px dashed #b9c8e2;border-radius:18px;background:#f8faff;transition:border-color .15s,background .15s}
+.file-drop:hover{border-color:#7ea6f7;background:#eef3ff}
+.upload-steps{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.upload-steps span{display:inline-flex;align-items:center;gap:8px;background:#eef3ff;border:1px solid #d7e5fb;color:#33507e;border-radius:999px;padding:8px 14px;font-size:.82rem;font-weight:700}
+.upload-steps svg{color:#2f6bff}
+@media(max-width:690px){
+  .mistake-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mistake-donut-tile{grid-column:span 2}
+  .mistake-donut{width:72px;height:72px}
+  .mistake-donut>span{width:44px;height:44px}
+  .search-chip{min-height:42px}
+  .perf-chart{min-height:120px}
+}
+/* Grid min-content guard: long nowrap text must never force a column
+   wider than the viewport (observed 628px course-row at 390px). */
+.dash-grid>*,.dashboard-columns>*,.stats-grid>*,.course-grid>*,.tool-grid>*,.settings-grid>*,.export-grid>*{min-width:0}
+.course-row-text{min-width:0}
+@media(max-width:690px){
+  .action-row{flex-wrap:wrap}
+  .course-band .action-row{gap:8px}
+}
+@media(max-width:690px){
+  .course-band-head{flex-direction:column;align-items:stretch}
+  .course-band .action-row{width:100%}
+}
