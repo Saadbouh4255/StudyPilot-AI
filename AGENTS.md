@@ -175,8 +175,12 @@ changes. Read them before editing backend or frontend code.
   (explicit unreadable marker); it must never take the container down.
   Tesseract (preferred when present, subprocess per page) may run with
   up to OCR_MAX_WORKERS (default 2) threads.
-- Production installs tesseract-ocr (fra/eng/ara) + poppler-utils via
-  apt in the Render build command so the light path is used there.
+- Production installs tesseract-ocr (fra/eng/ara) + poppler-utils in
+  the Render build by `apt-get download` + `dpkg-deb -x` into
+  `./.sysroot` (Render build fs is read-only for apt state/locks, so
+  `apt-get install` fails); the start command exports
+  TESSERACT_CMD/TESSDATA_PREFIX/LD_LIBRARY_PATH/PATH from there when
+  present. The RapidOCR child sets `oom_score_adj=1000` (sacrificial).
 - Extraction checkpoints per page into `Course.extraction_parts`
   (migration 0021) via `on_page`; `_extract_pdf_sections(completed=...)`
   resumes finished pages (incl. OCR results) after any restart.

@@ -21,6 +21,13 @@ for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
 def main(argv):
     if len(argv) != 2:
         return 3
+    # Sacrificial child: if the cgroup OOM killer must choose, it takes
+    # this process (424 MB RSS) rather than the web/worker parents.
+    try:
+        with open("/proc/self/oom_score_adj", "w") as fh:
+            fh.write("1000")
+    except OSError:
+        pass
     image_path = argv[1]
     try:
         from PIL import Image

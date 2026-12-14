@@ -7,11 +7,15 @@ services:
     branch: ui/ux-premium-polish
     # Tesseract + poppler give the worker a light subprocess OCR path
     # (RapidOCR needs >425 MB RSS/page and OOM-kills the 512 MiB free
-    # container). apt failure must never fail the build.
-    buildCommand: apt-get update -qq && apt-get install -y -qq poppler-utils tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng tesseract-ocr-ara || true; pip install -r requirements.txt && python manage.py migrate --noinput && python manage.py collectstatic --noinput
+    # container). Render's build fs is read-only for apt state, so the
+    # debs are downloaded (apt-get download, no root/lock needed) and
+    # extracted into ./.sysroot inside the project; the start command
+    # points TESSERACT_CMD/PATH/LD_LIBRARY_PATH at it when present.
+    # Any failure here must never fail the build (|| true).
+    buildCommand: mkdir -p .aptlists/partial .aptcache/archives/partial .sysroot; (apt-get -o Dir::State::lists=$PWD/.aptlists -o Dir::Cache::archives=$PWD/.aptcache/archives update -qq && PKGS=$(apt-cache -o Dir::State::lists=$PWD/.aptlists -o Dir::Cache::archives=$PWD/.aptcache/archives depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances --no-pre-depends tesseract-ocr poppler-utils tesseract-ocr-fra tesseract-ocr-eng tesseract-ocr-ara | grep -E "^[a-z0-9][a-z0-9.+-]+$" | sort -u) && apt-get -o Dir::State::lists=$PWD/.aptlists -o Dir::Cache::archives=$PWD/.aptcache/archives download $PKGS && for d in *.deb; do dpkg-deb -x "$d" .sysroot; done && rm -f *.deb) || true; pip install -r requirements.txt && python manage.py migrate --noinput && python manage.py collectstatic --noinput
     # Supervisor loop restarts the worker process if it ever exits
     # (throttled 5s), instead of silently losing background processing.
-    startCommand: bash -c 'while true; do python manage.py process_ai_jobs; echo "worker exited, restarting in 5s"; sleep 5; done & exec gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 600 --graceful-timeout 30'
+    startCommand: bash -c 'if [ -x $PWD/.sysroot/usr/bin/tesseract ]; then export PATH=$PWD/.sysroot/usr/bin:$PATH TESSERACT_CMD=$PWD/.sysroot/usr/bin/tesseract TESSDATA_PREFIX=$PWD/.sysroot/usr/share/tesseract-ocr/5/tessdata LD_LIBRARY_PATH=$PWD/.sysroot/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}; fi; while true; do python manage.py process_ai_jobs; echo "worker exited, restarting in 5s"; sleep 5; done & exec gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 600 --graceful-timeout 30'
     healthCheckPath: /api/status/
     autoDeploy: true
     envVars:
