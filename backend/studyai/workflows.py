@@ -296,10 +296,17 @@ def _validate_list_tolerant(items, fields, source, passages=None):
 def _validate(result, kind, source, passages=None):
     if kind == "analysis":
         _validate_item(result, ("summary", "source_quote"), source, passages)
-        for field in ("concepts", "revision_notes"):
-            if not isinstance(result.get(field), list) or not result[field]:
-                raise GroqError("invalid_response", "AI returned incomplete course material.")
-            result[field] = _validate_list_tolerant(result[field], ("title", "detail", "source_quote"), source, passages)
+        if not isinstance(result.get("concepts"), list) or not result["concepts"]:
+            raise GroqError("invalid_response", "AI returned incomplete course material.")
+        result["concepts"] = _validate_list_tolerant(
+            result["concepts"], ("title", "detail", "source_quote"), source, passages)
+        # Revision notes may legitimately be empty for thin sections
+        # (title/table-of-contents pages): require a list, tolerate empty.
+        if not isinstance(result.get("revision_notes"), list):
+            raise GroqError("invalid_response", "AI returned incomplete course material.")
+        result["revision_notes"] = _validate_list_tolerant(
+            result["revision_notes"], ("title", "detail", "source_quote"), source, passages,
+        ) if result["revision_notes"] else []
         # Optional (older stored analyses lack it): short memorable definitions.
         if "key_definitions" in result and result["key_definitions"] is not None:
             if not isinstance(result["key_definitions"], list):

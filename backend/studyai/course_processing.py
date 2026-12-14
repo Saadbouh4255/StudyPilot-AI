@@ -238,6 +238,16 @@ def process_course(course, *, service=None):
                 course.analysis_state = "queued"
                 course.analysis_retry_at = timezone.now() + timedelta(seconds=30 * course.analysis_retry_count)
                 course.analysis_error = "Temporary Groq interruption; the saved sections will be resumed."
+            elif exc.code in ("invalid_response", "invalid_json", "ungrounded_citation") \
+                    and course.analysis_retry_count < 3:
+                # A chunk the provider answered poorly (e.g. no concepts
+                # for a thin section) retries through the router once or
+                # twice — another provider/model may serve it — instead
+                # of failing the whole course on the first bad chunk.
+                course.analysis_retry_count += 1
+                course.analysis_state = "queued"
+                course.analysis_retry_at = timezone.now() + timedelta(seconds=30 * course.analysis_retry_count)
+                course.analysis_error = "A section needed another attempt; analysis will resume from saved sections."
             else:
                 course.analysis_state = "failed"
                 course.analysis_error = str(exc)[:250]

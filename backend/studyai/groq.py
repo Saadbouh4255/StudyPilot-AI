@@ -573,7 +573,7 @@ class GroqService(BaseAIService):
             )
         return max(_MIN_COMPLETION_TOKENS, min(int(requested or 1800), max_allowed, remaining))
 
-    def _request(self, method, path, *, payload=None, model_override=None):
+    def _request(self, method, path, *, payload=None, model_override=None, sleep_on_429=True):
         self._configured()
         effective_model = model_override or (payload or {}).get("model") or self.model
         is_catalog = path == "models"
@@ -646,7 +646,7 @@ class GroqService(BaseAIService):
                 # A 429 produced no completion: queue briefly and retry the
                 # same logical request once when the provider's own wait is
                 # short, instead of surfacing an error immediately.
-                if (wait is not None and wait <= 90 and not waited_for_429
+                if (sleep_on_429 and wait is not None and wait <= 90 and not waited_for_429
                         and attempt < attempts - 1):
                     waited_for_429 = True
                     self.sleep(float(wait))
@@ -738,7 +738,7 @@ class GroqService(BaseAIService):
         self._verify_for(self.model, structured=structured)
 
     def _completion_with_model(self, model, messages, *, json_mode=False, max_tokens=1800,
-                               retry_rejection=True):
+                               retry_rejection=True, sleep_on_429=True):
         max_allowed = self._state(model)["max_tokens"]
         budget = min(max_tokens, max_allowed)
         messages, budget = self._compact_messages_for_model(model, messages, budget)
@@ -748,7 +748,7 @@ class GroqService(BaseAIService):
             if json_mode:
                 payload["response_format"] = {"type": "json_object"}
             try:
-                data = self._request("POST", "chat/completions", payload=payload)
+                data = self._request("POST", "chat/completions", payload=payload, sleep_on_429=sleep_on_429)
             except GroqError as exc:
                 # Long structured outputs can fail provider JSON validation
                 # when truncated by the token budget; retry once with a
@@ -812,7 +812,12 @@ class GroqService(BaseAIService):
                 # Capability probes belong only to explicit diagnostics.
                 return self._completion_with_model(
                     model, messages, json_mode=json_mode, max_tokens=max_tokens,
-                    retry_rejection=index == len(chain) - 1)
+                    retry_rejection=index == len(chain) - 1,
+                    # Only the last model in the chain may sleep-retry a
+                    # 429 in-request; earlier models fail fast so the
+                    # next model/provider serves immediately (this was
+                    # up to ~90s of dead waiting per model on tutor/DNA).
+                    sleep_on_429=index == len(chain) - 1)
             except GroqError as exc:
                 if exc.code == "request_budget_exhausted" and last_exc is not None:
                     raise last_exc

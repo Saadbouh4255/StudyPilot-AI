@@ -214,7 +214,8 @@ class BuildServiceTests(TestCase):
                 self.assertNotIsInstance(service, AIRouter)
 
     def test_router_distribution_with_all_keys(self):
-        with override_settings(GEMINI_API_KEY="g-key", OPENROUTER_API_KEY="o-key"):
+        with override_settings(GEMINI_API_KEY="AIza" + "x" * 35,
+                               OPENROUTER_API_KEY="sk-or-v1-" + "a" * 64):
             expectations = {
                 "analysis": ["gemini", "openrouter", "groq"],
                 "quiz": ["groq", "openrouter", "gemini"],
@@ -231,6 +232,16 @@ class BuildServiceTests(TestCase):
                 self.assertIsInstance(router, AIRouter, feature)
                 names = [getattr(c, "provider_name", "groq") for c in router.candidates]
                 self.assertEqual(names, order, feature)
+
+    def test_malformed_provider_keys_are_ignored(self):
+        # Regression (.env paste corruption): garbage key values must
+        # exclude the candidate instead of producing doomed API calls.
+        with override_settings(GEMINI_API_KEY="some pasted prose not a key",
+                               OPENROUTER_API_KEY="sk-or-v1-short"):
+            router = build_service("knowledge_dna")
+            names = [getattr(c, "provider_name", "groq") for c in getattr(router, "candidates", [router])]
+            self.assertNotIn("gemini", names)
+            self.assertNotIn("openrouter", names)
 
     def test_record_usage_decrements_tracked_remaining(self):
         scheduler = get_scheduler()

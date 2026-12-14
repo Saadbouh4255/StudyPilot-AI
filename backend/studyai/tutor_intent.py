@@ -154,9 +154,17 @@ _META_TOKENS = {
 }
 
 
+_COURSE_SELF_PHRASES = (
+    "this course", "the course", "ce cours", "le cours", "هذا المقرر", "المقرر",
+)
+
+
 def is_course_relevant(details, history, course_content):
     """True when the request (or recent conversation) shares vocabulary
     with the course. Ambiguous short follow-ups stay relevant."""
+    lowered_details = (details or "").casefold()
+    if any(phrase in lowered_details for phrase in _COURSE_SELF_PHRASES):
+        return True  # meta-questions about the course itself ("What is this course about?")
     tokens = _support_tokens(details or "") - _META_TOKENS
     for entry in (history or [])[-4:]:
         if isinstance(entry, dict) and isinstance(entry.get("content"), str):

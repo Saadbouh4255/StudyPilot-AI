@@ -383,9 +383,12 @@ class GroqServiceTests(SimpleTestCase):
         with self.assertRaises(GroqError) as error:
             run_task("quiz", SOURCE, service=service, question_count=2)
         self.assertEqual(error.exception.code, "rate_limited")
-        self.assertEqual(error.exception.retry_after, 7)
+        # Fail-fast policy: non-last models no longer sleep-retry a 429
+        # in-request; the soonest genuine retry (3s) wins over the later
+        # model's 7s when the budget stops the chain.
+        self.assertEqual(error.exception.retry_after, 3)
         self.assertEqual(session.request.call_count, 2)
-        service.sleep.assert_called_once_with(3.0)
+        service.sleep.assert_not_called()
 
 
 class WorkflowTests(SimpleTestCase):

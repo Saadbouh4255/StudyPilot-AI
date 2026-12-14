@@ -95,6 +95,51 @@ class LongCourseTests(TestCase):
         process_course(course, service=service)
         self.assertEqual(statistics(self.user)["xp"], 20)
 
+    def test_worker_retries_invalid_chunk_then_succeeds(self):
+        # Regression (c2-NoSQL live failure): a chunk the provider
+        # answers poorly (invalid_response) must queue a bounded retry
+        # through the router, not fail the whole course terminally.
+        course = self.queued_course()
+        service = Mock()
+        calls = {"n": 0}
+
+        def flaky(system, user, **kwargs):
+            calls["n"] += 1
+            if calls["n"] <= 2:  # exhaust run_task's own 2 attempts first
+                raise GroqError("invalid_response", "AI returned incomplete course material.")
+            return grounded_reply(system, user, **kwargs)
+
+        service.chat.side_effect = flaky
+        process_course(course, service=service)
+        course.refresh_from_db()
+        self.assertEqual(course.analysis_state, "queued")
+        self.assertEqual(course.analysis_progress, 0)
+        self.assertEqual(course.analysis_retry_count, 1)
+        self.assertGreater(course.analysis_retry_at, timezone.now())
+
+        course.analysis_state = "processing"
+        course.save(update_fields=["analysis_state"])
+        process_course(course, service=service)
+        course.refresh_from_db()
+        self.assertEqual(course.analysis_state, "ready")
+        self.assertEqual(course.analysis_progress, course.analysis_total)
+
+    def test_thin_section_without_revision_notes_validates(self):
+        # Regression: title/table-of-contents chunks legitimately have
+        # no revision notes; analysis validation must tolerate that.
+        course = self.queued_course()
+        service = Mock()
+
+        def thin(system, user, **kwargs):
+            reply = grounded_reply(system, user, **kwargs)
+            reply["revision_notes"] = []
+            return reply
+
+        service.chat.side_effect = thin
+        process_course(course, service=service)
+        course.refresh_from_db()
+        self.assertEqual(course.analysis_state, "ready")
+
     @patch("studyai.course_processing.get_service")
     def test_worker_command_completes_queued_course_and_status_is_private(self, get_service):
         course = self.queued_course()
@@ -159,7 +204,10 @@ class LongCourseTests(TestCase):
         process_course(course, service=Mock())
         course.refresh_from_db()
         self.assertEqual(task.call_count, 2)
-        self.assertEqual(course.analysis_state, "failed")
+        # Invalid chunks now queue a bounded retry instead of failing the
+        # course terminally; saved progress is preserved either way.
+        self.assertEqual(course.analysis_state, "queued")
+        self.assertEqual(course.analysis_retry_count, 1)
         self.assertEqual(course.analysis_parts, [first_part])
 
     @patch("studyai.course_processing.get_service")
@@ -184,14 +232,18 @@ class LongCourseTests(TestCase):
         service.chat.side_effect = GroqError("invalid_response", "Groq returned invalid JSON.")
         process_course(course, service=service)
         course.refresh_from_db()
-        self.assertEqual(course.analysis_state, "failed")
-        self.assertEqual(statistics(self.user)["xp"], 0)
-        response = self.client.post(f"/api/courses/{course.id}/retry/")
-        self.assertEqual(response.status_code, 202)
-        course.refresh_from_db()
         self.assertEqual(course.analysis_state, "queued")
+        self.assertEqual(course.analysis_retry_count, 1)
+        self.assertEqual(statistics(self.user)["xp"], 0)
         self.assertEqual(course.analysis_progress, 0)
         self.assertEqual(self.client.get(f"/api/export/?type=summary&course_id={course.id}").status_code, 409)
+        # Worker retry from saved progress now completes the course.
+        service.chat.side_effect = grounded_reply
+        course.analysis_state = "processing"
+        course.save(update_fields=["analysis_state"])
+        process_course(course, service=service)
+        course.refresh_from_db()
+        self.assertEqual(course.analysis_state, "ready")
 
     def test_long_pdf_upload_accepts_full_text_then_worker_finishes(self):
         pdf = BytesIO()

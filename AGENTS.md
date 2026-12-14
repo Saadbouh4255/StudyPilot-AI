@@ -17,6 +17,17 @@ changes. Read them before editing backend or frontend code.
   (by id/title from that session only) and remove temporary test files
   from the repo tree before committing. Never delete pre-existing user data.
 - Back up `backend/db.sqlite3` to `/tmp/opencode/` before applying migrations.
+- `.env` hygiene: exactly one assignment per key; NEVER paste chat/prompt
+  text into `backend/.env` (observed 2026-12-14: a paste overwrote the
+  OpenRouter key line and appended ~300 lines of prose). After editing
+  keys, verify only lengths/formats (never print values) and check for
+  duplicate assignments. The router ignores malformed provider keys
+  (`providers._key_looks_valid`) with a server-log warning — if a provider
+  suddenly disappears from routing, check `.env` integrity first.
+- Provider fail-fast: only the LAST model in a chain may sleep-retry a
+  429 in-request (`sleep_on_429`); earlier models fail fast to the next
+  model/provider. A 6h-class cooldown must never surface as the user
+  message when a genuine shorter retry exists (`_pick_error`).
 
 ## Process discipline
 

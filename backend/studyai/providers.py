@@ -22,7 +22,9 @@ Design notes
 """
 
 import json
+import logging
 import math
+import re
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -601,6 +603,25 @@ class AIRouter(BaseAIService):
         raise last_exc
 
 
+logger = logging.getLogger(__name__)
+
+
+def _key_looks_valid(provider, key):
+    """Format sanity for provider keys (values are never logged).
+
+    Guards against the observed failure mode of `.env` corruption
+    (pasted prose overwriting a key line): a malformed key is ignored
+    with a server-log warning instead of producing doomed API calls.
+    """
+    value = (key or "").strip()
+    if provider == "openrouter":
+        return bool(re.fullmatch(r"sk-or-v1-[0-9a-f]{64}", value))
+    if provider == "gemini":
+        return (len(value) >= 39 and not any(c.isspace() for c in value)
+                and (value.startswith("AQ.") or value.startswith("AIza")))
+    return bool(value)
+
+
 def build_service(feature=None, priority=None):
     """Build the routed service for a feature from configured providers.
 
@@ -615,12 +636,22 @@ def build_service(feature=None, priority=None):
             candidates.append(GroqService(feature=feature, priority=priority))
         elif provider == "gemini":
             key = (getattr(settings, "GEMINI_API_KEY", "") or "").strip()
-            if key:
+            if key and _key_looks_valid(provider, key):
                 candidates.append(GeminiService(key=key, feature=feature, priority=priority))
+            elif key:
+                logger.warning(
+                    "GEMINI_API_KEY in backend/.env looks malformed (length %d) — "
+                    "ignoring the Gemini candidate. Check for duplicate assignments "
+                    "or accidentally pasted text.", len(key))
         elif provider == "openrouter":
             key = (getattr(settings, "OPENROUTER_API_KEY", "") or "").strip()
-            if key:
+            if key and _key_looks_valid(provider, key):
                 candidates.append(OpenRouterService(key=key, feature=feature, priority=priority))
+            elif key:
+                logger.warning(
+                    "OPENROUTER_API_KEY in backend/.env looks malformed (length %d) — "
+                    "ignoring the OpenRouter candidate. Check for duplicate assignments "
+                    "or accidentally pasted text.", len(key))
     if not candidates:
         return GroqService(feature=feature, priority=priority)
     if len(candidates) == 1:

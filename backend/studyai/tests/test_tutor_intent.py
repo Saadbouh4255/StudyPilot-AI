@@ -45,6 +45,11 @@ class SocialDetectionTests(TestCase):
             "Explique-moi ça davantage",
             [{"role": "user", "content": "What is gravity?"}],
             SOURCE))
+        # Meta-questions about the course itself stay course-scoped even
+        # with zero vocabulary overlap (tiny/scanned courses).
+        self.assertTrue(is_course_relevant(
+            "What is this course about? Name one key idea from the text.", [], SOURCE))
+        self.assertTrue(is_course_relevant("De quoi parle ce cours ?", [], SOURCE))
 
 
 class TutorIntentEndpointTests(TestCase):

@@ -121,15 +121,12 @@ when a course itself repeats sections (dedupe is by exact title).
 
 ## 7. Remaining limitations (honest)
 
-0. **OpenRouter key currently empty in `backend/.env`** (detected during
-   this audit): an accidental paste overwrote the `OPENROUTER_API_KEY`
-   line with prompt prose; the file was cleaned to legitimate assignments
-   (backup: `/tmp/opencode/env-backup-pre-cleanup`) with an empty
-   placeholder. The key was verified valid (`sk-or-v1-…`, free tier)
-   earlier the same day before the accident. **Action for the user:**
-   re-paste `OPENROUTER_API_KEY` into `backend/.env`, then restart +
-   one minimal verification call. Until then routing uses
-   Gemini+Groq only, with no functional loss observed.
+0. ~~OpenRouter key empty in `.env`~~ **Resolved same day**: user
+   re-pasted the key; format and free-tier status re-verified
+   (`sk-or-v1-…`, `/auth/key` 200). A format guard now ignores malformed
+   keys with a log warning, and AGENTS.md forbids prose pastes into
+   `.env`. Remaining OpenRouter failures are upstream free-model 429s,
+   absorbed by fallback.
 
 - Groq free TPM (8k/min) still bounds analysis/quiz latency when Gemini
   or OpenRouter are momentarily saturated (analysis 93 s, DNA 134 s in
@@ -162,6 +159,50 @@ when a course itself repeats sections (dedupe is by exact title).
 9. Sidebar Exam Rescue → generate a plan (120 min → tasks fill the time).
 10. Language switcher FR/AR spot-check; refresh page mid-quiz (progress
     survives).
+
+## Addendum — second verification pass (same day)
+
+Root-cause work on the slow steps from §3, then a fresh sequential run
+(same script, fresh account, no quota resets between features):
+
+| Step | Before | After | Cause fixed |
+|---|---|---|---|
+| AI Tutor (API) | 62.8 s | 1.9 s | Non-last chain models no longer sleep-retry 429s in-request (`sleep_on_429` only on last model); cooled models skipped instantly |
+| Knowledge DNA | 134.1 s | 2.5 s | Same fail-fast + Gemini healthy |
+| Mistake Diagnosis | 79.3 s | 12.7 s | Same |
+| Smart Quiz | 75.9 s | 117.3 s | Variance: 14 questions planned (was 10), Groq TPM contention; 60 s rule intact in UI |
+| Course Analysis | 93.4 s | 289.1 s step | Step includes queueing behind a resumed prior course after a process restart (worker is sequential); pure Gemini chunk call measured 0.9 s |
+| Weaknesses | 6.2 s | 68.3 s | Provider fallthrough waits that run (Groq TPM) |
+| Offline Pack | 8.6 s | 85.7 s (1 retry) | 429 retry-after respected, then success |
+
+New defects found & fixed in this pass (real calls):
+- **Thin-section analysis rejection**: `c2 - NoSQL.pdf` first chunk
+  (title/contents) legitimately has no revision notes → validation
+  failed the whole course. Revision notes are now tolerant-empty;
+  invalid chunks get a bounded worker retry (3) through the router
+  instead of terminal failure. Verified live: NoSQL analysis completes
+  (19 concepts, verbatim French quotes, code examples preserved).
+- **Tutor meta-question misrouting**: "What is this course about?" on a
+  tiny scanned course was deemed unrelated (no lexical overlap) and
+  answered with "I don't have access…". Course-self phrases
+  (this course / ce cours / المقرر) now stay course-scoped. Verified live
+  on the OCR course.
+- **`.env` corruption**: a paste overwrote the OpenRouter key line and
+  appended ~300 prose lines. File cleaned (backup in
+  `/tmp/opencode/env-backup-pre-cleanup`), format guard added (malformed
+  keys ignored with a warning, never logged), AGENTS.md hygiene rules
+  added. The user re-pasted the key; format re-verified
+  (`sk-or-v1-…`, free tier). Remaining OpenRouter 429s are upstream
+  free-model saturation, absorbed by fallback.
+- **Scanned PDF live**: image-only PDF → OCR extraction (309 chars) →
+  analysis ready in 8.2 s. **[API]**
+
+Chrome second pass: login/onboarding (second test account), dashboard,
+course overview (NoSQL, Arabic UI), quiz/tutor tabs, FR + AR switches —
+zero console errors throughout. Test accounts deleted afterwards.
+
+Suites after all fixes: backend **273/273**, frontend **59/59**, build
+pass (332 total; +3 regression tests this pass).
 
 ## 9. Verdict
 
