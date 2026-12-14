@@ -59,6 +59,12 @@ class PremiumTests(TestCase):
         }), content_type="application/json", HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value).status_code, 200)
         self.assertEqual(client.get("/api/auth/me/").json()["username"], "fresh_student")
 
+    def test_me_anonymous_returns_200_not_401(self):
+        # Boot probe while signed out must not surface as a console 401.
+        response = Client().get("/api/auth/me/")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["authenticated"])
+
     def test_first_login_onboarding_personalizes_dashboard_and_ai_language(self):
         self.assertEqual(self.client.get("/api/auth/me/").json()["onboarded"], False)
         self.assertEqual(self.post("/api/onboarding/", {

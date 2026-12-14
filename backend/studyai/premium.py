@@ -118,8 +118,12 @@ def sign_out(request):
 
 
 @require_GET
-@authenticated
 def me(request):
+    # Anonymous probe at app boot: answer 200 (not 401) so the console
+    # stays clean for signed-out visits. The frontend treats a payload
+    # without a username as signed out.
+    if not request.user.is_authenticated:
+        return JsonResponse({"authenticated": False})
     return JsonResponse(profile_data(request.user))
 
 

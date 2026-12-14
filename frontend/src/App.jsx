@@ -2491,6 +2491,7 @@ export default function App() {
   }
   useEffect(() => {
     api('/auth/csrf/').then(() => api('/auth/me/')).then((current) => {
+      if (!current?.username) { setUser(null); return }
       setUser(current)
       if (current.onboarded) refresh().catch((error) => setNotice(error.message))
     }).catch(() => setUser(null))
