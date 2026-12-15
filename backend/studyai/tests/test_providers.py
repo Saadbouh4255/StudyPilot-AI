@@ -55,6 +55,22 @@ class GeminiAdapterTests(SimpleTestCase):
         self.assertEqual(payload["generationConfig"]["responseMimeType"], "application/json")
         self.assertEqual(payload["systemInstruction"]["parts"][0]["text"], "sys")
 
+    def test_pick_error_prefers_short_synthesized_retry_over_daily_real_error(self):
+        # Regression (2026-12-15 prod tutor outage): Groq models skipped
+        # with a ~13s synthesized retry were masked by a real Gemini
+        # daily-quota error, so the frontend never retried and questions
+        # failed instantly while greetings (no provider call) worked.
+        from studyai.groq import GroqError, _pick_error
+
+        daily = GroqError("quota_exceeded", "daily", 429, retry_after=20000, rate_limit_kind="daily")
+        short_skip = GroqError("rate_limited", "skip", 429, retry_after=13, rate_limit_kind="tokens")
+        short_skip._synthesized = True
+        self.assertIs(_pick_error(daily, short_skip), short_skip)
+        self.assertIs(_pick_error(short_skip, daily), short_skip)
+        # A genuinely sooner real error still wins over a synthesized skip.
+        soon_real = GroqError("rate_limited", "soon", 429, retry_after=30)
+        self.assertIs(_pick_error(daily, soon_real), soon_real)
+
     def test_daily_429_maps_kind(self):
         session = Mock()
         session.post.return_value = FakeResponse(status_code=429, body={

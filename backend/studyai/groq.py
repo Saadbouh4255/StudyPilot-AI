@@ -185,8 +185,16 @@ def _pick_error(current, new):
     new_synth = getattr(new, "_synthesized", False)
     cur_synth = getattr(current, "_synthesized", False)
     if new_synth and not cur_synth:
+        # A short synthesized skip (e.g. Groq bucket refills in <2 min)
+        # beats a real error whose retry is far away (daily cooldown):
+        # surfacing the daily error blocks the frontend's bounded retry
+        # and fails a request that would succeed moments later.
+        if _wait(new) <= 120 and _wait(current) > 300:
+            return new
         return current
     if cur_synth and not new_synth:
+        if _wait(current) <= 120 and _wait(new) > 300:
+            return current
         return new
     return new if _wait(new) < _wait(current) else current
 
