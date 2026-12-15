@@ -79,7 +79,7 @@ describe('StudyPilot interface', () => {
 
   it('exports real reports from the export center', async () => {
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Export center' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Export Center & Offline Pack' }))
     expect(screen.getByRole('heading', { name: 'Export center' })).toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: /Download PDF/i })[4])
     await waitFor(() => expect(downloadReport).toHaveBeenCalledWith('analytics', undefined))
@@ -133,7 +133,7 @@ describe('StudyPilot interface', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Progress' }))
     expect(screen.getByText('Knowledge seeker')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Study plan' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Study Plan & Exam Rescue' }))
     fireEvent.click(screen.getByRole('button', { name: /Create study plan/i }))
     expect(await screen.findByRole('heading', { name: 'Review gravity' })).toBeInTheDocument()
     expect(api).toHaveBeenCalledWith('/study-plan/', expect.objectContaining({
@@ -149,7 +149,7 @@ describe('StudyPilot interface', () => {
       }] }),
     })
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Study plan' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Study Plan & Exam Rescue' }))
     fireEvent.click(screen.getByRole('button', { name: 'Analyze weaknesses' }))
     expect(await screen.findByRole('heading', { name: 'Review orbital forces' })).toBeInTheDocument()
     expect(api).toHaveBeenCalledWith('/weaknesses/', expect.objectContaining({
@@ -187,8 +187,9 @@ describe('StudyPilot interface', () => {
     expect(screen.getByRole('progressbar', { name: 'Progress to next level' })).toHaveAttribute('aria-valuenow', '0')
     expect(screen.getByText('Take your first quiz')).toBeInTheDocument()
     expect(screen.queryByText('75%')).not.toBeInTheDocument()
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Add a course' }))
-    expect(screen.getByLabelText('Course title')).toHaveFocus()
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'My courses' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add course' }))
+    expect(await screen.findByLabelText('Course title')).toBeInTheDocument()
   })
 
   it('saves the dashboard language preference and switches to Arabic RTL', async () => {

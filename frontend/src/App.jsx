@@ -12,13 +12,13 @@ import { savePack as saveOfflinePackDb, getPack as getOfflinePackDb, removePack 
 
 const words = {
   en: { dashboard: 'Dashboard', courses: 'My courses', search: 'Search', progress: 'Progress',
-    plan: 'Study plan', exports: 'Export center', preferences: 'Preferences', welcome: 'Welcome back', signout: 'Sign out',
+    plan: 'Study Plan & Exam Rescue', exports: 'Export Center & Offline Pack', preferences: 'Preferences', welcome: 'Welcome back', signout: 'Sign out',
     dna: 'Knowledge DNA', mistakes: 'Mistake Detective', teachback: 'Teach Back AI', examrescue: 'Exam Rescue Mode', offlinepack: 'Offline Study Pack', tools: 'Tools', addCourse: 'Add a course', tutor: 'AI Tutor', aiTutor: 'AI Tutor', workspaceLabel: 'Workspace', learningToolsLabel: 'Learning tools', yourWorkspace: 'Your workspace', searchAnything: 'Search anything...', skipToMain: 'Skip to main content', loadingSpace: 'Loading your space...', mainNav: 'Main navigation', closeMenu: 'Close menu', openMenu: 'Open menu', progressNextLevel: 'Progress to next level', searchAllMaterials: 'Search all learning materials', languageLabel: 'Language', mobileNavLabel: 'Mobile navigation', loadingLabel: 'Loading', madeForLearn: 'Made for the way you learn.' },
   fr: { dashboard: 'Tableau de bord', courses: 'Mes cours', search: 'Recherche', progress: 'Progrès',
-    plan: 'Plan de révision', exports: "Centre d'export", preferences: 'Préférences', welcome: 'Bon retour', signout: 'Déconnexion',
+    plan: 'Plan d’étude et révision d’urgence', exports: 'Centre d’export et pack hors ligne', preferences: 'Préférences', welcome: 'Bon retour', signout: 'Déconnexion',
     dna: 'ADN des connaissances', mistakes: "Détective d'erreurs", teachback: 'Teach Back AI', examrescue: 'Mode Exam Rescue', offlinepack: 'Pack hors ligne', tools: 'Outils', addCourse: 'Ajouter un cours', tutor: 'Tuteur IA', aiTutor: 'Tuteur IA', workspaceLabel: 'Espace de travail', learningToolsLabel: 'Outils d’apprentissage', yourWorkspace: 'Votre espace', searchAnything: 'Rechercher...', skipToMain: 'Aller au contenu principal', loadingSpace: 'Chargement de votre espace...', mainNav: 'Navigation principale', closeMenu: 'Fermer le menu', openMenu: 'Ouvrir le menu', progressNextLevel: 'Progression vers le niveau suivant', searchAllMaterials: 'Rechercher dans tous vos supports', languageLabel: 'Langue', mobileNavLabel: 'Navigation mobile', loadingLabel: 'Chargement', madeForLearn: 'Conçu pour votre façon d’apprendre.' },
   ar: { dashboard: 'لوحة التحكم', courses: 'دوراتي', search: 'بحث', progress: 'تقدمي',
-    plan: 'خطة الدراسة', exports: 'مركز التصدير', preferences: 'التفضيلات', welcome: 'مرحبًا بعودتك', signout: 'تسجيل الخروج',
+    plan: 'خطة الدراسة والإنقاذ قبل الامتحان', exports: 'مركز التصدير وحزمة دون اتصال', preferences: 'التفضيلات', welcome: 'مرحبًا بعودتك', signout: 'تسجيل الخروج',
     dna: 'خريطة المعرفة', mistakes: 'محقق الأخطاء', teachback: 'علّم الذكاء الاصطناعي', examrescue: 'إنقاذ الامتحان', offlinepack: 'حزمة دون اتصال', tools: 'الأدوات', addCourse: 'إضافة مقرر', tutor: 'المعلم الذكي', aiTutor: 'المعلم الذكي', workspaceLabel: 'مساحة العمل', learningToolsLabel: 'أدوات التعلم', yourWorkspace: 'مساحة عملك', searchAnything: 'ابحث عن أي شيء...', skipToMain: 'تخطَّ إلى المحتوى الرئيسي', loadingSpace: 'جارٍ تحميل مساحتك...', mainNav: 'التنقل الرئيسي', closeMenu: 'إغلاق القائمة', openMenu: 'فتح القائمة', progressNextLevel: 'التقدم نحو المستوى التالي', searchAllMaterials: 'البحث في جميع المواد', languageLabel: 'اللغة', mobileNavLabel: 'التنقل عبر الجوال', loadingLabel: 'جارٍ التحميل', madeForLearn: 'صُنع ليتناسب مع طريقة تعلمك.' },
 }
 // Student-facing copy for loading / waiting / error states, fully localized.
@@ -2858,8 +2858,8 @@ export default function App() {
     : view === 'courses' && currentCourse && selectedCourseTab === 4 ? 'dna'
     : view === 'courses' && currentCourse && selectedCourseTab === 3 && courseToolOptions.tutorMode === 'teach_back' ? 'teachback'
     : view === 'courses' ? 'courses'
-    : view === 'plan' ? (planModeIntent === 'exam_rescue' ? 'examrescue' : 'plan')
-    : view === 'exports' ? (exportOfflineFocus ? 'offlinepack' : 'exports')
+    : view === 'plan' ? 'plan'
+    : view === 'exports' ? 'exports'
     : view
   const pendingToolText = pendingTool ? {
     teachback: {
@@ -2878,13 +2878,10 @@ export default function App() {
       {navigation.filter((item) => ['dashboard', 'courses', 'search', 'progress', 'tutor', 'plan'].includes(item.id)).map(({ id, icon: Icon, label }) => <button key={id}
         className={`nav-item ${activeNav === id ? 'active' : ''}`} aria-current={activeNav === id ? 'page' : undefined}
         onClick={() => navigate(id)}><Icon size={20} strokeWidth={1.9} /><span>{t[label]}</span></button>)}
-        <button className="nav-item" onClick={() => navigate('courses', { focusCourseTitle: true })}><Plus size={20} strokeWidth={1.9} /><span>{t.addCourse || 'Add a course'}</span></button>
       <div className="sidebar-label">{t.learningToolsLabel}</div>
         <button type="button" className={`nav-item ${activeNav === 'dna' ? 'active' : ''}`} aria-current={activeNav === 'dna' ? 'page' : undefined} onClick={() => openToolCourse(4, {}, 'dna')}><Brain size={20} strokeWidth={1.9} /><span>{t.dna}</span></button>
         <button type="button" className={`nav-item ${activeNav === 'mistakes' ? 'active' : ''}`} aria-current={activeNav === 'mistakes' ? 'page' : undefined} onClick={() => openMistakes()}><FileQuestion size={20} strokeWidth={1.9} /><span>{t.mistakes}</span></button>
         <button type="button" className={`nav-item ${activeNav === 'teachback' ? 'active' : ''}`} aria-current={activeNav === 'teachback' ? 'page' : undefined} onClick={() => openToolCourse(3, { tutorMode: 'teach_back' }, 'teachback')}><MessageCircle size={20} strokeWidth={1.9} /><span>{t.teachback}</span></button>
-        <button type="button" className={`nav-item ${activeNav === 'examrescue' ? 'active' : ''}`} aria-current={activeNav === 'examrescue' ? 'page' : undefined} onClick={() => navigate('plan', { planMode: 'exam_rescue' })}><Clock3 size={20} strokeWidth={1.9} /><span>{t.examrescue}</span></button>
-        <button type="button" className={`nav-item ${activeNav === 'offlinepack' ? 'active' : ''}`} aria-current={activeNav === 'offlinepack' ? 'page' : undefined} onClick={() => navigate('exports', { offlineFocus: true })}><Download size={20} strokeWidth={1.9} /><span>{t.offlinepack}</span></button>
       {navigation.filter((item) => ['exports', 'preferences'].includes(item.id)).map(({ id, icon: Icon, label }) => <button key={id}
         className={`nav-item ${activeNav === id ? 'active' : ''}`} aria-current={activeNav === id ? 'page' : undefined}
         onClick={() => navigate(id)}><Icon size={20} strokeWidth={1.9} /><span>{t[label]}</span></button>)}

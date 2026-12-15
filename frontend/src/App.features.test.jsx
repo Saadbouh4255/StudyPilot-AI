@@ -76,7 +76,7 @@ describe('Phase C-G UI integration', () => {
   it('shows Exam Rescue mode and creates exam rescue plan', async () => {
     mockBackend({ '/exam-rescue/': async () => ({ exam_plan_id: 'p1', exam_at: '2026-12-20T09:00:00Z', timezone: 'UTC', available_minutes: 60, tasks: [{ task_type: 'review', duration_minutes: 30, status: 'pending' }] }) })
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Study plan' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Study Plan & Exam Rescue' }))
     fireEvent.click(screen.getByRole('button', { name: 'Exam Rescue' }))
     fireEvent.change(screen.getByLabelText('Exam date and time'), { target: { value: '2026-12-20T09:00' } })
     fireEvent.click(screen.getByRole('button', { name: /Create Exam Rescue plan/i }))
@@ -96,7 +96,7 @@ describe('Phase C-G UI integration', () => {
       },
     })
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Study plan' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Study Plan & Exam Rescue' }))
     expect(await screen.findByRole('heading', { name: 'Cached gravity recommendation' })).toBeInTheDocument()
     expect(api.mock.calls.some(([path, options]) => path === '/recommendations/' && options?.method === 'POST')).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: /Get recommendations/ }))
@@ -118,7 +118,7 @@ describe('Phase C-G UI integration', () => {
       },
     })
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Study plan' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Study Plan & Exam Rescue' }))
     fireEvent.click(await screen.findByRole('button', { name: /Get recommendations/ }))
     expect(await screen.findByRole('heading', { name: 'Recovered recommendation' })).toBeInTheDocument()
     expect(attempts).toBe(2)
@@ -132,7 +132,7 @@ describe('Phase C-G UI integration', () => {
       '/recommendations/': async () => ({ items: [{ title: 'Simultaneous recommendation', detail: 'Practice orbits.', source_quote: 'Gravity keeps planets in orbit.' }], cached: false }),
     })
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Study plan' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Study Plan & Exam Rescue' }))
     fireEvent.click(screen.getByRole('button', { name: /Analyze weaknesses/ }))
     await waitFor(() => expect(screen.getByRole('button', { name: /Get recommendations/ })).not.toBeDisabled())
     fireEvent.click(screen.getByRole('button', { name: /Get recommendations/ }))
@@ -146,7 +146,7 @@ describe('Phase C-G UI integration', () => {
 
   it('saves offline study pack from export center', async () => {
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Export center' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Export Center & Offline Pack' }))
     fireEvent.click(screen.getByRole('button', { name: /Save offline pack/i }))
     expect(await screen.findByText(/Offline pack saved/)).toBeInTheDocument()
     expect(localStorage.getItem('studypilot.offline.learner')).toContain('Physics')
@@ -288,20 +288,19 @@ describe('Phase C-G UI integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Teach Back AI' }))
     expect(await screen.findByRole('tab', { name: 'AI tutor' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('button', { name: 'Teach Back' })).toHaveClass('selected')
-    fireEvent.click(screen.getByRole('button', { name: 'Exam Rescue Mode' }))
+    // Consolidated sidebar: one entry serves Study Plan + Exam Rescue.
+    expect(screen.queryByRole('button', { name: 'Exam Rescue Mode' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Study Plan & Exam Rescue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Exam Rescue' }))
     expect(screen.getByRole('button', { name: 'Exam Rescue' })).toHaveClass('selected')
     expect(document.querySelectorAll('.nav-item.active')).toHaveLength(1)
-    expect(document.querySelector('.nav-item.active')?.textContent).toContain('Exam Rescue')
-    fireEvent.click(screen.getByRole('button', { name: 'Offline Study Pack' }))
+    expect(document.querySelector('.nav-item.active')?.textContent).toContain('Study Plan & Exam Rescue')
+    // Consolidated sidebar: one entry serves Export Center + Offline Pack.
+    expect(screen.queryByRole('button', { name: 'Offline Study Pack' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Export Center & Offline Pack' }))
     expect(await screen.findByRole('heading', { name: 'Available offline' })).toBeInTheDocument()
     expect(document.querySelectorAll('.nav-item.active')).toHaveLength(1)
-    expect(document.querySelector('.nav-item.active')?.textContent).toContain('Offline Study Pack')
-    fireEvent.click(screen.getByRole('button', { name: 'Export center' }))
-    expect(document.querySelectorAll('.nav-item.active')).toHaveLength(1)
-    expect(document.querySelector('.nav-item.active')?.textContent).toContain('Export center')
-    fireEvent.click(screen.getByRole('button', { name: 'Study plan' }))
-    expect(document.querySelectorAll('.nav-item.active')).toHaveLength(1)
-    expect(document.querySelector('.nav-item.active')?.textContent).toContain('Study plan')
+    expect(document.querySelector('.nav-item.active')?.textContent).toContain('Export Center & Offline Pack')
   })
 
   it('Teach Back sidebar asks for a course when several are available, then opens Teach Back mode', async () => {
@@ -462,7 +461,7 @@ describe('Phase C-G UI integration', () => {
       },
     })
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Plan de révision' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Plan d’étude et révision d’urgence' }))
     fireEvent.click(await screen.findByRole('button', { name: /Analyser les points faibles/ }))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('format pris en charge')
@@ -507,7 +506,7 @@ describe('Phase C-G UI integration', () => {
       },
     })
     render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'خطة الدراسة' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'خطة الدراسة والإنقاذ قبل الامتحان' }))
     fireEvent.click(await screen.findByRole('button', { name: /حلّل نقاط الضعف/ }))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('الخدمة اليومي')
