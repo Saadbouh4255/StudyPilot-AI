@@ -9,7 +9,7 @@ import unicodedata
 from contextlib import nullcontext
 
 from .groq import (
-    BaseAIService, GroqError, GroqService, MODEL_LIMITS, _request_budget,
+    BaseAIService, GroqError, GroqService, MODEL_LIMITS, _pick_error, _request_budget,
     bounded_completion, completion_budget, conservative_token_estimate,
     get_service, parse_json_object,
 )
@@ -839,6 +839,29 @@ def run_smart_plan(course_text, language="en", *, service=None, known_titles=Non
     return {"question_count": count, "topics": topics}
 
 
+# Availability errors where the next candidate may still serve the same
+# request (mirrors providers.FALLBACK_CODES, incl. malformed output).
+_STREAM_FALLBACK_CODES = {
+    "rate_limited", "quota_deferred", "provider_rejected",
+    "unsupported_model", "context_too_large", "timeout", "network_error",
+    "provider_error", "missing_api_key", "missing_model",
+    "response_truncated", "provider_restricted", "invalid_api_key",
+    "invalid_json",
+}
+
+
+def _stream_candidates(client):
+    """Provider candidates to try for a streamed call, in order.
+
+    A multi-provider router exposes its adapters via ``candidates``;
+    anything else (a single adapter, a test fake) is tried as-is.
+    """
+    candidates = getattr(client, "candidates", None)
+    if isinstance(candidates, (list, tuple)) and candidates:
+        return list(candidates)
+    return [client]
+
+
 def run_tutor_stream(course_text, language="en", *, details="", history=None, service=None, shared_context=None):
     """Stream a tutor answer token-by-token, yielding answer-text deltas.
 
@@ -861,18 +884,36 @@ def run_tutor_stream(course_text, language="en", *, details="", history=None, se
         details, history, language if language != "auto" else "en")
     system = _system_prompt("tutor", language)
     client = service or get_service("tutor")
-    course_text, passages = _fit_passages_for_client(client, course_text, details, history, system, shared_context, 6144)
-    prompt = _user_prompt(course_text, details, shared_context, passages=passages)
-    extractor = _AnswerExtractor()
-    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, BaseAIService) else {})):
-        delta = extractor.feed(piece)
-        if delta:
-            yield delta
-    try:
-        result = parse_json_object(extractor.raw)
-    except (TypeError, ValueError):
-        raise GroqError("invalid_json", "The AI provider returned invalid JSON.") from None
-    return _validate(result, "tutor", course_text, passages)
+    # Malformed structured output is only detected here, after the chosen
+    # candidate streams successfully — so fall through to the next
+    # candidate ourselves, but ONLY while nothing has been yielded to the
+    # caller yet (a retry after deltas would corrupt the client stream).
+    candidates = _stream_candidates(client)
+    last_exc = None
+    for index, cand in enumerate(candidates):
+        cand_text, passages = _fit_passages_for_client(cand, course_text, details, history, system, shared_context, 6144)
+        prompt = _user_prompt(cand_text, details, shared_context, passages=passages)
+        extractor = _AnswerExtractor()
+        yielded = False
+        try:
+            for piece in cand.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(cand, BaseAIService) else {})):
+                delta = extractor.feed(piece)
+                if delta:
+                    yielded = True
+                    yield delta
+            result = parse_json_object(extractor.raw)
+        except (TypeError, ValueError):
+            last_exc = _pick_error(last_exc, GroqError("invalid_json", "The AI provider returned invalid JSON."))
+            if not yielded and index < len(candidates) - 1:
+                continue
+            raise last_exc from None
+        except GroqError as exc:
+            if not yielded and exc.code in _STREAM_FALLBACK_CODES and index < len(candidates) - 1:
+                last_exc = _pick_error(last_exc, exc)
+                continue
+            raise _pick_error(last_exc, exc) if last_exc is not None else exc
+        return _validate(result, "tutor", cand_text, passages)
+    raise last_exc
 
 
 def run_teachback_stream(course_text, language="en", *, details="", history=None, service=None, shared_context=None):
@@ -887,18 +928,34 @@ def run_teachback_stream(course_text, language="en", *, details="", history=None
         details, history, language if language != "auto" else "en")
     system = _system_prompt("teach_back", language)
     client = service or get_service("teach_back")
-    course_text, passages = _fit_passages_for_client(client, course_text, details, history, system, shared_context, 6144)
-    prompt = _user_prompt(course_text, details, shared_context, passages=passages)
-    extractor = _AnswerExtractor()
-    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, BaseAIService) else {})):
-        delta = extractor.feed(piece)
-        if delta:
-            yield delta
-    try:
-        result = parse_json_object(extractor.raw)
-    except (TypeError, ValueError):
-        raise GroqError("invalid_json", "The AI provider returned invalid JSON.") from None
-    return _validate(result, "teach_back", course_text, passages)
+    # Same stream fallback contract as run_tutor_stream: next candidate
+    # only while nothing has been yielded to the caller yet.
+    candidates = _stream_candidates(client)
+    last_exc = None
+    for index, cand in enumerate(candidates):
+        cand_text, passages = _fit_passages_for_client(cand, course_text, details, history, system, shared_context, 6144)
+        prompt = _user_prompt(cand_text, details, shared_context, passages=passages)
+        extractor = _AnswerExtractor()
+        yielded = False
+        try:
+            for piece in cand.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(cand, BaseAIService) else {})):
+                delta = extractor.feed(piece)
+                if delta:
+                    yielded = True
+                    yield delta
+            result = parse_json_object(extractor.raw)
+        except (TypeError, ValueError):
+            last_exc = _pick_error(last_exc, GroqError("invalid_json", "The AI provider returned invalid JSON."))
+            if not yielded and index < len(candidates) - 1:
+                continue
+            raise last_exc from None
+        except GroqError as exc:
+            if not yielded and exc.code in _STREAM_FALLBACK_CODES and index < len(candidates) - 1:
+                last_exc = _pick_error(last_exc, exc)
+                continue
+            raise _pick_error(last_exc, exc) if last_exc is not None else exc
+        return _validate(result, "teach_back", cand_text, passages)
+    raise last_exc
 
 
 def _global_tutor_prompt(language, details, passages, web_results, shared_context=None):
@@ -1030,16 +1087,32 @@ def run_global_tutor_stream(passages, web_results, language="en", *, details="",
     language = _resolve_global_language(language, details, passages, history=history)
     system, prompt = _global_tutor_prompt(language, details, passages, web_results, shared_context)
     client = service or get_service("tutor")
-    extractor = _AnswerExtractor()
-    for piece in client.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(client, BaseAIService) else {})):
-        delta = extractor.feed(piece)
-        if delta:
-            yield delta
-    try:
-        result = parse_json_object(extractor.raw)
-    except (TypeError, ValueError):
-        raise GroqError("invalid_json", "The AI provider returned invalid JSON.") from None
-    return _validate_global_tutor_result(result, passages, web_results)
+    # Same stream fallback contract as run_tutor_stream: next candidate
+    # only while nothing has been yielded to the caller yet.
+    candidates = _stream_candidates(client)
+    last_exc = None
+    for index, cand in enumerate(candidates):
+        extractor = _AnswerExtractor()
+        yielded = False
+        try:
+            for piece in cand.chat_stream(system, prompt, context=history, structured=True, **({"max_tokens": 6144} if isinstance(cand, BaseAIService) else {})):
+                delta = extractor.feed(piece)
+                if delta:
+                    yielded = True
+                    yield delta
+            result = parse_json_object(extractor.raw)
+        except (TypeError, ValueError):
+            last_exc = _pick_error(last_exc, GroqError("invalid_json", "The AI provider returned invalid JSON."))
+            if not yielded and index < len(candidates) - 1:
+                continue
+            raise last_exc from None
+        except GroqError as exc:
+            if not yielded and exc.code in _STREAM_FALLBACK_CODES and index < len(candidates) - 1:
+                last_exc = _pick_error(last_exc, exc)
+                continue
+            raise _pick_error(last_exc, exc) if last_exc is not None else exc
+        return _validate_global_tutor_result(result, passages, web_results)
+    raise last_exc
 
 
 def run_global_tutor(passages, web_results, language="en", *, details="", history=None, service=None, shared_context=None):

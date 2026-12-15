@@ -167,7 +167,7 @@ _CHAIN_FALLBACK_CODES = {
     "rate_limited", "quota_deferred", "provider_rejected",
     "unsupported_model", "context_too_large", "timeout", "network_error",
     "provider_error", "response_truncated", "provider_restricted",
-    "invalid_api_key",
+    "invalid_api_key", "invalid_json",
 }
 
 

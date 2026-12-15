@@ -96,6 +96,89 @@ class TutorStreamTests(TestCase):
         self.assertEqual(validated["answer"], ANSWER)
         self.assertEqual(validated["source_quote"], QUOTE)
 
+    def test_tutor_stream_invalid_json_falls_through_to_next_candidate(self):
+        # Regression (2026-12-15 prod): the first candidate streamed
+        # malformed (non-JSON) output; the parse failure in workflows
+        # raised invalid_json immediately and the student saw no answer.
+        # With nothing yielded yet, the next candidate must be tried.
+        class BadCandidate:
+            calls = 0
+
+            def chat_stream(self, system, prompt, context=None, structured=True):
+                type(self).calls += 1
+                yield "this is not JSON at all"
+
+        class GoodCandidate:
+            calls = 0
+
+            def chat_stream(self, system, prompt, context=None, structured=True):
+                type(self).calls += 1
+                yield FULL_JSON
+
+        class FakeRouter:
+            def __init__(self, candidates):
+                self.candidates = candidates
+
+        router = FakeRouter([BadCandidate(), GoodCandidate()])
+        stream = run_tutor_stream(SOURCE, "en", details="What pulls objects?", service=router)
+        deltas = []
+        validated = None
+        while True:
+            try:
+                deltas.append(next(stream))
+            except StopIteration as done:
+                validated = done.value
+                break
+        self.assertEqual(BadCandidate.calls, 1)
+        self.assertEqual(GoodCandidate.calls, 1)
+        self.assertEqual("".join(deltas), ANSWER)
+        self.assertEqual(validated["answer"], ANSWER)
+
+    def test_tutor_stream_invalid_json_raises_after_last_candidate_and_never_retries_after_deltas(self):
+        class BadCandidate:
+            calls = 0
+
+            def chat_stream(self, system, prompt, context=None, structured=True):
+                type(self).calls += 1
+                yield "still not json"
+
+        class FakeRouter:
+            def __init__(self, candidates):
+                self.candidates = candidates
+
+        router = FakeRouter([BadCandidate(), BadCandidate()])
+        stream = run_tutor_stream(SOURCE, "en", details="What pulls objects?", service=router)
+        with self.assertRaises(GroqError) as ctx:
+            for _ in stream:
+                pass
+        self.assertEqual(ctx.exception.code, "invalid_json")
+        self.assertEqual(BadCandidate.calls, 2)
+
+        # Once answer deltas have been emitted, retrying would corrupt the
+        # client stream: the failure must surface instead of a 2nd attempt.
+        class TruncatedCandidate:
+            calls = 0
+
+            def chat_stream(self, system, prompt, context=None, structured=True):
+                type(self).calls += 1
+                yield FULL_JSON[:60]  # valid prefix (deltas flow), then EOF: malformed
+
+        class GoodCandidate:
+            calls = 0
+
+            def chat_stream(self, system, prompt, context=None, structured=True):
+                type(self).calls += 1
+                yield FULL_JSON
+
+        router = FakeRouter([TruncatedCandidate(), GoodCandidate()])
+        stream = run_tutor_stream(SOURCE, "en", details="What pulls objects?", service=router)
+        with self.assertRaises(GroqError) as ctx:
+            for _ in stream:
+                pass
+        self.assertEqual(ctx.exception.code, "invalid_json")
+        self.assertEqual(TruncatedCandidate.calls, 1)
+        self.assertEqual(GoodCandidate.calls, 0)
+
     def test_tutor_stream_endpoint_deltas_done_and_persists(self):
         from unittest.mock import patch
 

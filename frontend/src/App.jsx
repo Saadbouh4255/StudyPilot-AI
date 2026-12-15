@@ -1396,6 +1396,7 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
     // second provider request), null = transport unavailable before any
     // response, so the non-streaming endpoint may be used.
     let waited = 0
+    let invalidRetries = 0
     for (;;) {
     let res
     try {
@@ -1452,9 +1453,15 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
           } else if (event.type === 'error') {
             // Daily exhaustion surfaces immediately (see task()): never
             // restart a stream against a reset hours away.
+            // invalid_json (malformed provider output, 2026-12-15 prod
+            // outage): retry at most twice — the backend already falls
+            // through its candidate chain per attempt, so unbounded
+            // restarts would multiply provider spend for one question.
             const retryable = !partial && event.code !== 'quota_exceeded' && event.kind !== 'daily'
-              && (event.code === 'rate_limited' || event.code === 'quota_deferred' || event.code === 'provider_error')
+              && (event.code === 'rate_limited' || event.code === 'quota_deferred' || event.code === 'provider_error'
+                || (event.code === 'invalid_json' && invalidRetries < 2))
             if (retryable) {
+              if (event.code === 'invalid_json') invalidRetries += 1
               const rawDelay = Number(event.retry_after)
               const delay = Number.isFinite(rawDelay) && rawDelay > 0 ? rawDelay : 5
               if (waited + delay <= 240) {
@@ -1463,7 +1470,7 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
                 break
               }
             }
-            setLive((prev) => (prev ? { ...prev, answer: partial, interrupted: true } : prev))
+            setLive((prev) => (prev ? { ...prev, answer: partial, interrupted: true, error_code: event.code || '' } : prev))
             notify?.({ code: event.code || '', kind: event.kind || '', retryAfter: event.retry_after, message: event.message || s.tutorFailed })
             return false
           }
@@ -1489,10 +1496,10 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
     return null
     }
   }
-  const submit = async (event) => {
-    event.preventDefault()
+  const submit = async (event, overrideQuestion) => {
+    event?.preventDefault()
     if (sendingRef.current || streaming) return
-    const questionText = question.trim()
+    const questionText = (overrideQuestion ?? question).trim()
     if (!questionText) return
     const historyPayload = messages.flatMap((item) => [
       { role: 'user', content: item.question }, { role: 'assistant', content: item.answer },
@@ -1629,7 +1636,7 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
       </div>)}
       {live && <div className="chat-pair">
         <p className="chat-bubble user-bubble">{live.question}</p>
-        {(live.answer || sending) && <div className="chat-bubble ai-bubble"><span className="ai-avatar"><Sparkles size={17} /></span><div className="chat-content">
+        {(live.answer || sending || live.interrupted) && <div className="chat-bubble ai-bubble"><span className="ai-avatar"><Sparkles size={17} /></span><div className="chat-content">
           {sending && !live.answer
             ? <span className="typing-dots" role="status" aria-label={s.tutorThinking}><span /><span /><span /></span>
             : <><BasisBadge basis={live.basis} lang={lang} /><RichText text={live.answer} lang={lang} />
@@ -1638,7 +1645,12 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
               <SourceReferences sources={live.sources} sourceQuote={live.source_quote} courseTitle={course?.title || teachCourse?.title} lang={lang} />
               <WebSources sources={live.web_sources} lang={lang} />
               {live.web_search?.attempted && !live.web_search.available && <p className="muted">{s.webUnavailable}</p>}
-              {live.interrupted && <p className="muted" role="status">{s.responseInterrupted}</p>}</>}
+              {live.interrupted && <div className="live-error" role="status">
+                <p>{s.responseInterrupted}</p>
+                <button type="button" className="button outline small" disabled={sending || streaming}
+                  onClick={(event) => submit(event, live.question)}>
+                  <RefreshCw size={14} /> {tr3('Try again', 'Réessayer', 'حاول مجدداً')}
+                </button></div>}</>}
         </div></div>}
       </div>}
     </div>
@@ -2662,25 +2674,40 @@ export default function App() {
     mq.addEventListener?.('change', update)
     return () => mq.removeEventListener?.('change', update)
   }, [])
+  // The drawer layout applies up to 1024px (CSS), wider than the ≤690px
+  // bottom-nav breakpoint above — scroll lock must follow the drawer.
+  const [isDrawerWidth, setIsDrawerWidth] = useState(false)
+  useEffect(() => {
+    const mq = window.matchMedia?.('(max-width: 1024px)')
+    if (!mq) return undefined
+    const update = () => setIsDrawerWidth(mq.matches)
+    update()
+    mq.addEventListener?.('change', update)
+    return () => mq.removeEventListener?.('change', update)
+  }, [])
   // Mobile drawer a11y: lock background scroll, Escape closes and returns
   // focus to the opener, focus moves into the drawer on open.
   useEffect(() => {
-    if (!menuOpen || !isMobile) return undefined
+    if (!menuOpen || !isDrawerWidth) return undefined
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     const onKey = (event) => {
       if (event.key === 'Escape') {
         setMenuOpen(false)
-        document.querySelector('.menu-button')?.focus()
+        document.querySelector('.menu-button')?.focus({ preventScroll: true })
       }
     }
     document.addEventListener('keydown', onKey)
-    document.querySelector('.sidebar .mobile-close')?.focus()
+    // preventScroll: focusing the close button must never scroll the
+    // drawer sideways (brand overflow used to shift all items left).
+    const drawer = document.querySelector('.sidebar')
+    if (drawer) drawer.scrollLeft = 0
+    document.querySelector('.sidebar .mobile-close')?.focus({ preventScroll: true })
     return () => {
       document.body.style.overflow = previousOverflow
       document.removeEventListener('keydown', onKey)
     }
-  }, [menuOpen, isMobile])
+  }, [menuOpen, isDrawerWidth])
   const currentStatus = courses.find((course) => course.id === selectedCourse)?.status
   // Pre-login there is no profile language yet: fall back to the browser
   // language (as AuthScreen does) so auth errors are localized too.

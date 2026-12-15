@@ -400,7 +400,7 @@ describe('StudyPilot interface', () => {
   it('mobile drawer: Escape closes, scroll locks, aria-expanded tracks state', async () => {
     const originalMatchMedia = window.matchMedia
     window.matchMedia = (query) => ({
-      matches: query.includes('690px'),
+      matches: query.includes('690px') || query.includes('1024px'),
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},

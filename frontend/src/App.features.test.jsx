@@ -350,6 +350,52 @@ describe('Phase C-G UI integration', () => {
     expect(api.mock.calls.find(([path]) => path === '/tutor/')?.[1].body).toMatchObject({ scope: 'all', details: 'Explain gravity across my courses' })
   })
 
+  it('tutor stream invalid_json retries twice automatically, then shows a visible retry that resends the same question', async () => {
+    // Regression (2026-12-15 prod): malformed provider output failed the
+    // stream instantly with no answer, no visible retry affordance.
+    const encoder = new TextEncoder()
+    const sse = (payload) => ({
+      ok: true,
+      body: {
+        getReader: () => {
+          let sent = false
+          return {
+            read: async () => {
+              if (sent) return { done: true }
+              sent = true
+              return { done: false, value: encoder.encode(payload) }
+            },
+          }
+        },
+      },
+    })
+    const errorPayload = 'data: {"type":"error","code":"invalid_json","message":"The AI provider returned invalid JSON.","retry_after":0.01,"kind":null}\n\n'
+    const fetchMock = vi.fn(async () => sse(errorPayload))
+    global.fetch = fetchMock
+    try {
+      render(<App />)
+      fireEvent.click(await screen.findByRole('button', { name: 'AI Tutor' }))
+      expect(await screen.findByRole('heading', { name: 'AI Tutor' })).toBeInTheDocument()
+      fireEvent.change(screen.getByLabelText('Ask your tutor'), { target: { value: 'Est ce que tupel egal list' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send question' }))
+      // 1 initial attempt + exactly 2 bounded auto-retries, then a visible
+      // inline error with a manual retry (never an infinite loop).
+      const retry = await screen.findByRole('button', { name: /Try again/ }, { timeout: 10000 })
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      expect(document.querySelector('.live-error')).not.toBeNull()
+      expect(screen.getByText('Est ce que tupel egal list')).toBeInTheDocument()
+      // Manual retry resends the preserved question and can succeed.
+      fetchMock.mockImplementation(async () => sse(
+        'data: {"type":"delta","text":"Un tuple est immuable, une liste est mutable."}\n\ndata: {"type":"done","answer":"Un tuple est immuable, une liste est mutable.","source_quote":"","sources":[],"web_sources":[],"basis":"general","web_search":null}\n\n'))
+      fireEvent.click(retry)
+      expect(await screen.findByText(/Un tuple est immuable/)).toBeInTheDocument()
+      expect(fetchMock).toHaveBeenCalledTimes(4)
+      expect(screen.queryByRole('button', { name: /Try again/ })).not.toBeInTheDocument()
+    } finally {
+      delete global.fetch
+    }
+  }, 30000)
+
   it('shows the Mistake Detective workspace in French', async () => {
     const frenchProfile = { ...profile, language: 'fr' }
     mockBackend({

@@ -2452,13 +2452,32 @@ label{letter-spacing:.01em}
    small tablets, where the sticky sidebar squeezed content). Desktop
    >1024px keeps the permanent sidebar. */
 @media (max-width:1024px){
-  .sidebar{position:fixed;transform:translateX(-100%);transition:transform .2s;box-shadow:10px 0 30px #13295424;width:min(280px,85vw);min-width:0;height:100dvh;max-height:100dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain}
+  /* Explicit viewport anchoring (never depend on the flex static position),
+     no horizontal scrolling ever, and above the bottom nav (z60) so neither
+     the drawer nor its backdrop is painted over / clickable through. */
+  .sidebar{position:fixed;inset-inline-start:0;top:0;bottom:0;transform:translateX(-100%);transition:transform .2s;box-shadow:10px 0 30px #13295424;width:min(280px,85vw);min-width:0;height:100dvh;max-height:100dvh;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;z-index:70}
   .sidebar.open{transform:translateX(0)}
   [dir=rtl] .sidebar{right:0;left:auto;transform:translateX(100%)}
   [dir=rtl] .sidebar.open{transform:translateX(0)}
-  .sidebar-backdrop{display:block;position:fixed;inset:0;border:0;background:#10234f80;z-index:19}
+  /* Flex children must keep their natural height: shrinking them instead
+     of growing the scrollable content clips items at the bottom. */
+  .sidebar>*{flex-shrink:0;min-width:0}
+  /* The nowrap brand (long FR/AR tagline) overflowed the 251px brand row
+     (measured 298px), which shifted the whole drawer sideways on open.
+     Let it wrap inside the drawer only; desktop brand is unchanged. */
+  .sidebar-brand{min-width:0}
+  .sidebar .brand{min-width:0;white-space:normal}
+  .sidebar .brand-mark{flex:0 0 auto}
+  .sidebar .nav-item{min-width:0}
+  .sidebar .nav-item span{min-width:0;overflow-wrap:anywhere}
+  .sidebar-backdrop{display:block;position:fixed;inset:0;border:0;background:#10234f80;z-index:65}
   .menu-button,.mobile-close{display:grid}
 }
 @media (max-width:690px){
   .sidebar{padding-bottom:calc(73px + env(safe-area-inset-bottom,0px) + 18px)}
 }
+
+/* Tutor stream failure: visible inline error + manual retry (the global
+   Notice alone was easy to miss on mobile; the question stays above). */
+.live-error{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink)}
+.live-error p{margin:0;flex:1 1 200px}

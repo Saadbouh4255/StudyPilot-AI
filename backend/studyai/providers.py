@@ -44,7 +44,7 @@ FALLBACK_CODES = {
     "rate_limited", "quota_deferred", "provider_rejected",
     "unsupported_model", "context_too_large", "timeout", "network_error",
     "provider_error", "missing_api_key", "missing_model",
-    "response_truncated",
+    "response_truncated", "invalid_json",
     # A restriction/auth failure on ONE provider must not fail the whole
     # request when another provider can serve it (e.g. a Gemini key
     # without API access falls through to Groq below).
