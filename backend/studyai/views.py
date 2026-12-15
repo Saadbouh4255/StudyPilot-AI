@@ -94,6 +94,16 @@ def models_list(request):
 
 
 @require_GET
+def health_ping(request):
+    """Keep-alive / readiness ping for external monitors and the frontend
+    connecting probe: no DB, no auth, no AI calls, never cached."""
+    response = JsonResponse({"status": "ok"})
+    response["Cache-Control"] = "no-store, max-age=0"
+    response["Pragma"] = "no-cache"
+    return response
+
+
+@require_GET
 def health(request):
     try:
         with connection.cursor() as cursor:

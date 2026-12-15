@@ -64,11 +64,11 @@ describe('StudyPilot interface', () => {
     render(<App />)
     expect(await screen.findByRole('heading', { name: /Great things start with/i })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Let's begin/i }))
-    fireEvent.change(screen.getByLabelText('Your learning goals'), { target: { value: 'Master physics' } })
+    fireEvent.change(await screen.findByLabelText('Your learning goals'), { target: { value: 'Master physics' } })
     fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
-    fireEvent.click(screen.getByLabelText('Science'))
+    fireEvent.click(await screen.findByLabelText('Science'))
     fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
-    fireEvent.change(screen.getByLabelText('Preferred language'), { target: { value: 'fr' } })
+    fireEvent.change(await screen.findByLabelText('Preferred language'), { target: { value: 'fr' } })
     fireEvent.change(screen.getByLabelText('Time available each day'), { target: { value: '45' } })
     fireEvent.click(screen.getByRole('button', { name: /Open my dashboard/i }))
     await waitFor(() => expect(api).toHaveBeenCalledWith('/onboarding/', {
@@ -91,28 +91,52 @@ describe('StudyPilot interface', () => {
       render(<App />)
       expect(await screen.findByRole('heading', { name: /Great things start with/i })).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: /Let's begin/i }))
-      const goals = screen.getByLabelText('Your learning goals')
+      const goals = await screen.findByLabelText('Your learning goals')
       fireEvent.change(goals, { target: { value: 'Master physics' } })
       goals.focus()
       expect(document.activeElement).toBe(goals)
       fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
-      expect(screen.getByLabelText('Science')).toBeInTheDocument()
+      // Focus is released synchronously; the step switch itself is deferred
+      // so iOS can finish dismissing the keyboard first.
       expect(document.activeElement).not.toBe(goals)
+      expect(await screen.findByLabelText('Science')).toBeInTheDocument()
       expect(document.body.style.overflow).toBe('')
       // Subjects step (incl. Other) -> language step, first entry each.
       fireEvent.click(screen.getByLabelText('Other'))
       fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
-      const language = screen.getByLabelText('Preferred language')
+      const language = await screen.findByLabelText('Preferred language')
       language.focus()
       fireEvent.click(screen.getByRole('button', { name: /Back/i }))
       expect(document.activeElement).not.toBe(language)
+      expect(await screen.findByLabelText('Science')).toBeInTheDocument()
       expect(document.body.style.overflow).toBe('')
       fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
-      expect(screen.getByLabelText('Preferred language')).toBeInTheDocument()
+      expect(await screen.findByLabelText('Preferred language')).toBeInTheDocument()
       expect(document.body.style.overflow).toBe('')
       expect(scrollTo).toHaveBeenCalledWith(0, 0)
     } finally {
       window.scrollTo = originalScrollTo
+    }
+  })
+
+  it('shows a localized Connecting state while the backend cold-starts, then clears', async () => {
+    // Render free tier sleeps after ~15 min idle; the first visitor waits
+    // ~1 min. The boot probe must surface "Connecting…" (bounded retries,
+    // no duplicate storms) and disappear once the backend answers.
+    let resolveMe
+    mockBackend({ '/auth/me/': async () => new Promise((resolve) => { resolveMe = resolve }) })
+    const fetchMock = vi.fn(async () => { throw new Error('still waking') })
+    global.fetch = fetchMock
+    try {
+      render(<App />)
+      expect(await screen.findByText('Connecting to StudyPilot AI…', {}, { timeout: 5000 })).toBeInTheDocument()
+      await waitFor(() => expect(typeof resolveMe).toBe('function'))
+      resolveMe(null)
+      expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+      expect(screen.queryByText('Connecting to StudyPilot AI…')).not.toBeInTheDocument()
+      expect(fetchMock).toHaveBeenCalledWith('/api/health/', expect.objectContaining({ cache: 'no-store' }))
+    } finally {
+      delete global.fetch
     }
   })
 

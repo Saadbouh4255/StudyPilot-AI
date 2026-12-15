@@ -370,7 +370,13 @@ describe('Phase C-G UI integration', () => {
       },
     })
     const errorPayload = 'data: {"type":"error","code":"invalid_json","message":"The AI provider returned invalid JSON.","retry_after":0.01,"kind":null}\n\n'
-    const fetchMock = vi.fn(async () => sse(errorPayload))
+    let streamCalls = 0
+    const fetchMock = vi.fn(async (url) => {
+      // The boot health probe also uses fetch — answer it without counting.
+      if (String(url).includes('/api/health/')) return { ok: true }
+      streamCalls += 1
+      return sse(errorPayload)
+    })
     global.fetch = fetchMock
     try {
       render(<App />)
@@ -381,15 +387,19 @@ describe('Phase C-G UI integration', () => {
       // 1 initial attempt + exactly 2 bounded auto-retries, then a visible
       // inline error with a manual retry (never an infinite loop).
       const retry = await screen.findByRole('button', { name: /Try again/ }, { timeout: 10000 })
-      expect(fetchMock).toHaveBeenCalledTimes(3)
+      expect(streamCalls).toBe(3)
       expect(document.querySelector('.live-error')).not.toBeNull()
       expect(screen.getByText('Est ce que tupel egal list')).toBeInTheDocument()
       // Manual retry resends the preserved question and can succeed.
-      fetchMock.mockImplementation(async () => sse(
-        'data: {"type":"delta","text":"Un tuple est immuable, une liste est mutable."}\n\ndata: {"type":"done","answer":"Un tuple est immuable, une liste est mutable.","source_quote":"","sources":[],"web_sources":[],"basis":"general","web_search":null}\n\n'))
+      fetchMock.mockImplementation(async (url) => {
+        if (String(url).includes('/api/health/')) return { ok: true }
+        streamCalls += 1
+        return sse(
+          'data: {"type":"delta","text":"Un tuple est immuable, une liste est mutable."}\n\ndata: {"type":"done","answer":"Un tuple est immuable, une liste est mutable.","source_quote":"","sources":[],"web_sources":[],"basis":"general","web_search":null}\n\n')
+      })
       fireEvent.click(retry)
       expect(await screen.findByText(/Un tuple est immuable/)).toBeInTheDocument()
-      expect(fetchMock).toHaveBeenCalledTimes(4)
+      expect(streamCalls).toBe(4)
       expect(screen.queryByRole('button', { name: /Try again/ })).not.toBeInTheDocument()
     } finally {
       delete global.fetch

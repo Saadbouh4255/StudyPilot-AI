@@ -17,6 +17,16 @@ from studyai import source_storage
 class SlashlessRouteTests(SimpleTestCase):
     """Vercel trailingSlash:false makes proxied requests slashless."""
 
+    def test_health_ping_no_auth_no_cache(self):
+        # Keep-alive contract: external monitors + the frontend connecting
+        # probe rely on it staying free of auth/DB work and caching.
+        client = Client()
+        for url in ("/api/health/", "/api/health"):
+            resp = client.get(url)
+            self.assertEqual(resp.status_code, 200, url)
+            self.assertEqual(resp.json(), {"status": "ok"})
+            self.assertIn("no-store", resp.headers.get("Cache-Control", ""))
+
     def test_status_and_me_without_trailing_slash(self):
         client = Client()
         self.assertEqual(client.get("/api/status").status_code, 200)

@@ -603,15 +603,30 @@ function Onboarding({ user, save, busy, notice = null, lang = 'en', themeIsDark 
   const [minutes, setMinutes] = useState(user.study_minutes || 30)
   const toggle = (subject) => setChosen((current) => current.includes(subject)
     ? current.filter((item) => item !== subject) : [...current, subject])
-  // iOS Safari scroll freeze (2026-12-15): leaving a step while its input
-  // (goals textarea / native selects) is still focused can leave the page
-  // unscrollable until the step is revisited. Always release focus before
-  // unmounting the step, and start every step at the top of the page.
+  // iOS Safari scroll freeze (2026-12-15, persists on the Subjects step):
+  // advancing while the keyboard is still up leaves the new step
+  // unscrollable on FIRST entry (Back+forward, keyboard closed, works).
+  // Blurring and unmounting the focused field plus resetting scroll in
+  // the same tick races iOS keyboard dismissal. Release focus, clear any
+  // inherited scroll lock, wait for the keyboard to finish dismissing,
+  // and only then switch steps (effect below resets scroll to top).
+  const leavingRef = useRef(false)
+  const [leaving, setLeaving] = useState(false)
   useEffect(() => { window.scrollTo(0, 0) }, [step])
-  const goStep = (next) => {
+  const leaveStep = (action) => {
+    if (leavingRef.current) return
+    leavingRef.current = true
+    setLeaving(true)
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-    setStep(next)
+    document.body.style.overflow = ''
+    document.documentElement.style.overflow = ''
+    setTimeout(() => {
+      action()
+      leavingRef.current = false
+      setLeaving(false)
+    }, 300)
   }
+  const goStep = (next) => leaveStep(() => setStep(next))
   return <div className="onboarding-shell" id="main">
     <header className="onboarding-header"><Brand lang={lang} /><span>{tr3('YOUR SPACE, YOUR PACE', 'VOTRE ESPACE, VOTRE RYTHME', 'مساحتك، إيقاعك')}</span>{onCycleTheme && <button type="button" className="icon-button theme-toggle-public" aria-label={tr3('Toggle theme', 'Changer de thème', 'تبديل المظهر')} title={tr3('Toggle theme', 'Changer de thème', 'تبديل المظهر')} onClick={onCycleTheme}>{themeIsDark ? <Sun size={18} /> : <Moon size={18} />}</button>}</header>
     <main className="onboarding-card">
@@ -662,9 +677,9 @@ function Onboarding({ user, save, busy, notice = null, lang = 'en', themeIsDark 
         </div>
       </div>}
       <div className="onboarding-actions">
-        {step > 0 && <button className="text-button" onClick={() => goStep(step - 1)}><ArrowLeft size={16} /> {tr3('Back', 'Retour', 'رجوع')}</button>}
-        <button className="button primary" disabled={step === 1 && !goals.trim()}
-          onClick={() => step < 3 ? goStep(step + 1) : (document.activeElement instanceof HTMLElement && document.activeElement.blur(), save({ goals, language, subjects: chosen, study_minutes: minutes }))}>
+        {step > 0 && <button className="text-button" disabled={leaving} onClick={() => goStep(step - 1)}><ArrowLeft size={16} /> {tr3('Back', 'Retour', 'رجوع')}</button>}
+        <button className="button primary" disabled={leaving || (step === 1 && !goals.trim())}
+          onClick={() => step < 3 ? goStep(step + 1) : leaveStep(() => save({ goals, language, subjects: chosen, study_minutes: minutes }))}>
           {step === 3 ? tr3('Open my dashboard', 'Ouvrir mon tableau de bord', 'افتح لوحة التحكم') : step === 0 ? tr3("Let's begin", 'Commençons', 'لنبدأ') : tr3('Continue', 'Continuer', 'متابعة')} <ArrowRight size={16} />
         </button>
       </div>
@@ -2733,6 +2748,30 @@ export default function App() {
     setResults(resultData.results)
     setConversations(messageData.conversations)
   }
+  // Render free-tier cold start: while the backend wakes (~1 min), show a
+  // localized "Connecting…" state instead of a bare spinner. Bounded
+  // probe (6s timeout, 4s spacing, max 24 tries), deduped by the mount
+  // effect + cancellation; when the backend is already up the first probe
+  // succeeds before the 1.2s reveal delay, so nothing flashes or blocks.
+  const [backendSlow, setBackendSlow] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    const reveal = setTimeout(() => { if (!cancelled) setBackendSlow(true) }, 1200)
+    const probe = async () => {
+      for (let attempt = 0; attempt < 24 && !cancelled; attempt += 1) {
+        try {
+          const ctrl = new AbortController()
+          const timeout = setTimeout(() => ctrl.abort(), 6000)
+          const res = await fetch('/api/health/', { signal: ctrl.signal, cache: 'no-store' })
+          clearTimeout(timeout)
+          if (res.ok) { if (!cancelled) setBackendSlow(false); return }
+        } catch { /* still waking — bounded loop below */ }
+        await new Promise((resolve) => setTimeout(resolve, 4000))
+      }
+    }
+    probe()
+    return () => { cancelled = true; clearTimeout(reveal) }
+  }, [])
   useEffect(() => {
     api('/auth/csrf/').then(() => api('/auth/me/')).then((current) => {
       if (!current?.username) { setUser(null); return }
@@ -2952,7 +2991,7 @@ export default function App() {
     lockAllPacks()
     setUser(null); setCourses([]); setDashboard(null); setSelectedCourse(null); setView('dashboard')
   })
-  if (user === undefined) return <div className="loading-screen" role="status"><Brand /><span className="spinner" /> {t.loadingSpace}</div>
+  if (user === undefined) return <div className="loading-screen" role="status"><Brand /><span className="spinner" /> {backendSlow ? (lang === 'fr' ? 'Connexion à StudyPilot AI…' : lang === 'ar' ? 'جارٍ الاتصال بـ StudyPilot AI…' : 'Connecting to StudyPilot AI…') : t.loadingSpace}</div>
   if (!user) return <><a className="skip-link" href="#main">{t.skipToMain}</a><AuthScreen themeIsDark={themeIsDark} onCycleTheme={() => setThemeMode((m) => (m === 'system' ? 'light' : m === 'light' ? 'dark' : 'system'))} onAuth={auth} busy={busy} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
   if (!user.onboarded) return <><a className="skip-link" href="#main">{t.skipToMain}</a><Onboarding user={user} save={saveOnboarding} busy={busy} lang={lang} themeIsDark={themeIsDark} onCycleTheme={() => setThemeMode((m) => (m === 'system' ? 'light' : m === 'light' ? 'dark' : 'system'))} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
   const currentCourse = courses.find((course) => course.id === selectedCourse)

@@ -7,6 +7,7 @@ urlpatterns = [
     path("v1/models/", views.models_list),
     path("health", views.health),
     path("health/", views.health),
+    path("api/health/", views.health_ping),
     path("api/status/", views.status),
     path("api/courses/analyze/", views.analyze),
     path("api/courses/<uuid:course_id>/status/", views.course_progress),
