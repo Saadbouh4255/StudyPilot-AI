@@ -519,6 +519,26 @@ describe('StudyPilot interface', () => {
     expect(css).toMatch(/\.sidebar\{[^}]*overflow-y:auto/)
   })
 
+  it('onboarding shows the theme toggle and it cycles data-theme', async () => {
+    localStorage.clear()
+    mockBackend({
+      '/auth/me/': async () => ({ ...profile, onboarded: false, goals: '', subjects: [] }),
+    })
+    render(<App />)
+    const toggle = await screen.findByRole('button', { name: 'Toggle theme' })
+    fireEvent.click(toggle)
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'))
+    expect(screen.getByText(/YOUR SPACE, YOUR PACE/)).toBeInTheDocument()
+  })
+
+  it('mobile sidebar reserves bottom-nav clearance so Sign Out is reachable', () => {
+    const css = readFileSync(join(process.cwd(), 'src/styles.css'), 'utf8')
+    const sidebarBlock = css.match(/\.sidebar\{width:min\(280px,85vw\)[^}]*\}/)
+    expect(sidebarBlock).not.toBeNull()
+    expect(sidebarBlock[0]).toContain('padding-bottom:calc(73px')
+    expect(sidebarBlock[0]).toContain('touch-action:pan-y')
+  })
+
   it('ships the favicon and manifest icons every page references (no 404s)', () => {
     const root = process.cwd()
     const html = readFileSync(join(root, 'index.html'), 'utf8')

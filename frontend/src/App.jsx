@@ -575,7 +575,7 @@ function AuthScreen({ onAuth, notify, busy, notice = null, themeIsDark = false, 
 
 const SUBJECT_LABELS_FR = { Mathematics: 'Mathématiques', Science: 'Sciences', History: 'Histoire', Languages: 'Langues', Technology: 'Technologie', Business: 'Économie', Arts: 'Arts', Other: 'Autre' }
 const SUBJECT_LABELS_AR = { Mathematics: 'الرياضيات', Science: 'العلوم', History: 'التاريخ', Languages: 'اللغات', Technology: 'التقنية', Business: 'الأعمال', Arts: 'الفنون', Other: 'أخرى' }
-function Onboarding({ user, save, busy, notice = null, lang = 'en' }) {
+function Onboarding({ user, save, busy, notice = null, lang = 'en', themeIsDark = false, onCycleTheme }) {
   const tr3 = (en, fr, ar) => (lang === 'fr' ? fr : lang === 'ar' ? ar : en)
   const [step, setStep] = useState(0)
   const [goals, setGoals] = useState(user.goals || '')
@@ -585,7 +585,7 @@ function Onboarding({ user, save, busy, notice = null, lang = 'en' }) {
   const toggle = (subject) => setChosen((current) => current.includes(subject)
     ? current.filter((item) => item !== subject) : [...current, subject])
   return <div className="onboarding-shell" id="main">
-    <header className="onboarding-header"><Brand lang={lang} /><span>{tr3('YOUR SPACE, YOUR PACE', 'VOTRE ESPACE, VOTRE RYTHME', 'مساحتك، إيقاعك')}</span></header>
+    <header className="onboarding-header"><Brand lang={lang} /><span>{tr3('YOUR SPACE, YOUR PACE', 'VOTRE ESPACE, VOTRE RYTHME', 'مساحتك، إيقاعك')}</span>{onCycleTheme && <button type="button" className="icon-button theme-toggle-public" aria-label={tr3('Toggle theme', 'Changer de thème', 'تبديل المظهر')} title={tr3('Toggle theme', 'Changer de thème', 'تبديل المظهر')} onClick={onCycleTheme}>{themeIsDark ? <Sun size={18} /> : <Moon size={18} />}</button>}</header>
     <main className="onboarding-card">
       {notice}
       <div className="step-dots" aria-label={`${tr3('Onboarding step', 'Étape d’introduction', 'خطوة الإعداد')} ${step + 1} ${tr3('of', 'sur', 'من')} 4`}>
@@ -2900,7 +2900,7 @@ export default function App() {
   })
   if (user === undefined) return <div className="loading-screen" role="status"><Brand /><span className="spinner" /> {t.loadingSpace}</div>
   if (!user) return <><a className="skip-link" href="#main">{t.skipToMain}</a><AuthScreen themeIsDark={themeIsDark} onCycleTheme={() => setThemeMode((m) => (m === 'system' ? 'light' : m === 'light' ? 'dark' : 'system'))} onAuth={auth} busy={busy} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
-  if (!user.onboarded) return <><a className="skip-link" href="#main">{t.skipToMain}</a><Onboarding user={user} save={saveOnboarding} busy={busy} lang={lang} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
+  if (!user.onboarded) return <><a className="skip-link" href="#main">{t.skipToMain}</a><Onboarding user={user} save={saveOnboarding} busy={busy} lang={lang} themeIsDark={themeIsDark} onCycleTheme={() => setThemeMode((m) => (m === 'system' ? 'light' : m === 'light' ? 'dark' : 'system'))} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
   const currentCourse = courses.find((course) => course.id === selectedCourse)
   const readyCourses = courses.filter((course) => !course.status || course.status === 'ready')
   const activeNav = view === 'tutor'

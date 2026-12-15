@@ -478,7 +478,7 @@ em{
 }
 .onboarding-shell{
   min-height:100vh;
-  background:radial-gradient(circle at 50% -10%,#e5e9ff,#f5f7fc 46%);
+  background:radial-gradient(circle at 50% -10%,var(--surface-2),var(--bg) 46%);
   padding:28px
 }
 .onboarding-header{
@@ -498,7 +498,7 @@ em{
   max-width:720px;
   margin:8vh auto 20px;
   background:var(--surface);
-  border:1px solid var(--line);
+  border:1px solid var(--line);color:var(--ink);
   box-shadow:0 24px 75px #263c8630;
   border-radius:24px;
   padding:30px clamp(25px,6vw,65px)
@@ -510,7 +510,7 @@ em{
 }
 .step-dots span{
   height:6px;
-  background:#dce2ed;
+  background:var(--line);
   border-radius:10px;
   flex:1
 }
@@ -535,7 +535,7 @@ em{
   margin:9px 0 10px
 }
 .onboarding-body p{
-  color:#5f6d82;
+  color:var(--muted);
   max-width:500px
 }
 .onboarding-body textarea{
@@ -565,7 +565,7 @@ em{
 }
 .subject-choice{
   padding:10px 12px;
-  border:1px solid #d7dfed;
+  border:1px solid var(--line);
   border-radius:10px;
   display:flex;
   align-items:center;
@@ -574,8 +574,8 @@ em{
 }
 .subject-choice.selected{
   background:var(--surface-2);
-  border-color:#5362d9;
-  color:#2638ab
+  border-color:var(--link);
+  color:var(--ink-2)
 }
 .subject-choice input{
   width:16px;
@@ -2289,7 +2289,7 @@ label{letter-spacing:.01em}
   .course-content-grid>*{min-width:0}
 }
 @media (max-width:850px){
-  .sidebar{width:min(280px,85vw);min-width:0;overscroll-behavior:contain;height:100dvh;max-height:100dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+  .sidebar{width:min(280px,85vw);min-width:0;overscroll-behavior:contain;height:100dvh;max-height:100dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding-bottom:calc(73px + env(safe-area-inset-bottom,0px) + 18px)}
   .sidebar nav{flex:0 0 auto}
 }
 @media (max-width:690px){
