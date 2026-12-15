@@ -2282,3 +2282,66 @@ label{letter-spacing:.01em}
   .course-band-head .course-chips{margin-top:8px}
   .page-heading{margin-bottom:12px}
 }
+
+/* Knowledge DNA interactive graph (2026-12-15): replaces the static SVG.
+   Layout: graph + sticky detail panel on desktop, stacked on mobile. */
+.dna-layout{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}
+.dna-graph-block{min-width:0}
+.dna-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.dna-search{position:relative;flex:1 1 220px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dna-search input{flex:1;min-width:0}
+.dna-search-results{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:30;background:#fff;border:1px solid var(--sp-line);border-radius:12px;box-shadow:0 12px 30px rgba(15,35,80,.16);display:flex;flex-direction:column;overflow:hidden;max-height:240px;overflow-y:auto}
+.dna-search-results button{text-align:start;padding:11px 12px;background:none;border:0;cursor:pointer;font:inherit;color:#253653}
+.dna-search-results button:hover{background:#eef3ff}
+.dna-search-empty{flex-basis:100%;margin:2px 0 0}
+.dna-zoom-controls{display:flex;gap:6px}
+.dna-zoom-controls button{width:44px;height:44px;border-radius:10px;border:1px solid var(--sp-line);background:#fff;color:#253653;display:grid;place-items:center;cursor:pointer}
+.dna-zoom-controls button:hover{background:#eef3ff}
+.dna-graph-wrap{position:relative;height:440px;max-width:none;margin:0;border:1px solid var(--sp-line);border-radius:16px;background:#f8faff;overflow:hidden;touch-action:none;cursor:grab}
+.dna-graph-wrap:active{cursor:grabbing}
+.dna-graph-wrap:focus-visible{outline:3px solid #2f7bff;outline-offset:2px}
+.dna-graph-canvas{position:absolute;inset:0}
+.dna-big-graph{width:100%;height:100%;display:block;touch-action:none}
+.dna-edge line{stroke:#7dd3fc;stroke-width:2.2}
+.dna-edge polygon{fill:#7dd3fc}
+.dna-edge--prereq line{stroke:#2f7bff;stroke-width:3.5}
+.dna-edge--prereq polygon{fill:#2f7bff}
+.dna-edge--dependent line{stroke:#a78bfa;stroke-width:3.5}
+.dna-edge--dependent polygon{fill:#a78bfa}
+.dna-edge--supporting line{stroke-dasharray:6 4}
+.dna-edge--dim{opacity:.13}
+.dna-node{cursor:pointer;outline:none}
+.dna-node-circle{stroke:#fff;stroke-width:2.5}
+.dna-node.selected .dna-node-circle{stroke:#0b1e45;stroke-width:3.5}
+.dna-node-ring{fill:none;stroke:#2f7bff;stroke-width:3}
+.dna-node:focus-visible .dna-node-circle{stroke:#0b1e45;stroke-width:4}
+.dna-node-initial{fill:#fff;font-size:14px;font-weight:800;pointer-events:none}
+.dna-node-text{fill:#253653;font-size:14px;font-weight:600;pointer-events:none}
+.dna-detail{border:1px solid var(--sp-line);border-radius:16px;padding:16px;background:#fff;position:sticky;top:96px}
+.dna-detail-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.dna-detail-head h4{margin:0}
+.dna-detail-group{margin-top:12px}
+.dna-chip-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.dna-chip{min-height:36px;padding:6px 12px;border-radius:999px;border:1px solid var(--sp-line);background:#eef3ff;font-weight:600;cursor:pointer;font-size:.85rem}
+.dna-chip:hover{background:#dbeafe}
+.dna-quote{margin:14px 0 0;padding:10px 12px;border-inline-start:3px solid #2f7bff;background:#f8faff;border-radius:10px}
+.dna-quote p{margin:4px 0 0}
+.dna-card{cursor:pointer}
+.dna-card.selected{outline:2px solid #2f7bff;outline-offset:-2px;background:#eef3ff}
+.dna-deselect{margin-top:10px}
+.dashboard-dark .dna-detail{background:#0b1e45;color:#dbe7ff;border-color:#1e3a6e}
+.dashboard-dark .dna-detail .muted{color:#9db4d8}
+.dashboard-dark .dna-quote{background:#10234f}
+.dashboard-dark .dna-chip{background:#10234f;color:#dbe7ff;border-color:#1e3a6e}
+.dashboard-dark .dna-card.selected{background:#10234f}
+@media(max-width:900px){
+  .dna-layout{grid-template-columns:minmax(0,1fr)}
+  .dna-detail{position:static}
+}
+@media(max-width:690px){
+  .dna-graph-wrap{height:340px}
+  .dna-node-text{font-size:15px}
+}
+@media (prefers-reduced-motion: reduce){
+  .dna-node,.dna-edge,.dna-node-circle{transition:none}
+}

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { api, downloadReport } from './api'
 const MathSpan = lazy(() => import('./MathSpan.jsx'))
+import DnaGraph from './DnaGraph.jsx'
 import { savePack as saveOfflinePackDb, getPack as getOfflinePackDb, removePack as removeOfflinePackDb, queueAttempt, listPendingAttempts, markAttemptSynced, clearAccountAttempts, hasEncryptedPack, setupPackEncryption, unlockPack, lockPack, lockAllPacks, clearAccountOfflineData, countPendingAttempts } from './offline'
 
 const words = {
@@ -1712,6 +1713,16 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
   const changeTutorMode = (next) => { setTutorMode(next); onTutorModeChange?.(next) }
   const [dna, setDna] = useState(null)
   const [dnaLoading, setDnaLoading] = useState(false)
+  const [selectedConceptId, setSelectedConceptId] = useState(null)
+  const [dnaFocusNonce, setDnaFocusNonce] = useState(0)
+  const selectConcept = (id, focusGraph = false) => {
+    setSelectedConceptId(id)
+    if (focusGraph && id) setDnaFocusNonce((n) => n + 1)
+    if (id && window.matchMedia?.('(max-width: 900px)').matches) {
+      requestAnimationFrame(() => document.getElementById('dna-detail')?.scrollIntoView({ block: 'nearest' }))
+    }
+  }
+  useEffect(() => { setSelectedConceptId(null) }, [course.id])
   const loadDna = async () => {
     setDnaLoading(true)
     try { setDna(await api(`/courses/${course.id}/knowledge-dna/`)) } catch (e) { notify(e.message) }
@@ -1737,8 +1748,21 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
       event.currentTarget.parentElement.querySelectorAll('[role="tab"]')[next].focus()
     }
   }
-  const dnaColors = { consistent_recent_practice: '#22c55e', developing: '#eab308', needs_practice: '#ef4444', unassessed: '#64748b' }
-  const dnaNodes = (dna?.concepts || []).map((c, i, arr) => { const a = (i / Math.max(1, arr.length)) * Math.PI * 2 - Math.PI / 2; return { c, x: 200 + Math.cos(a) * 148, y: 104 + Math.sin(a) * 76 } })
+  const dnaConcepts = dna?.concepts || []
+  const selectedConcept = dnaConcepts.find((c) => String(c.id) === String(selectedConceptId)) || null
+  // Backend relation direction: from_concept -> to_concept means
+  // from_concept is a prerequisite to understand before to_concept.
+  const selectedPrereqs = selectedConcept
+    ? dnaConcepts.filter((c) => (c.relations || []).some((r) => String(r.to) === String(selectedConcept.id)))
+    : []
+  const selectedDependents = selectedConcept
+    ? dnaConcepts.filter((c) => (selectedConcept.relations || []).some((r) => String(r.to) === String(c.id)))
+    : []
+  const masteryLabel = (category) => tr3(
+    { consistent_recent_practice: 'consistent recent practice', developing: 'developing', needs_practice: 'needs practice', unassessed: 'not assessed yet' }[category || 'unassessed'] || (category || 'unassessed'),
+    { consistent_recent_practice: 'pratique récente régulière', developing: 'en développement', needs_practice: 'à pratiquer', unassessed: 'pas encore évaluée' }[category || 'unassessed'] || (category || 'unassessed'),
+    { consistent_recent_practice: 'ممارسة حديثة منتظمة', developing: 'قيد التطور', needs_practice: 'يحتاج إلى تدريب', unassessed: 'لم يُقيَّم بعد' }[category || 'unassessed'] || (category || 'unassessed'),
+  )
   const analysis = course.analysis || {}
   if (course.status && course.status !== 'ready') {
     const progress = Math.round((course.progress || 0) / Math.max(course.total || 1, 1) * 100)
@@ -1817,24 +1841,38 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
       {dnaLoading && <div role="status"><p className="muted">{uiText(user?.language || 'en').dnaLoading}</p><SkeletonLines count={4} /></div>}
       {!dnaLoading && !dna?.concepts?.length && <div className="empty-small"><Brain size={27} /><p>{tr3('No Knowledge DNA yet. Generate it to see concepts and prerequisites. Mastery levels appear after you complete a quiz.', 'Aucun ADN des connaissances pour le moment. Générez-le pour voir les concepts et prérequis. Les niveaux de maîtrise apparaîtront après un quiz.', 'لا توجد خريطة معرفة بعد. أنشئها لترى المفاهيم والمتطلبات. ستظهر مستويات الإتقان بعد إكمال اختبار.')}</p></div>}
       {!!dna?.concepts?.length && dna.concepts.every((c) => !(c.mastery?.evidence_count)) && <p className="muted">{tr3('Mastery levels appear after you complete a quiz on this course.', 'Les niveaux de maîtrise apparaîtront après un quiz sur ce cours.', 'ستظهر مستويات الإتقان بعد إكمال اختبار في هذا المقرر.')}</p>}
-      {!!dna?.concepts?.length && <><div className="dna-graph-wrap"><svg className="dna-big-graph" viewBox="0 0 400 212" role="img" aria-label={tr3('Knowledge DNA concept graph', 'Graphe conceptuel ADN des connaissances', 'رسم خريطة المعرفة')}>
-        {dnaNodes.flatMap(({ c, x, y }) => (c.relations || []).map((r, ri) => { const t = dnaNodes.find((n) => n.c.title === r.to_title); return t ? <line key={`${c.title}-${ri}`} x1={x} y1={y} x2={t.x} y2={t.y} stroke="#7dd3fc" strokeWidth="2" opacity="0.7" /> : null }))}
-        {dnaNodes.map(({ c, x, y }, index) => <circle key={c.id || c.title} cx={x} cy={y} r="23" fill={dnaColors[c.mastery?.category] || dnaColors.unassessed} stroke="#fff" strokeWidth="2.5" style={{ cursor: 'pointer' }} onClick={() => document.getElementById(`dna-concept-${index}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })} />)}
-        <circle cx="200" cy="104" r="29" fill="#2563eb" stroke="#22d3ee" strokeWidth="2.5" />
-      </svg>
-      {dnaNodes.map(({ c, x, y }) => <span key={`label-${c.id || c.title}`} className="dna-node-label" aria-hidden="true" style={{ '--dna-label': `"${c.title}"`, left: `${(x / 400) * 100}%`, top: `${(y / 212) * 100}%` }} />)}
+      {!!dna?.concepts?.length && <><div className="dna-layout">
+        <DnaGraph concepts={dna.concepts} selectedId={selectedConceptId} focusNonce={dnaFocusNonce}
+          onSelect={(id) => selectConcept(id)} tr3={tr3} />
+        <aside id="dna-detail" className="dna-detail" aria-live="polite">
+          {selectedConcept ? <>
+            <div className="dna-detail-head">
+              <h4>{selectedConcept.title}</h4>
+              <button type="button" className="icon-button" aria-label={tr3('Clear selection', 'Effacer la sélection', 'مسح التحديد')} onClick={() => selectConcept(null)}><X size={17} /></button>
+            </div>
+            {selectedConcept.detail ? <RichText text={selectedConcept.detail} lang={user?.language || 'en'} /> : <p className="muted">{tr3('No description stored for this concept.', 'Aucune description enregistrée pour ce concept.', 'لا وصف محفوظ لهذا المفهوم.')}</p>}
+            <p className="muted"><strong>{tr3('Mastery', 'Maîtrise', 'الإتقان')}:</strong> {masteryLabel(selectedConcept.mastery?.category)} · {tr3('Evidence', 'Preuves', 'الأدلة')}: {selectedConcept.mastery?.evidence_count || 0} · {tr3('Correct', 'Correctes', 'صحيحة')}: {selectedConcept.mastery?.observed_correct || 0}</p>
+            {selectedPrereqs.length > 0 && <div className="dna-detail-group"><strong>{tr3('Prerequisites (understand first)', 'Prérequis (à maîtriser d’abord)', 'متطلبات سابقة (افهمها أولاً)')}</strong>
+              <div className="dna-chip-row">{selectedPrereqs.map((c) => <button key={c.id} type="button" className="dna-chip" onClick={() => selectConcept(String(c.id), true)}>{c.title}</button>)}</div></div>}
+            {selectedDependents.length > 0 && <div className="dna-detail-group"><strong>{tr3('Leads to (dependent concepts)', 'Mène à (concepts dépendants)', 'يؤدي إلى (مفاهيم تابعة)')}</strong>
+              <div className="dna-chip-row">{selectedDependents.map((c) => <button key={c.id} type="button" className="dna-chip" onClick={() => selectConcept(String(c.id), true)}>{c.title}</button>)}</div></div>}
+            {(selectedConcept.relations || []).length > selectedDependents.length && <div className="dna-detail-group"><strong>{tr3('Linked concepts', 'Concepts liés', 'مفاهيم مرتبطة')}</strong>
+              <div className="dna-chip-row">{(selectedConcept.relations || []).filter((r) => !selectedDependents.some((d) => String(d.id) === String(r.to))).map((r, ri) => <button key={ri} type="button" className="dna-chip" onClick={() => selectConcept(String(r.to), true)}>{r.to_title}</button>)}</div></div>}
+            {selectedConcept.source_quote && <blockquote className="dna-quote"><small>{tr3('Source', 'Source', 'المصدر')}</small><p>“{selectedConcept.source_quote}”</p></blockquote>}
+            {['needs_practice', 'developing'].includes(selectedConcept.mastery?.category) && <button type="button" className="button outline small top-gap" onClick={() => changeTab('quiz')}><Target size={14} /> {tr3('Practice', 'Pratiquer', 'تدرّب على')} {selectedConcept.title}</button>}
+          </> : <><h4>{tr3('Concept details', 'Détails du concept', 'تفاصيل المفهوم')}</h4>
+            <p className="muted">{tr3('Select a node in the graph or a concept card below to see its definition, prerequisites and mastery.', 'Sélectionnez un nœud du graphe ou une carte ci-dessous pour voir sa définition, ses prérequis et sa maîtrise.', 'حدد عقدة في الرسم أو بطاقة مفهوم أدناه لعرض تعريفها ومتطلباتها ومستوى إتقانها.')}</p></>}
+        </aside>
       </div>
-      <div className="concept-list">{dna.concepts.map((concept, index) => <article key={concept.id} id={`dna-concept-${index}`} className="note-row">
+      <div className="concept-list">{dna.concepts.map((concept, index) => <article key={concept.id} id={`dna-concept-${index}`}
+        className={`note-row dna-card${String(concept.id) === String(selectedConceptId) ? ' selected' : ''}`}
+        onClick={() => selectConcept(String(concept.id), true)}>
         <span className="note-bullet"><Brain size={14} /></span>
         <div>
           <h4>{concept.title}</h4>
           <RichText text={concept.detail} lang={user?.language || 'en'} />
           <small>{tr3('Source', 'Source', 'المصدر')}: “{concept.source_quote}”</small>
-          <p className="muted"><strong>{tr3('Mastery', 'Maîtrise', 'الإتقان')}:</strong> {tr3(
-            { consistent_recent_practice: 'consistent recent practice', developing: 'developing', needs_practice: 'needs practice', unassessed: 'not assessed yet' }[concept.mastery?.category || 'unassessed'] || (concept.mastery?.category || 'unassessed'),
-            { consistent_recent_practice: 'pratique récente régulière', developing: 'en développement', needs_practice: 'à pratiquer', unassessed: 'pas encore évaluée' }[concept.mastery?.category || 'unassessed'] || (concept.mastery?.category || 'unassessed'),
-            { consistent_recent_practice: 'ممارسة حديثة منتظمة', developing: 'قيد التطور', needs_practice: 'يحتاج إلى تدريب', unassessed: 'لم يُقيَّم بعد' }[concept.mastery?.category || 'unassessed'] || (concept.mastery?.category || 'unassessed'),
-          )} · {tr3('Evidence', 'Preuves', 'الأدلة')}: {concept.mastery?.evidence_count || 0} · {tr3('Correct', 'Correctes', 'صحيحة')}: {concept.mastery?.observed_correct || 0}</p>
+          <p className="muted"><strong>{tr3('Mastery', 'Maîtrise', 'الإتقان')}:</strong> {masteryLabel(concept.mastery?.category)} · {tr3('Evidence', 'Preuves', 'الأدلة')}: {concept.mastery?.evidence_count || 0} · {tr3('Correct', 'Correctes', 'صحيحة')}: {concept.mastery?.observed_correct || 0}</p>
           {['needs_practice', 'developing'].includes(concept.mastery?.category) && <button type="button" className="button outline small top-gap" onClick={() => changeTab('quiz')}><Target size={14} /> {tr3('Practice', 'Pratiquer', 'تدرّب على')} {concept.title}</button>}
           {concept.relations?.length > 0 && <p className="muted"><strong>{tr3('Prerequisites/links', 'Prérequis/liens', 'المتطلبات/الروابط')}:</strong> {concept.relations.map(r => `${r.to_title} (${r.type})`).join(', ')}</p>}
         </div>

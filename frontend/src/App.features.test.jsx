@@ -36,8 +36,12 @@ describe('Phase C-G UI integration', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Continue learning' }))
     fireEvent.click(await screen.findByRole('tab', { name: 'Knowledge DNA' }))
-    expect(await screen.findByText('Gravity')).toBeInTheDocument()
+    expect((await screen.findAllByText('Gravity')).length).toBeGreaterThan(0)
     expect(screen.getByText(/Mastery:/)).toBeInTheDocument()
+    // Interactive graph: the concept is a selectable node, no generation call on open.
+    expect(screen.getByRole('button', { name: 'Gravity' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Gravity' }))
+    expect((await screen.findAllByText('Attractive force.')).length).toBeGreaterThan(0)
   })
 
   it('switches tutor to Teach Back mode and sends teach-back request', async () => {
@@ -690,7 +694,7 @@ describe('Phase C-G UI integration', () => {
     // The mapping skeleton covers the whole generation wait.
     expect(await screen.findByText(/Mapping your concepts/)).toBeInTheDocument()
     resolveGenerate()
-    expect(await screen.findByText('Gravity')).toBeInTheDocument()
+    expect((await screen.findAllByText('Gravity')).length).toBeGreaterThan(0)
     // No quiz evidence yet: mastery inference explains what is missing.
     expect(screen.getByText(/Mastery levels appear after you complete a quiz/)).toBeInTheDocument()
     expect(api.mock.calls.filter(([path]) => path === '/knowledge-dna/')).toHaveLength(1)
