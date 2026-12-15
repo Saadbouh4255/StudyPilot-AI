@@ -1,5 +1,12 @@
-const CACHE_NAME = 'studypilot-shell-v3';
+const CACHE_NAME = 'studypilot-shell-v4';
 const APP_SHELL = ['/', '/index.html'];
+// Navigations try the network briefly, then fall back to the cached shell.
+// On networks where DNS/connectivity hangs (observed 2026-12-15: router
+// DNS black-holing these domains made the iPhone load stall on a black
+// screen), an unbounded network-first fetch stalls every subresource;
+// a short race keeps repeat visits instant from cache while still
+// picking up new deployments whenever the network answers quickly.
+const NETWORK_TIMEOUT_MS = 4000;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
@@ -14,6 +21,27 @@ self.addEventListener('activate', (event) => {
   })());
 });
 
+function cachePut(request, response) {
+  return caches.open(CACHE_NAME).then((cache) => cache.put(request, response.clone()));
+}
+
+// Start the network fetch now, refresh the cache in the background when it
+// lands (even if the caller already stopped waiting), and race a timeout.
+function networkRaced(request, event) {
+  const network = fetch(request).then((response) => {
+    if (response && response.ok) cachePut(request, response).catch(() => {});
+    return response;
+  });
+  if (event && typeof event.waitUntil === 'function') {
+    event.waitUntil(network.catch(() => {}));
+  }
+  const timeout = new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), NETWORK_TIMEOUT_MS);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  });
+  return Promise.race([network, timeout]).catch(() => null);
+}
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   // Never cache API or non-GET requests (protects private/authenticated data).
@@ -24,20 +52,34 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) {
     return;
   }
-  // Network-first for every same-origin GET (navigations and assets):
-  // the app must never serve a stale shell or stale JS/CSS when online.
-  // The cache is only an offline fallback.
-  event.respondWith((async () => {
-    try {
-      const response = await fetch(event.request);
-      if (response.ok) {
-        const cache = await caches.open(CACHE_NAME);
-        cache.put(event.request, response.clone());
-      }
-      return response;
-    } catch {
+
+  // Hashed build assets are immutable: cache-first. Repeat visits never
+  // wait on the network for JS/CSS, and a miss fetches + stores them.
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith((async () => {
       const cached = await caches.match(event.request, { ignoreSearch: true });
-      return cached || (await caches.match('/index.html')) || Response.error();
-    }
+      if (cached) return cached;
+      try {
+        const response = await fetch(event.request);
+        if (response.ok) await cachePut(event.request, response).catch(() => {});
+        return response;
+      } catch {
+        return Response.error();
+      }
+    })());
+    return;
+  }
+
+  // Navigations and other same-origin GETs (manifest, icons): network
+  // first with a short timeout, then the cached shell — never hang.
+  const isNavigation = event.request.mode === 'navigate'
+    || url.pathname === '/' || url.pathname === '/index.html';
+  event.respondWith((async () => {
+    const response = await networkRaced(event.request, event);
+    if (response) return response;
+    const cached = await caches.match(event.request, { ignoreSearch: true })
+      || await caches.match('/index.html', { ignoreSearch: true })
+      || await caches.match('/', { ignoreSearch: true });
+    return cached || Response.error();
   })());
 });

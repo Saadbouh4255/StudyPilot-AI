@@ -82,22 +82,58 @@ describe('service worker caching policy', () => {
     expect(cache.put).not.toHaveBeenCalled()
   })
 
-  it('network-first caches successful same-origin GET assets', async () => {
+  it('cache-first serves hashed assets, fetching and storing on miss', async () => {
     const fetchImpl = vi.fn(onlineFetch)
-    const { listeners, cache } = loadServiceWorker(fetchImpl)
-    const event = dispatchFetch(listeners, 'GET', 'http://localhost/assets/index-abc.js')
-    expect(event.responsePromise).not.toBeNull()
-    await event.responsePromise
+    const { listeners, cache, cacheStore } = loadServiceWorker(fetchImpl)
+    cacheStore.set('http://localhost/assets/index-abc.js', { url: 'http://localhost/assets/index-abc.js', cached: true })
+    const hit = dispatchFetch(listeners, 'GET', 'http://localhost/assets/index-abc.js')
+    const hitResponse = await hit.responsePromise
+    expect(hitResponse.cached).toBe(true)
+    expect(fetchImpl).not.toHaveBeenCalled()
+
+    cacheStore.clear()
+    const miss = dispatchFetch(listeners, 'GET', 'http://localhost/assets/index-abc.js')
+    expect(miss.responsePromise).not.toBeNull()
+    await miss.responsePromise
     expect(fetchImpl).toHaveBeenCalledTimes(1)
     expect(cache.put).toHaveBeenCalledTimes(1)
   })
 
-  it('falls back to the cached shell for same-origin GETs when offline', async () => {
+  it('failed hashed-asset fetch offline returns an error response, never the HTML shell', async () => {
+    // Serving index.html for a JS request makes browsers fail module
+    // parsing (blank app); an error response is the honest signal.
     const fetchImpl = vi.fn(async () => { throw new Error('offline') })
     const { listeners, cacheStore } = loadServiceWorker(fetchImpl)
     cacheStore.set('/index.html', { url: '/index.html', shell: true })
     const event = dispatchFetch(listeners, 'GET', 'http://localhost/assets/index-abc.js')
     const response = await event.responsePromise
+    expect(response.shell).not.toBe(true)
+  })
+
+  it('navigation falls back to the cached shell when the network fails', async () => {
+    const fetchImpl = vi.fn(async () => { throw new Error('offline') })
+    const { listeners, cacheStore } = loadServiceWorker(fetchImpl)
+    cacheStore.set('/index.html', { url: '/index.html', shell: true })
+    const event = dispatchFetch(listeners, 'GET', 'http://localhost/')
+    const response = await event.responsePromise
     expect(response.shell).toBe(true)
+  })
+
+  it('navigation times out to the cached shell instead of hanging on a dead network', async () => {
+    // Regression (2026-12-15 iPhone blank screen): router DNS black-holing
+    // made unbounded network fetches stall page load indefinitely.
+    vi.useFakeTimers()
+    try {
+      const fetchImpl = vi.fn(() => new Promise(() => {}))
+      const { listeners, cacheStore } = loadServiceWorker(fetchImpl)
+      cacheStore.set('/index.html', { url: '/index.html', shell: true })
+      const event = dispatchFetch(listeners, 'GET', 'http://localhost/')
+      const responsePromise = event.responsePromise
+      await vi.advanceTimersByTimeAsync(4001)
+      const response = await responsePromise
+      expect(response.shell).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
