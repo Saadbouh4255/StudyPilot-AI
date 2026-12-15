@@ -467,6 +467,10 @@ describe('StudyPilot interface', () => {
 
   it('theme tokens drive chat surfaces (no hardcoded white bubble/composer)', () => {
     const css = readFileSync(join(process.cwd(), 'src/styles.css'), 'utf8')
+    // Dark is the first-visit default: :root tokens are the dark set;
+    // light applies only via an explicit persisted data-theme.
+    expect(css).toMatch(/:root\{[^}]*--bg:#050e26/)
+    expect(css).toContain(':root[data-theme="light"]')
     expect(css).toContain('--bubble-ai:#ffffff')
     expect(css).toContain('--bubble-ai:#0d2350')
     expect(css).not.toMatch(/\.ai-bubble\{[^}]*background:#fff/)

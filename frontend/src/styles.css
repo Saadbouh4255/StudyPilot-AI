@@ -7,15 +7,25 @@
   font-size:16px;
   line-height:1.55;
   font-synthesis:none;
-  color-scheme:light;
+  color-scheme:dark;
   /* Semantic theme tokens (2026-12-15 global theme fix). Components must
      pair foreground/background from these tokens — never hardcode #fff
      surfaces while inheriting themed text (the mobile navy theme at
-     <=690px made light text land on white cards). Dark tokens apply via
-     OS preference, the mobile navy theme, or data-theme="dark". */
+     <=690px made light text land on white cards). Dark is the DEFAULT
+     theme for first-time visitors (2026-12-15): dark tokens below apply
+     unless the user explicitly selected light (data-theme="light",
+     persisted). OS preference no longer overrides the default. */
+  --bg:#050e26; --surface:#0b1e45; --surface-2:#0d2350; --ink:#dbe7ff; --ink-2:#a5b8f5;
+  --muted:#9db4d8; --line:#1e3a6e; --input-bg:#0d2350; --bubble-ai:#0d2350; --bubble-ai-ink:#dbe7ff;
+  --chip:#10234f; --code-bg:#050f29; --code-ink:#dbe7ff; --link:#7dd3fc; --focus:#60a5fa;
+  --answer-wrong:#f87171; --answer-right:#4ade80;
+}
+:root[data-theme="light"]{
   --bg:#f5f7fc; --surface:#ffffff; --surface-2:#eef3ff; --ink:#182842; --ink-2:#3848c9;
   --muted:#596b83; --line:#dbe3ef; --input-bg:#ffffff; --bubble-ai:#ffffff; --bubble-ai-ink:#182842;
   --chip:#eef3ff; --code-bg:#0b1e45; --code-ink:#dbe7ff; --link:#2f6bff; --focus:#3b62f3;
+  --answer-wrong:#b91c1c; --answer-right:#15803d;
+  color-scheme:light;
   --answer-wrong:#b91c1c; --answer-right:#15803d;
 }
 @media (prefers-color-scheme: dark){
