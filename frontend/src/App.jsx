@@ -603,6 +603,15 @@ function Onboarding({ user, save, busy, notice = null, lang = 'en', themeIsDark 
   const [minutes, setMinutes] = useState(user.study_minutes || 30)
   const toggle = (subject) => setChosen((current) => current.includes(subject)
     ? current.filter((item) => item !== subject) : [...current, subject])
+  // iOS Safari scroll freeze (2026-12-15): leaving a step while its input
+  // (goals textarea / native selects) is still focused can leave the page
+  // unscrollable until the step is revisited. Always release focus before
+  // unmounting the step, and start every step at the top of the page.
+  useEffect(() => { window.scrollTo(0, 0) }, [step])
+  const goStep = (next) => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    setStep(next)
+  }
   return <div className="onboarding-shell" id="main">
     <header className="onboarding-header"><Brand lang={lang} /><span>{tr3('YOUR SPACE, YOUR PACE', 'VOTRE ESPACE, VOTRE RYTHME', 'مساحتك، إيقاعك')}</span>{onCycleTheme && <button type="button" className="icon-button theme-toggle-public" aria-label={tr3('Toggle theme', 'Changer de thème', 'تبديل المظهر')} title={tr3('Toggle theme', 'Changer de thème', 'تبديل المظهر')} onClick={onCycleTheme}>{themeIsDark ? <Sun size={18} /> : <Moon size={18} />}</button>}</header>
     <main className="onboarding-card">
@@ -653,9 +662,9 @@ function Onboarding({ user, save, busy, notice = null, lang = 'en', themeIsDark 
         </div>
       </div>}
       <div className="onboarding-actions">
-        {step > 0 && <button className="text-button" onClick={() => setStep(step - 1)}><ArrowLeft size={16} /> {tr3('Back', 'Retour', 'رجوع')}</button>}
+        {step > 0 && <button className="text-button" onClick={() => goStep(step - 1)}><ArrowLeft size={16} /> {tr3('Back', 'Retour', 'رجوع')}</button>}
         <button className="button primary" disabled={step === 1 && !goals.trim()}
-          onClick={() => step < 3 ? setStep(step + 1) : save({ goals, language, subjects: chosen, study_minutes: minutes })}>
+          onClick={() => step < 3 ? goStep(step + 1) : (document.activeElement instanceof HTMLElement && document.activeElement.blur(), save({ goals, language, subjects: chosen, study_minutes: minutes }))}>
           {step === 3 ? tr3('Open my dashboard', 'Ouvrir mon tableau de bord', 'افتح لوحة التحكم') : step === 0 ? tr3("Let's begin", 'Commençons', 'لنبدأ') : tr3('Continue', 'Continuer', 'متابعة')} <ArrowRight size={16} />
         </button>
       </div>

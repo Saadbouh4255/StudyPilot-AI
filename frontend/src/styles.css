@@ -488,6 +488,8 @@ em{
 }
 .onboarding-shell{
   min-height:100vh;
+  min-height:100dvh;
+  touch-action:pan-y;
   background:radial-gradient(circle at 50% -10%,var(--surface-2),var(--bg) 46%);
   padding:28px
 }

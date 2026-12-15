@@ -77,6 +77,45 @@ describe('StudyPilot interface', () => {
     expect(await screen.findByRole('heading', { name: /Welcome back, learner/i })).toBeInTheDocument()
   })
 
+  it('onboarding step changes release focus and reset scroll (iOS first-entry scroll freeze)', async () => {
+    // Regression (2026-12-15): on iOS Safari, advancing while the goals
+    // textarea / selects still hold focus could leave the next step
+    // unscrollable until Back+forward. Navigation must blur first, reset
+    // scroll to top, and never leave a body scroll lock behind.
+    const newbie = { ...profile, onboarded: false, goals: '', subjects: [] }
+    mockBackend({ '/auth/me/': async () => newbie, '/onboarding/': async () => profile })
+    const scrollTo = vi.fn()
+    const originalScrollTo = window.scrollTo
+    window.scrollTo = scrollTo
+    try {
+      render(<App />)
+      expect(await screen.findByRole('heading', { name: /Great things start with/i })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /Let's begin/i }))
+      const goals = screen.getByLabelText('Your learning goals')
+      fireEvent.change(goals, { target: { value: 'Master physics' } })
+      goals.focus()
+      expect(document.activeElement).toBe(goals)
+      fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
+      expect(screen.getByLabelText('Science')).toBeInTheDocument()
+      expect(document.activeElement).not.toBe(goals)
+      expect(document.body.style.overflow).toBe('')
+      // Subjects step (incl. Other) -> language step, first entry each.
+      fireEvent.click(screen.getByLabelText('Other'))
+      fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
+      const language = screen.getByLabelText('Preferred language')
+      language.focus()
+      fireEvent.click(screen.getByRole('button', { name: /Back/i }))
+      expect(document.activeElement).not.toBe(language)
+      expect(document.body.style.overflow).toBe('')
+      fireEvent.click(screen.getByRole('button', { name: /Continue/i }))
+      expect(screen.getByLabelText('Preferred language')).toBeInTheDocument()
+      expect(document.body.style.overflow).toBe('')
+      expect(scrollTo).toHaveBeenCalledWith(0, 0)
+    } finally {
+      window.scrollTo = originalScrollTo
+    }
+  })
+
   it('exports real reports from the export center', async () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Export Center & Offline Pack' }))
