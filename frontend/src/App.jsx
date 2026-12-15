@@ -89,6 +89,10 @@ const STR = {
     usernameTaken: 'This username is already taken. Please choose another one.',
     usernameRules: 'Please use a username of 3–50 letters, numbers or underscores.',
     passwordRules: 'Please choose a stronger password — at least 8 characters, and not a common or purely numeric one.',
+    passwordSimilar: 'Your password is too similar to your username. Please choose a different password.',
+    passwordCommon: 'This password is too common. Please choose a less common password.',
+    passwordShort: 'Your password is too short. Please use at least 8 characters.',
+    passwordNumeric: 'Your password cannot be purely numeric. Please add letters or symbols.',
   },
   fr: {
     busyAssistant: "Notre assistant d'étude est très sollicité en ce moment. Veuillez patienter un instant puis réessayer — votre travail est en sécurité.",
@@ -154,6 +158,10 @@ const STR = {
     usernameTaken: 'Ce nom d’utilisateur est déjà pris. Veuillez en choisir un autre.',
     usernameRules: 'Veuillez utiliser un nom d’utilisateur de 3 à 50 lettres, chiffres ou tirets bas.',
     passwordRules: 'Veuillez choisir un mot de passe plus sûr — au moins 8 caractères, ni courant ni purement numérique.',
+    passwordSimilar: 'Votre mot de passe est trop similaire à votre nom d’utilisateur. Veuillez en choisir un autre.',
+    passwordCommon: 'Ce mot de passe est trop courant. Veuillez en choisir un moins courant.',
+    passwordShort: 'Votre mot de passe est trop court. Veuillez utiliser au moins 8 caractères.',
+    passwordNumeric: 'Votre mot de passe ne peut pas être purement numérique. Ajoutez des lettres ou des symboles.',
   },
   ar: {
     busyAssistant: 'مساعد الدراسة منشغل مع طلاب كثيرين الآن. يرجى الانتظار قليلاً ثم المحاولة مجدداً — عملك محفوظ بأمان.',
@@ -219,6 +227,10 @@ const STR = {
     usernameTaken: 'اسم المستخدم هذا مستخدم بالفعل. يرجى اختيار اسم آخر.',
     usernameRules: 'يرجى استخدام اسم مستخدم من ٣ إلى ٥٠ حرفاً أو رقماً أو شرطة سفلية.',
     passwordRules: 'يرجى اختيار كلمة مرور أقوى — ٨ أحرف على الأقل، وليست شائعة أو رقمية بالكامل.',
+    passwordSimilar: 'كلمة المرور مشابهة جداً لاسم المستخدم. يرجى اختيار كلمة مرور أخرى.',
+    passwordCommon: 'كلمة المرور شائعة جداً. يرجى اختيار كلمة مرور أقل شيوعاً.',
+    passwordShort: 'كلمة المرور قصيرة جداً. يرجى استخدام 8 أحرف على الأقل.',
+    passwordNumeric: 'لا يمكن أن تكون كلمة المرور رقمية بالكامل. أضف أحرفاً أو رموزاً.',
   },
 }
 
@@ -321,6 +333,13 @@ function localizedError(error, lang = 'en', fileName = '') {
       const at = retryTime()
       return at ? `${s.busyAssistant} ${s.errRetryAt.replace('{time}', at)}` : s.busyAssistant
     }
+    case 'username_invalid': return s.usernameRules
+    case 'username_taken': return s.usernameTaken
+    case 'password_similar': return s.passwordSimilar
+    case 'password_common': return s.passwordCommon
+    case 'password_short': return s.passwordShort
+    case 'password_numeric': return s.passwordNumeric
+    case 'password_invalid': return s.passwordRules
     default:
       return studentText(error?.message || '', lang)
   }
@@ -524,7 +543,7 @@ function AuthScreen({ onAuth, notify, busy, notice = null, themeIsDark = false, 
     submitInFlight.current = true
     setSubmitting(true)
     try {
-      await onAuth(register ? '/auth/register/' : '/auth/login/', { username, password })
+      await onAuth(register ? '/auth/register/' : '/auth/login/', { username: username.trim(), password })
     } finally {
       submitInFlight.current = false
       setSubmitting(false)

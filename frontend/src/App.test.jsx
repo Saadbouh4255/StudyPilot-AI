@@ -494,6 +494,29 @@ describe('StudyPilot interface', () => {
     expect(css).toContain('.note-row:hover,.concept-list article:hover{background:var(--surface-2)}')
   })
 
+  it('registration trims the username and shows the password-specific error', async () => {
+    let seenBody
+    mockBackend({
+      '/auth/me/': async () => { throw new Error('Unauthorized') },
+      '/auth/register/': async ({ body }) => {
+        seenBody = body
+        const err = new Error('The password is too similar to the username.')
+        err.code = 'password_similar'
+        err.status = 400
+        throw err
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Create an account' }))
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: '  sidimed4  ' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'sidimed4pw' } })
+    fireEvent.click(screen.getByRole('button', { name: /Create account/i }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('too similar to your username')
+    expect(alert.textContent).not.toContain('3–50')
+    expect(seenBody.username).toBe('sidimed4')
+  })
+
   it('theme toggle is available before authentication and survives sign-in', async () => {
     localStorage.clear()
     mockBackend({

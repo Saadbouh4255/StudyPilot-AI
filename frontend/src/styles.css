@@ -161,7 +161,7 @@ em{
   display:inline-flex;
   align-items:center;
   gap:11px;
-  color:#172b50;
+  color:var(--ink);
   font-family:Manrope,sans-serif;
   font-size:1.4rem;
   font-weight:800;
@@ -175,7 +175,7 @@ em{
   font-size:.52rem;
   font-weight:800;
   letter-spacing:.18em;
-  color:#687995;
+  color:var(--muted);
   margin-top:5px
 }
 .brand-mark{
@@ -465,13 +465,13 @@ em{
 .auth-switch{
   text-align:center;
   margin-top:25px;
-  color:#596b83
+  color:var(--muted)
 }
 .auth-foot{
   position:absolute;
   bottom:21px;
   font-size:.78rem;
-  color:#6a7890
+  color:var(--muted)
 }
 .auth-mobile-logo{
   display:none

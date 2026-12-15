@@ -77,22 +77,35 @@ def register(request):
         data = body(request)
         username = data.get("username", "")
         password = data.get("password", "")
+        if isinstance(username, str):
+            username = username.strip()
         if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9_]{3,50}", username):
-            raise ValueError("Use a username of 3–50 letters, numbers or underscores.")
+            return error("username_invalid", "Use a username of 3–50 letters, numbers or underscores.")
         if not isinstance(password, str):
-            raise ValueError("Enter a password.")
-        validate_password(password, user=User(username=username))
+            return error("password_invalid", "Enter a password.")
+        try:
+            validate_password(password, user=User(username=username))
+        except ValidationError as exc:
+            joined = " ".join(exc.messages)
+            lowered = joined.lower()
+            if "too similar" in lowered:
+                return error("password_similar", "The password is too similar to the username.")
+            if "too common" in lowered:
+                return error("password_common", "This password is too common.")
+            if "too short" in lowered:
+                return error("password_short", "This password is too short. It must contain at least 8 characters.")
+            if "entirely numeric" in lowered:
+                return error("password_numeric", "This password is entirely numeric.")
+            return error("password_invalid", joined)
         if User.objects.filter(username__iexact=username).exists():
-            raise ValueError("This username is already taken.")
+            return error("username_taken", "This username is already taken.")
         with transaction.atomic():
             user = User.objects.create_user(username=username, password=password)
             profile_for(user)
         login(request, user)
         return JsonResponse(profile_data(user), status=201)
-    except ValidationError as exc:
-        return error("invalid_input", " ".join(exc.messages))
-    except (ValueError, IntegrityError) as exc:
-        return error("invalid_input", str(exc) if isinstance(exc, ValueError) else "This username is already taken.")
+    except IntegrityError:
+        return error("username_taken", "This username is already taken.")
 
 
 @require_POST
