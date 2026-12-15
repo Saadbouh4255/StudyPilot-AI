@@ -60,7 +60,7 @@ button:disabled{
   opacity:.6
 }
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{
-  outline:3px solid #3b62f3;
+  outline:3px solid var(--focus);
   outline-offset:3px
 }
 input,textarea,select{
@@ -217,12 +217,12 @@ em{
   color:#2539ac
 }
 .button.outline{
-  border:1px solid #bdc9e5;
-  background:#fff;
-  color:#2e429d
+  border:1px solid var(--line);
+  background:var(--surface);
+  color:var(--ink-2)
 }
 .button.outline:hover:not(:disabled){
-  background:#eef1ff
+  background:var(--surface-2)
 }
 .button.subtle{
   background:#eff2fa;
@@ -250,7 +250,7 @@ em{
   place-items:center
 }
 .icon-button:hover{
-  background:#eff2f9
+  background:var(--surface-2)
 }
 .text-button,.link-arrow,.back-link{
   border:0;
@@ -569,7 +569,7 @@ em{
   cursor:pointer
 }
 .subject-choice.selected{
-  background:#eef1ff;
+  background:var(--surface-2);
   border-color:#5362d9;
   color:#2638ab
 }
@@ -950,7 +950,7 @@ kbd{
   color:#53627c
 }
 .course-row:hover{
-  background:#f7f8fd
+  background:var(--surface-2)
 }
 .course-row-icon,.library-icon,.result-icon,.upload-icon{
   width:43px;
@@ -1374,7 +1374,7 @@ kbd{
   align-items:start
 }
 .export-icon{
-  background:#eef1ff;
+  background:var(--surface-2);
   color:#4557c7;
   border-radius:11px;
   width:43px;
@@ -1716,7 +1716,7 @@ kbd{
 .rail-bar span{display:block;height:100%;background:linear-gradient(90deg,#2f7bff,#22d3ee);border-radius:99px}
 .rail-prompts{display:grid;gap:9px}
 .rail-prompt{display:flex;align-items:center;gap:9px;text-align:start;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);border-radius:12px;padding:11px 13px;font-size:.88rem;line-height:1.45}
-.rail-prompt:hover{border-color:#2f7bff;background:#eef4ff}
+.rail-prompt:hover{border-color:#2f7bff;background:var(--chip)}
 .rail-prompt svg{flex:0 0 auto;color:#2563eb}
 .chat-feed .user-bubble{background:#e8f1fe;color:#173a63;border-radius:16px 16px 6px 16px;align-self:flex-end}
 .chat-feed .ai-bubble{background:var(--bubble-ai);color:var(--bubble-ai-ink);border:1px solid var(--line);border-radius:16px;padding:18px 20px;box-shadow:0 2px 10px rgba(15,35,80,.05);align-self:flex-start;width:min(92%,780px)}
@@ -1731,7 +1731,7 @@ kbd{
 .code-block-wrap{border:1px solid #e3e9f4;background:#f6f8fc}
 .code-block-bar{background:#eef2f8;color:#5b6b82;border-bottom:1px solid #e3e9f4}
 .code-copy{border:1px solid var(--line);color:var(--link);background:var(--surface);font-weight:700}
-.code-copy:hover{background:#eef4ff}
+.code-copy:hover{background:var(--surface-2)}
 .code-block-wrap .code-block{background:var(--code-bg);color:var(--code-ink)}
 .mistake-pill{background:#fde8e8;color:#b91c1c;border-radius:999px;padding:5px 12px;font-size:.8rem;font-weight:800;white-space:nowrap}
 .mistake-status-in_progress{background:#fef3c7;color:#92400e}
@@ -1767,7 +1767,7 @@ kbd{
 .library-meta{font-size:.82rem}
 .tasks-list{display:grid;gap:10px}
 .task-row{display:flex;align-items:center;gap:13px;width:100%;text-align:start;background:var(--surface-2);border:1px solid var(--line);border-radius:13px;padding:13px 15px;cursor:pointer}
-.task-row:hover{border-color:#2f7bff;background:#eef4ff}
+.task-row:hover{border-color:#2f7bff;background:var(--chip)}
 .task-box{flex:0 0 auto;width:20px;height:20px;border:2px solid var(--muted);border-radius:6px;background:var(--surface)}
 .task-text{flex:1;min-width:0}
 .task-text strong{display:block;color:var(--ink);font-size:.95rem}
@@ -1812,7 +1812,7 @@ kbd{
 .course-band .tabs-btn.active{background:linear-gradient(90deg,#22d3ee,#38bdf8);color:#03263a}
 .chat-form{background:var(--input-bg);border:1px solid var(--line);border-radius:999px;padding:7px;padding-inline-start:20px;box-shadow:0 4px 16px rgba(15,35,80,.06)}
 [dir="rtl"] .chat-form{padding:7px;padding-inline-end:20px}
-.chat-form:focus-within{outline:3px solid #3b62f3;outline-offset:2px}
+.chat-form:focus-within{outline:3px solid var(--focus);outline-offset:2px}
 .chat-form input{border:0;background:transparent;min-height:46px;padding:0}
 .chat-form input:focus{outline:none}
 .chat-form .button{width:48px;height:48px;min-height:48px;border-radius:50%;background:linear-gradient(135deg,#2f7bff,#22d3ee);color:#03263a;border:0}
@@ -1881,7 +1881,7 @@ kbd{
 .option{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:13px;padding:12px 15px;background:var(--surface);cursor:pointer;font-size:.97rem;color:var(--ink)}
 .option:hover{border-color:#2f7bff}
 .option input{accent-color:#2563eb;width:18px;height:18px;flex:0 0 auto}
-.option.chosen{border-color:#2f7bff;background:#eef4ff}
+.option.chosen{border-color:#2f7bff;background:var(--surface-2)}
 .option.correct{border-color:#22c55e;background:#f0fdf4}
 .option.incorrect{border-color:#f87171;background:#fef2f2}
 .option-letter{flex:0 0 auto;width:28px;height:28px;border-radius:50%;background:var(--surface-2);color:var(--ink);display:grid;place-items:center;font-weight:800;font-size:.82rem}
@@ -1906,7 +1906,7 @@ kbd{
 .search-box>svg{flex:0 0 auto;color:#63748c}
 .search-box input{flex:1;min-width:0;border:0;background:transparent;min-height:44px;padding:0}
 .search-box input:focus{outline:none}
-.search-box:focus-within{outline:3px solid #3b62f3;outline-offset:2px}
+.search-box:focus-within{outline:3px solid var(--focus);outline-offset:2px}
 .exam-task-check{display:flex;align-items:center;gap:8px;font-weight:700;color:var(--ink);white-space:nowrap}
 .exam-task-check input{width:19px;height:19px;accent-color:#16a34a}
 .task-done h4{text-decoration:line-through;color:#63748c}
@@ -2111,10 +2111,10 @@ h1,h2,h3{letter-spacing:-.025em}
 .button.primary{background:linear-gradient(135deg,var(--sp-blue-deep),#3b62f3);box-shadow:0 6px 16px rgba(47,75,216,.28),inset 0 1px 0 rgba(255,255,255,.22)}
 .button.primary:hover:not(:disabled){background:linear-gradient(135deg,#2638b8,#2f54e0);box-shadow:0 8px 20px rgba(47,75,216,.34),inset 0 1px 0 rgba(255,255,255,.22)}
 .button.outline{border-color:var(--sp-line-strong);box-shadow:0 1px 2px rgba(13,34,80,.04)}
-.button.outline:hover:not(:disabled){border-color:#8fb0f5;background:#eef3ff}
+.button.outline:hover:not(:disabled){border-color:#8fb0f5;background:var(--surface-2)}
 .button.cyan-primary{box-shadow:0 6px 16px rgba(34,211,238,.30),inset 0 1px 0 rgba(255,255,255,.35)}
 .icon-button{width:40px;height:40px;border-radius:11px;transition:background .15s,color .15s}
-.icon-button:hover{background:#eef2fa;color:#2f4bd8}
+.icon-button:hover{background:var(--surface-2);color:var(--ink-2)}
 /* Forms */
 input,textarea,select{border-color:var(--sp-line-strong);border-radius:12px;transition:border-color .15s,box-shadow .15s}
 input:focus,textarea:focus,select:focus{border-color:#3b62f3;box-shadow:var(--sp-ring);outline:none}
@@ -2124,7 +2124,7 @@ label{letter-spacing:.01em}
 .surface,.inner-card{border-color:var(--sp-line);border-radius:18px;box-shadow:var(--sp-shadow-sm)}
 .inner-card{box-shadow:var(--sp-shadow-sm)}
 .note-row,.concept-list article{border-radius:14px}
-.note-row:hover,.concept-list article:hover{background:#f8faff}
+.note-row:hover,.concept-list article:hover{background:var(--surface-2)}
 .course-band{border-radius:24px;box-shadow:0 18px 44px rgba(10,47,163,.28),inset 0 1px 0 rgba(255,255,255,.18)}
 .course-chips span{backdrop-filter:blur(2px)}
 /* Tabs + segmented */
@@ -2220,7 +2220,7 @@ label{letter-spacing:.01em}
 .library-filter{max-width:520px;margin:14px 0 18px;box-shadow:var(--sp-shadow-sm)}
 .search-chips{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px}
 .search-chip{border:1px solid var(--sp-line-strong);background:var(--surface);color:var(--ink);border-radius:999px;padding:8px 16px;min-height:38px;font-weight:700;font-size:.85rem;transition:background .15s,color .15s,border-color .15s}
-.search-chip:hover{border-color:#8fb0f5;background:#eef3ff}
+.search-chip:hover{border-color:#8fb0f5;background:var(--surface-2)}
 .search-chip.selected{background:linear-gradient(135deg,var(--sp-blue-deep),#3b62f3);border-color:transparent;color:#fff;box-shadow:0 4px 12px rgba(47,75,216,.28)}
 .perf-chart{width:100%;height:auto;display:block;margin-top:6px}
 .score-ring{position:relative;width:64px;height:64px;flex:0 0 auto;display:grid;place-items:center}
@@ -2229,8 +2229,8 @@ label{letter-spacing:.01em}
 .mistake-donut-tile{display:flex;flex-direction:column;align-items:center;gap:7px}
 .mistake-donut{width:62px;height:62px;border-radius:50%;display:grid;place-items:center;box-shadow:inset 0 0 0 1px rgba(13,34,80,.08)}
 .mistake-donut>span{background:var(--surface);border-radius:50%;width:38px;height:38px;display:grid;place-items:center;font-weight:800;font-size:.95rem;color:var(--ink)}
-.file-drop{border:2px dashed #b9c8e2;border-radius:18px;background:#f8faff;transition:border-color .15s,background .15s}
-.file-drop:hover{border-color:#7ea6f7;background:#eef3ff}
+.file-drop{border:2px dashed var(--line);border-radius:18px;background:var(--surface-2);transition:border-color .15s,background .15s}
+.file-drop:hover{border-color:#7ea6f7;background:var(--chip)}
 .upload-steps{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
 .upload-steps span{display:inline-flex;align-items:center;gap:8px;background:var(--surface-2);border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:8px 14px;font-size:.82rem;font-weight:700}
 .upload-steps svg{color:#2f6bff}
@@ -2260,7 +2260,7 @@ label{letter-spacing:.01em}
    is deliberately NOT a percentage: synchronous analyses expose no
    honest progress value. Async courses show real progress on the
    course progress screen instead. */
-.upload-loading{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;background:#eef3ff;border:1px solid #d7e5fb;border-radius:16px;padding:16px 18px}
+.upload-loading{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;background:var(--surface-2);border:1px solid var(--line);border-radius:16px;padding:16px 18px}
 .upload-loading strong{display:block;color:var(--ink);font-size:.98rem}
 .upload-loading p{margin:2px 0 0;color:#596b83;font-size:.85rem}
 .upload-loading-bar{flex:1 1 100%;height:8px;border-radius:99px;background:#dbe7f5;overflow:hidden}
@@ -2414,4 +2414,15 @@ label{letter-spacing:.01em}
 }
 @media (prefers-reduced-motion: reduce){
   .dna-node,.dna-edge,.dna-node-circle,.dna-detail-toggle svg{transition:none}
+}
+
+/* Touch devices: decorative hover lifts must not stick after a tap
+   (iOS Safari keeps :hover applied until another tap). Backgrounds are
+   tokenized above so even a sticky hover stays readable; transforms
+   that imply a mouse are disabled entirely on coarse pointers. */
+@media (hover:none), (pointer:coarse){
+  .button:hover:not(:disabled), .tool-card:hover, .library-card:hover, .dash-action:hover{transform:none}
+}
+@media (hover:hover) and (pointer:fine){
+  .note-row:hover,.concept-list article:hover{background:var(--surface-2)}
 }

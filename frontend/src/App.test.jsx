@@ -475,6 +475,17 @@ describe('StudyPilot interface', () => {
     expect(css).toContain(':root[data-theme="dark"]')
   })
 
+  it('interaction states never paint light hover backgrounds (dark-mode regression)', () => {
+    const css = readFileSync(join(process.cwd(), 'src/styles.css'), 'utf8')
+    // The 2026-12-15 iPhone defect: .note-row/:concept-list hover was
+    // hardcoded #f8faff while mobile text is light -> 1.19:1 after tap.
+    expect(css).not.toMatch(/\.note-row:hover[^{]*\{[^}]*background:#f8faff/)
+    expect(css).not.toMatch(/:hover\{[^}]*background:#eef3ff/)
+    expect(css).not.toMatch(/:hover\{[^}]*background:#eef1ff/)
+    expect(css).toContain('@media (hover:none), (pointer:coarse)')
+    expect(css).toContain('.note-row:hover,.concept-list article:hover{background:var(--surface-2)}')
+  })
+
   it('ships the favicon and manifest icons every page references (no 404s)', () => {
     const root = process.cwd()
     const html = readFileSync(join(root, 'index.html'), 'utf8')
