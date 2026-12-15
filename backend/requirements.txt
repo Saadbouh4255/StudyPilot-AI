@@ -1,0 +1,14 @@
+Django>=5.2,<6
+requests>=2.31,<3
+pypdf>=5,<7
+python-dotenv>=1,<2
+reportlab>=4,<5
+arabic-reshaper>=3,<4
+python-bidi>=0.6,<1
+rapidocr-onnxruntime>=1.4,<2
+google-auth>=2.29,<3
+xlrd>=2.0,<3
+olefile>=0.46,<1
+psycopg2-binary>=2.9,<3
+gunicorn>=22,<24
+whitenoise>=6,<7
