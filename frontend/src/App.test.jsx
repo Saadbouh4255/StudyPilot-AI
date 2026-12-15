@@ -494,6 +494,31 @@ describe('StudyPilot interface', () => {
     expect(css).toContain('.note-row:hover,.concept-list article:hover{background:var(--surface-2)}')
   })
 
+  it('theme toggle is available before authentication and survives sign-in', async () => {
+    localStorage.clear()
+    mockBackend({
+      '/auth/me/': async () => { throw new Error('Unauthorized') },
+      '/auth/login/': async () => profile,
+    })
+    render(<App />)
+    const toggle = await screen.findByRole('button', { name: 'Toggle theme' })
+    fireEvent.click(toggle)
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'))
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'learner' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'some-valid-pass123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('heading', { name: /Welcome back, learner/i })).toBeInTheDocument()
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(localStorage.getItem('studypilot.theme')).toBe('light')
+  })
+
+  it('mobile sidebar is vertically touch-scrollable (sign-out reachable)', () => {
+    const css = readFileSync(join(process.cwd(), 'src/styles.css'), 'utf8')
+    expect(css).toMatch(/\.sidebar\{[^}]*touch-action:pan-y/)
+    expect(css).toMatch(/\.sidebar\{[^}]*100dvh/)
+    expect(css).toMatch(/\.sidebar\{[^}]*overflow-y:auto/)
+  })
+
   it('ships the favicon and manifest icons every page references (no 404s)', () => {
     const root = process.cwd()
     const html = readFileSync(join(root, 'index.html'), 'utf8')

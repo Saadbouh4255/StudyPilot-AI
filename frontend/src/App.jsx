@@ -506,7 +506,7 @@ function RichText({ text, lang = 'en' }) {
   </div>
 }
 
-function AuthScreen({ onAuth, notify, busy, notice = null }) {
+function AuthScreen({ onAuth, notify, busy, notice = null, themeIsDark = false, onCycleTheme }) {
   const authLang = (typeof navigator !== 'undefined' && navigator.language || 'en').toLowerCase()
   const tr3 = (en, fr, ar) => (authLang.startsWith('fr') ? fr : authLang.startsWith('ar') ? ar : en)
   const [register, setRegister] = useState(false)
@@ -531,6 +531,7 @@ function AuthScreen({ onAuth, notify, busy, notice = null }) {
     }
   }
   return <div className="auth-shell">
+    {onCycleTheme && <button type="button" className="icon-button theme-toggle-public" aria-label={tr3('Toggle theme', 'Changer de thème', 'تبديل المظهر')} title={tr3('Toggle theme', 'Changer de thème', 'تبديل المظهر')} onClick={onCycleTheme}>{themeIsDark ? <Sun size={18} /> : <Moon size={18} />}</button>}
     <aside className="auth-visual" aria-hidden="true">
       <Brand />
       <div className="auth-visual-content">
@@ -2898,7 +2899,7 @@ export default function App() {
     setUser(null); setCourses([]); setDashboard(null); setSelectedCourse(null); setView('dashboard')
   })
   if (user === undefined) return <div className="loading-screen" role="status"><Brand /><span className="spinner" /> {t.loadingSpace}</div>
-  if (!user) return <><a className="skip-link" href="#main">{t.skipToMain}</a><AuthScreen onAuth={auth} busy={busy} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
+  if (!user) return <><a className="skip-link" href="#main">{t.skipToMain}</a><AuthScreen themeIsDark={themeIsDark} onCycleTheme={() => setThemeMode((m) => (m === 'system' ? 'light' : m === 'light' ? 'dark' : 'system'))} onAuth={auth} busy={busy} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
   if (!user.onboarded) return <><a className="skip-link" href="#main">{t.skipToMain}</a><Onboarding user={user} save={saveOnboarding} busy={busy} lang={lang} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
   const currentCourse = courses.find((course) => course.id === selectedCourse)
   const readyCourses = courses.filter((course) => !course.status || course.status === 'ready')

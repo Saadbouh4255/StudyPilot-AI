@@ -335,7 +335,7 @@ em{
   display:grid;
   grid-template-columns:minmax(400px,46%) 1fr;
   min-height:100vh;
-  background:#fff
+  background:var(--surface)
 }
 .auth-visual{
   background:radial-gradient(circle at 80% 40%,#4f67d7 0%,transparent 36%),linear-gradient(145deg,#142854 0%,#263f9d 62%,#4750ba 100%);
@@ -2003,7 +2003,7 @@ html[lang="ar"] .eyebrow,html[lang="ar"] .sidebar-label,html[lang="ar"] .breadcr
 .mistake-answers dd{margin:5px 0 0;font-weight:750;line-height:1.5}
 .mistake-wrong{color:var(--answer-wrong)}
 .mistake-right{color:var(--answer-right)}
-.mistake-source{margin:14px 0;padding:13px 15px;border-inline-start:4px solid #2563eb;background:#eef4ff;color:var(--ink);border-radius:0 12px 12px 0;line-height:1.65}
+.mistake-source{margin:14px 0;padding:13px 15px;border-inline-start:4px solid var(--link);background:#eef4ff;color:var(--ink);border-radius:0 12px 12px 0;line-height:1.65}
 [dir="rtl"] .mistake-source{border-radius:12px 0 0 12px}
 .mistake-diagnosis,.mistake-recommendations{border:1px solid var(--line);background:var(--surface-2);border-radius:14px;padding:14px 16px;margin-top:14px}
 .mistake-diagnosis h4,.mistake-recommendations h4{color:var(--ink);margin:0 0 8px}
@@ -2014,14 +2014,16 @@ html[lang="ar"] .eyebrow,html[lang="ar"] .sidebar-label,html[lang="ar"] .breadcr
 @media(max-width:690px){
   .mistake-selectors,.mistake-answers{grid-template-columns:1fr}
   .mistake-summary{grid-template-columns:1fr}
-  .mistake-card{background:#0b1e45;border-color:#1e3a6e}
-  .mistake-card h3,.mistake-diagnosis h4,.mistake-recommendations h4{color:#fff}
-  .mistake-answers>div{background:#0d2350;border-color:#1d3a6e}
-  .mistake-answers dd{color:#dbe7ff}
-  .mistake-source{background:#12306a;color:#dbe7ff}
-  .mistake-diagnosis,.mistake-recommendations{background:#0d2350;border-color:#1d3a6e}
-  .mistake-summary>div{background:#0d2350;border-color:#1d3a6e}
-  .mistake-summary strong{color:#fff}
+  .mistake-card{background:var(--surface);border-color:var(--line)}
+  .mistake-card h3,.mistake-diagnosis h4,.mistake-recommendations h4{color:var(--ink)}
+  .mistake-answers>div{background:var(--surface-2);border-color:var(--line)}
+  .mistake-answers dd{color:var(--ink)}
+  .mistake-answers dd.mistake-wrong{color:var(--answer-wrong)}
+  .mistake-answers dd.mistake-right{color:var(--answer-right)}
+  .mistake-source{background:var(--surface-2);color:var(--ink)}
+  .mistake-diagnosis,.mistake-recommendations{background:var(--surface-2);border-color:var(--line)}
+  .mistake-summary>div{background:var(--surface-2);border-color:var(--line)}
+  .mistake-summary strong{color:var(--ink)}
 }
 
 /* ===== Tutor streaming, sources and navigation state ===== */
@@ -2287,7 +2289,8 @@ label{letter-spacing:.01em}
   .course-content-grid>*{min-width:0}
 }
 @media (max-width:850px){
-  .sidebar{width:min(280px,85vw);min-width:0;overscroll-behavior:contain}
+  .sidebar{width:min(280px,85vw);min-width:0;overscroll-behavior:contain;height:100dvh;max-height:100dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+  .sidebar nav{flex:0 0 auto}
 }
 @media (max-width:690px){
   .main-content{padding-bottom:calc(73px + env(safe-area-inset-bottom,0px) + 14px)}
@@ -2430,3 +2433,7 @@ label{letter-spacing:.01em}
 @media (hover:hover) and (pointer:fine){
   .note-row:hover,.concept-list article:hover{background:var(--surface-2)}
 }
+
+/* Theme toggle on public (pre-auth) screens: fixed corner, safe-area aware. */
+.theme-toggle-public{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));inset-inline-end:12px;z-index:120;background:var(--surface);border:1px solid var(--line);color:var(--ink);box-shadow:var(--sp-shadow-md)}
+.theme-toggle-public:hover{background:var(--surface-2)}
