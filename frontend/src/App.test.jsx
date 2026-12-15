@@ -473,6 +473,14 @@ describe('StudyPilot interface', () => {
     expect(css).not.toMatch(/\.chat-form\{[^}]*background:#fff/)
     expect(css).toContain('@media (prefers-color-scheme: dark)')
     expect(css).toContain(':root[data-theme="dark"]')
+    // Mistake Detective / source cards must not repaint light surfaces
+    // under themed (light-in-dark-scheme) text (2026-12-15 prod defect).
+    expect(css).not.toMatch(/\.mistake-summary>div\{[^}]*background:#f8fafd/)
+    expect(css).not.toMatch(/\.mistake-diagnosis[^{]*\{[^}]*background:#f8fafd/)
+    expect(css).not.toMatch(/\.source-ref\{[^}]*background:#f8fafd/)
+    expect(css).toContain('--answer-wrong:#f87171')
+    expect(css).toContain('--answer-right:#4ade80')
+    expect(css).toContain('.mistake-wrong{color:var(--answer-wrong)}')
   })
 
   it('interaction states never paint light hover backgrounds (dark-mode regression)', () => {
