@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import DnaGraph from './DnaGraph.jsx'
 
@@ -48,18 +48,27 @@ describe('Knowledge DNA interactive graph', () => {
     expect(onSelect).toHaveBeenCalledWith('c')
   })
 
-  it('zoom controls change the viewport transform and reset restores fit', () => {
+  it('zoom controls change the viewport transform and reset restores fit', async () => {
     renderGraph()
-    const viewport = () => document.querySelector('.dna-viewport').getAttribute('transform')
-    const initial = viewport()
+    const scaleOf = () => Number(document.querySelector('.dna-viewport').getAttribute('transform').match(/scale\(([^)]+)\)/)[1])
+    const initial = scaleOf()
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
-    expect(viewport()).not.toBe(initial)
-    expect(viewport()).toMatch(/scale\(([^)]+)\)/)
-    const zoomed = Number(viewport().match(/scale\(([^)]+)\)/)[1])
+    await waitFor(() => expect(scaleOf()).toBeGreaterThan(initial * 1.1))
+    const zoomed = scaleOf()
+    expect(screen.getByText(/^\d+%$/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Reset view' }))
-    expect(Number(viewport().match(/scale\(([^)]+)\)/)[1])).toBeLessThan(zoomed)
+    await waitFor(() => expect(scaleOf()).toBeLessThan(zoomed))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    await waitFor(() => expect(scaleOf()).toBeGreaterThan(initial))
     fireEvent.click(screen.getByRole('button', { name: 'Fit graph to view' }))
-    expect(Number(viewport().match(/scale\(([^)]+)\)/)[1])).toBeLessThan(zoomed)
+    await waitFor(() => expect(scaleOf()).toBeLessThan(zoomed))
+  })
+
+  it('expand button toggles expanded mode callback', () => {
+    const onToggleExpand = vi.fn()
+    renderGraph({ onToggleExpand, expanded: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Expand graph' }))
+    expect(onToggleExpand).toHaveBeenCalledTimes(1)
   })
 
   it('search selects the matching concept', () => {

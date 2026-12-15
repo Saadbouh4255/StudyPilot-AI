@@ -2283,65 +2283,114 @@ label{letter-spacing:.01em}
   .page-heading{margin-bottom:12px}
 }
 
-/* Knowledge DNA interactive graph (2026-12-15): replaces the static SVG.
-   Layout: graph + sticky detail panel on desktop, stacked on mobile. */
-.dna-layout{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}
+/* Knowledge DNA interactive graph — themed redesign (2026-12-15).
+   Surfaces use scoped tokens so light, prefers-color-scheme dark and the
+   navy dashboard-dark context all keep AA contrast (measured in Chrome). */
 .dna-graph-block{min-width:0}
+.dna-layout{
+  --dna-surface:#ffffff; --dna-surface-2:#f8faff; --dna-ink:#182842; --dna-muted:#4d5f78;
+  --dna-line:#d7e1f0; --dna-chip:#eef3ff; --dna-chip-hover:#dbeafe; --dna-node-text:#253653;
+  --dna-edge:#0284c7; --dna-edge-prereq:#2f6bff; --dna-edge-dep:#7c3aed; --dna-ring:#2f6bff;
+  min-width:0;
+}
+@media (prefers-color-scheme: dark){
+  .dna-layout{
+    --dna-surface:#0b1e45; --dna-surface-2:#081736; --dna-ink:#dbe7ff; --dna-muted:#a9bedd;
+    --dna-line:#1e3a6e; --dna-chip:#10234f; --dna-chip-hover:#16306a; --dna-node-text:#dbe7ff;
+    --dna-edge:#38bdf8; --dna-edge-prereq:#60a5fa; --dna-edge-dep:#c4b5fd; --dna-ring:#60a5fa;
+  }
+}
+.dashboard-dark .dna-layout{
+  --dna-surface:#0b1e45; --dna-surface-2:#081736; --dna-ink:#dbe7ff; --dna-muted:#a9bedd;
+  --dna-line:#1e3a6e; --dna-chip:#10234f; --dna-chip-hover:#16306a; --dna-node-text:#dbe7ff;
+  --dna-edge:#38bdf8; --dna-edge-prereq:#60a5fa; --dna-edge-dep:#c4b5fd; --dna-ring:#60a5fa;
+}
+.dna-layout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:18px;align-items:start}
 .dna-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
-.dna-search{position:relative;flex:1 1 220px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.dna-search input{flex:1;min-width:0}
-.dna-search-results{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:30;background:#fff;border:1px solid var(--sp-line);border-radius:12px;box-shadow:0 12px 30px rgba(15,35,80,.16);display:flex;flex-direction:column;overflow:hidden;max-height:240px;overflow-y:auto}
-.dna-search-results button{text-align:start;padding:11px 12px;background:none;border:0;cursor:pointer;font:inherit;color:#253653}
-.dna-search-results button:hover{background:#eef3ff}
+.dna-search{position:relative;flex:1 1 220px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--dna-muted)}
+.dna-search input{flex:1;min-width:0;background:var(--dna-surface);color:var(--dna-ink);border:1px solid var(--dna-line);border-radius:10px;min-height:44px;padding:8px 12px}
+.dna-search-results{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:30;background:var(--dna-surface);border:1px solid var(--dna-line);border-radius:12px;box-shadow:0 12px 30px rgba(13,34,80,.20);display:flex;flex-direction:column;overflow:hidden;max-height:240px;overflow-y:auto}
+.dna-search-results button{text-align:start;padding:11px 12px;background:none;border:0;cursor:pointer;font:inherit;color:var(--dna-ink)}
+.dna-search-results button:hover{background:var(--dna-chip)}
 .dna-search-empty{flex-basis:100%;margin:2px 0 0}
-.dna-zoom-controls{display:flex;gap:6px}
-.dna-zoom-controls button{width:44px;height:44px;border-radius:10px;border:1px solid var(--sp-line);background:#fff;color:#253653;display:grid;place-items:center;cursor:pointer}
-.dna-zoom-controls button:hover{background:#eef3ff}
-.dna-graph-wrap{position:relative;height:440px;max-width:none;margin:0;border:1px solid var(--sp-line);border-radius:16px;background:#f8faff;overflow:hidden;touch-action:none;cursor:grab}
+.dna-zoom-controls{display:flex;gap:6px;align-items:center}
+.dna-zoom-controls button{width:44px;height:44px;border-radius:10px;border:1px solid var(--dna-line);background:var(--dna-surface);color:var(--dna-ink);display:grid;place-items:center;cursor:pointer}
+.dna-zoom-controls button:hover{background:var(--dna-chip)}
+.dna-zoom-pct{min-width:52px;text-align:center;font-weight:700;font-size:.85rem;color:var(--dna-muted);font-variant-numeric:tabular-nums}
+.dna-graph-wrap{position:relative;height:clamp(360px,58vh,560px);max-width:none;margin:0;border:1px solid var(--dna-line);border-radius:16px;background:var(--dna-surface-2);overflow:hidden;touch-action:none;cursor:grab}
 .dna-graph-wrap:active{cursor:grabbing}
-.dna-graph-wrap:focus-visible{outline:3px solid #2f7bff;outline-offset:2px}
+.dna-graph-wrap:focus-visible{outline:3px solid var(--dna-ring);outline-offset:2px}
 .dna-graph-canvas{position:absolute;inset:0}
 .dna-big-graph{width:100%;height:100%;display:block;touch-action:none}
-.dna-edge line{stroke:#7dd3fc;stroke-width:2.2}
-.dna-edge polygon{fill:#7dd3fc}
-.dna-edge--prereq line{stroke:#2f7bff;stroke-width:3.5}
-.dna-edge--prereq polygon{fill:#2f7bff}
-.dna-edge--dependent line{stroke:#a78bfa;stroke-width:3.5}
-.dna-edge--dependent polygon{fill:#a78bfa}
+.dna-edge{--dna-edge-cur:var(--dna-edge)}
+.dna-edge line{stroke:var(--dna-edge-cur);stroke-width:2.2}
+.dna-edge polygon{fill:var(--dna-edge-cur)}
+.dna-edge--prereq{--dna-edge-cur:var(--dna-edge-prereq)}
+.dna-edge--prereq line{stroke-width:3.5}
+.dna-edge--dependent{--dna-edge-cur:var(--dna-edge-dep)}
+.dna-edge--dependent line{stroke-width:3.5}
 .dna-edge--supporting line{stroke-dasharray:6 4}
 .dna-edge--dim{opacity:.13}
 .dna-node{cursor:pointer;outline:none}
 .dna-node-circle{stroke:#fff;stroke-width:2.5}
-.dna-node.selected .dna-node-circle{stroke:#0b1e45;stroke-width:3.5}
-.dna-node-ring{fill:none;stroke:#2f7bff;stroke-width:3}
-.dna-node:focus-visible .dna-node-circle{stroke:#0b1e45;stroke-width:4}
+.dna-node:hover .dna-node-circle{stroke-width:3.5}
+.dna-node.selected .dna-node-circle{stroke:var(--dna-ink);stroke-width:3.5}
+.dna-node-ring{fill:none;stroke:var(--dna-ring);stroke-width:3}
+.dna-node:focus-visible .dna-node-circle{stroke:var(--dna-ink);stroke-width:4}
 .dna-node-initial{fill:#fff;font-size:14px;font-weight:800;pointer-events:none}
-.dna-node-text{fill:#253653;font-size:14px;font-weight:600;pointer-events:none}
-.dna-detail{border:1px solid var(--sp-line);border-radius:16px;padding:16px;background:#fff;position:sticky;top:96px}
+.dna-node-text{fill:var(--dna-node-text);font-size:14px;font-weight:600;pointer-events:none}
+.dna-detail{border:1px solid var(--dna-line);border-radius:16px;padding:16px;background:var(--dna-surface);color:var(--dna-ink);position:sticky;top:96px;max-height:calc(100dvh - 140px);overflow-y:auto;overscroll-behavior:contain}
+.dna-detail .muted{color:var(--dna-muted)}
 .dna-detail-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
-.dna-detail-head h4{margin:0}
-.dna-detail-group{margin-top:12px}
+.dna-detail-head h4{margin:0;font-size:1.08rem;line-height:1.3}
+.dna-detail-actions{display:flex;gap:4px;flex:0 0 auto}
+.dna-detail-toggle svg{transition:transform .18s}
+.dna-mastery-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:10px 0 4px}
+.dna-mastery-pill{display:inline-flex;align-items:center;gap:7px;background:var(--dna-chip);border:1px solid var(--dna-line);color:var(--dna-ink);border-radius:999px;padding:5px 12px;font-weight:700;font-size:.83rem}
+.dna-mastery-pill i{width:10px;height:10px;border-radius:50%;display:block}
+.dna-detail-group{margin-top:14px}
+.dna-detail-group>strong{display:block;font-size:.82rem;letter-spacing:.02em;color:var(--dna-muted);margin-bottom:2px}
 .dna-chip-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
-.dna-chip{min-height:36px;padding:6px 12px;border-radius:999px;border:1px solid var(--sp-line);background:#eef3ff;font-weight:600;cursor:pointer;font-size:.85rem}
-.dna-chip:hover{background:#dbeafe}
-.dna-quote{margin:14px 0 0;padding:10px 12px;border-inline-start:3px solid #2f7bff;background:#f8faff;border-radius:10px}
-.dna-quote p{margin:4px 0 0}
+.dna-chip{min-height:36px;padding:6px 12px;border-radius:999px;border:1px solid var(--dna-line);background:var(--dna-chip);color:var(--dna-ink);font-weight:600;cursor:pointer;font-size:.85rem}
+.dna-chip:hover{background:var(--dna-chip-hover)}
+.dna-quote-details{margin-top:14px}
+.dna-quote-details summary{cursor:pointer;font-weight:700;font-size:.85rem;color:var(--dna-ink);padding:6px 0}
+.dna-quote{margin:8px 0 0;padding:10px 12px;border-inline-start:3px solid var(--dna-ring);background:var(--dna-surface-2);border-radius:10px;color:var(--dna-ink)}
+.dna-quote p{margin:4px 0 0;overflow-wrap:anywhere}
 .dna-card{cursor:pointer}
-.dna-card.selected{outline:2px solid #2f7bff;outline-offset:-2px;background:#eef3ff}
+.dna-card.selected{outline:2px solid var(--dna-ring);outline-offset:-2px;background:var(--dna-chip)}
 .dna-deselect{margin-top:10px}
-.dashboard-dark .dna-detail{background:#0b1e45;color:#dbe7ff;border-color:#1e3a6e}
-.dashboard-dark .dna-detail .muted{color:#9db4d8}
-.dashboard-dark .dna-quote{background:#10234f}
-.dashboard-dark .dna-chip{background:#10234f;color:#dbe7ff;border-color:#1e3a6e}
-.dashboard-dark .dna-card.selected{background:#10234f}
+.dna-legend{color:var(--dna-muted)}
+.dna-legend-dot{display:inline-block;width:12px;height:12px;border-radius:50%;flex:0 0 auto}
+.dna-legend-selected{border:2.5px solid var(--dna-ring);background:transparent}
+.dna-legend-mastery{background:linear-gradient(90deg,#22c55e,#eab308,#ef4444,#64748b)}
+.dna-legend-line{display:inline-block;width:22px;height:0;border-top:3px solid var(--dna-edge);flex:0 0 auto}
+.dna-legend-prereq{border-top-color:var(--dna-edge-prereq)}
+.dna-legend-dependent{border-top-color:var(--dna-edge-dep)}
+/* Expanded/fullscreen workspace: graph fills the viewport, detail floats alongside. */
+.dna-section.dna-expanded{position:fixed;inset:0;z-index:90;margin:0;border-radius:0;overflow:hidden;background:var(--dna-surface-2)}
+.dna-section.dna-expanded .dna-layout{grid-template-columns:minmax(0,1fr) 340px;height:100%;align-items:stretch}
+.dna-section.dna-expanded .dna-graph-wrap{height:100%}
+.dna-section.dna-expanded .dna-detail{position:static;max-height:none}
+.dna-section:fullscreen{background:var(--dna-surface-2)}
+.dna-section:fullscreen .dna-layout{grid-template-columns:minmax(0,1fr) 340px;height:100%;align-items:stretch}
+.dna-section:fullscreen .dna-graph-wrap{height:100%}
+.dna-section:fullscreen .dna-detail{position:static;max-height:none}
 @media(max-width:900px){
   .dna-layout{grid-template-columns:minmax(0,1fr)}
-  .dna-detail{position:static}
+  /* Mobile bottom sheet: compact, above any bottom nav, graph stays usable. */
+  .dna-detail{position:fixed;top:auto;inset-inline:12px;bottom:calc(73px + env(safe-area-inset-bottom,0px) + 10px);z-index:70;max-height:52dvh;box-shadow:0 18px 44px rgba(13,34,80,.35)}
+  .dna-detail-empty{display:none}
+  .dna-section.dna-expanded .dna-layout{grid-template-columns:minmax(0,1fr)}
+  .dna-section.dna-expanded .dna-detail{bottom:calc(env(safe-area-inset-bottom,0px) + 10px)}
+  .dna-section:fullscreen .dna-layout{grid-template-columns:minmax(0,1fr)}
+  .dna-section:fullscreen .dna-detail{bottom:calc(env(safe-area-inset-bottom,0px) + 10px)}
 }
 @media(max-width:690px){
-  .dna-graph-wrap{height:340px}
+  .dna-graph-wrap{height:44dvh;min-height:300px}
   .dna-node-text{font-size:15px}
+  .dna-detail{padding:14px}
 }
 @media (prefers-reduced-motion: reduce){
-  .dna-node,.dna-edge,.dna-node-circle{transition:none}
+  .dna-node,.dna-edge,.dna-node-circle,.dna-detail-toggle svg{transition:none}
 }

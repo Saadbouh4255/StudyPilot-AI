@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Minus, Plus, RotateCcw, Frame, Search, X } from 'lucide-react'
+import { Minus, Plus, RotateCcw, Frame, Search, X, Maximize2, Minimize2 } from 'lucide-react'
 
 const MASTERY_COLORS = {
   consistent_recent_practice: '#22c55e',
@@ -17,10 +17,13 @@ const MAX_SCALE = 3
  * from_concept is a prerequisite that must be understood before to_concept.
  * All interactions are local state — no API/AI calls are made here.
  */
-export default function DnaGraph({ concepts = [], selectedId = null, onSelect, focusNonce = 0, tr3 }) {
+export default function DnaGraph({ concepts = [], selectedId = null, onSelect, focusNonce = 0, tr3, onToggleExpand, expanded = false }) {
   const wrapRef = useRef(null)
   const [view, setView] = useState({ k: 1, x: 0, y: 0 })
   const [query, setQuery] = useState('')
+  const viewRef = useRef(view)
+  const tweenRef = useRef(null)
+  useEffect(() => { viewRef.current = view }, [view])
   const pointersRef = useRef(new Map())
   const pinchRef = useRef(null)
   const movedRef = useRef(false)
@@ -97,10 +100,8 @@ export default function DnaGraph({ concepts = [], selectedId = null, onSelect, f
     const el = containerRef.current
     const cw = el?.clientWidth || 800
     const ch = el?.clientHeight || 420
-    setView((v) => {
-      const k = Math.max(v.k, 0.9)
-      return { k, x: cw / 2 - node.x * k, y: ch / 2 - node.y * k }
-    })
+    const k = Math.max(viewRef.current.k, 0.9)
+    animateTo({ k, x: cw / 2 - node.x * k, y: ch / 2 - node.y * k })
   }
 
   useEffect(() => {
@@ -121,6 +122,7 @@ export default function DnaGraph({ concepts = [], selectedId = null, onSelect, f
     if (!el) return undefined
     const onWheel = (event) => {
       event.preventDefault()
+      cancelTween()
       const rect = el.getBoundingClientRect()
       zoomAt(event.clientX - rect.left, event.clientY - rect.top, event.deltaY < 0 ? 1.12 : 1 / 1.12)
     }
@@ -133,7 +135,28 @@ export default function DnaGraph({ concepts = [], selectedId = null, onSelect, f
     return { x: clientX - rect.left, y: clientY - rect.top }
   }
 
+  const cancelTween = () => { if (tweenRef.current) cancelAnimationFrame(tweenRef.current); tweenRef.current = null }
+  const animateTo = (target) => {
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (reduced || !wrapRef.current) { setView(target); return }
+    cancelTween()
+    const from = viewRef.current
+    const start = performance.now()
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / 220)
+      const e = 1 - Math.pow(1 - t, 3)
+      setView({
+        k: from.k + (target.k - from.k) * e,
+        x: from.x + (target.x - from.x) * e,
+        y: from.y + (target.y - from.y) * e,
+      })
+      if (t < 1) tweenRef.current = requestAnimationFrame(step)
+      else tweenRef.current = null
+    }
+    tweenRef.current = requestAnimationFrame(step)
+  }
   const onPointerDown = (event) => {
+    cancelTween()
     if (event.target.closest('[data-dna-node]')) return
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
     movedRef.current = false
@@ -200,7 +223,12 @@ export default function DnaGraph({ concepts = [], selectedId = null, onSelect, f
   const zoomBy = (factor) => {
     const el = wrapRef.current
     const rect = el?.getBoundingClientRect()
-    zoomAt((rect?.width || 800) / 2, (rect?.height || 420) / 2, factor)
+    const cx = (rect?.width || 800) / 2
+    const cy = (rect?.height || 420) / 2
+    const v = viewRef.current
+    const k = Math.min(MAX_SCALE, Math.max(MIN_SCALE, v.k * factor))
+    const scale = k / v.k
+    animateTo({ k, x: cx - (cx - v.x) * scale, y: cy - (cy - v.y) * scale })
   }
 
   const truncate = (text, max = 24) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
@@ -228,8 +256,12 @@ export default function DnaGraph({ concepts = [], selectedId = null, onSelect, f
         <div className="dna-zoom-controls" role="group" aria-label={tr3('Graph navigation controls', 'Contrôles de navigation du graphe', 'أدوات التحكم في الرسم')}>
           <button type="button" onClick={() => zoomBy(1.25)} aria-label={tr3('Zoom in', 'Zoomer', 'تكبير')}><Plus size={18} /></button>
           <button type="button" onClick={() => zoomBy(1 / 1.25)} aria-label={tr3('Zoom out', 'Dézoomer', 'تصغير')}><Minus size={18} /></button>
-          <button type="button" onClick={() => setView(fitView())} aria-label={tr3('Fit graph to view', 'Ajuster le graphe à la vue', 'ملاءمة الرسم للعرض')}><Frame size={18} /></button>
-          <button type="button" onClick={() => setView(fitView())} aria-label={tr3('Reset view', 'Réinitialiser la vue', 'إعادة تعيين العرض')}><RotateCcw size={18} /></button>
+          <span className="dna-zoom-pct" aria-hidden="true">{Math.round(view.k * 100)}%</span>
+          <button type="button" onClick={() => animateTo(fitView())} aria-label={tr3('Fit graph to view', 'Ajuster le graphe à la vue', 'ملاءمة الرسم للعرض')}><Frame size={18} /></button>
+          <button type="button" onClick={() => animateTo(fitView())} aria-label={tr3('Reset view', 'Réinitialiser la vue', 'إعادة تعيين العرض')}><RotateCcw size={18} /></button>
+          {onToggleExpand && <button type="button" onClick={onToggleExpand} aria-pressed={expanded}
+            aria-label={expanded ? tr3('Exit expanded graph', 'Quitter le graphe étendu', 'الخروج من الرسم الموسع') : tr3('Expand graph', 'Étendre le graphe', 'توسيع الرسم')}>
+            {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}</button>}
         </div>
       </div>
       <div
@@ -296,7 +328,7 @@ export default function DnaGraph({ concepts = [], selectedId = null, onSelect, f
                     }}>
                     {selected && <circle className="dna-node-ring" r="31" />}
                     <circle className="dna-node-circle" r="24" fill={MASTERY_COLORS[c.mastery?.category] || MASTERY_COLORS.unassessed} />
-                    <text className="dna-node-initial" textAnchor="middle" dy="5">{String(c.title || '?').trim().charAt(0).toUpperCase()}</text>
+                    <text className="dna-node-initial" textAnchor="middle" dy="5" style={{ fill: c.mastery?.category === 'developing' ? '#422006' : '#ffffff' }}>{String(c.title || '?').trim().charAt(0).toUpperCase()}</text>
                     <text className="dna-node-text" textAnchor="middle" y="44">{truncate(String(c.title || ''))}</text>
                   </g>
                 )

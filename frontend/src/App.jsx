@@ -1715,13 +1715,39 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
   const [dnaLoading, setDnaLoading] = useState(false)
   const [selectedConceptId, setSelectedConceptId] = useState(null)
   const [dnaFocusNonce, setDnaFocusNonce] = useState(0)
+  const [dnaExpanded, setDnaExpanded] = useState(false)
+  const [dnaSheetCollapsed, setDnaSheetCollapsed] = useState(false)
+  const dnaSectionRef = useRef(null)
   const selectConcept = (id, focusGraph = false) => {
     setSelectedConceptId(id)
+    if (id) setDnaSheetCollapsed(false)
     if (focusGraph && id) setDnaFocusNonce((n) => n + 1)
-    if (id && window.matchMedia?.('(max-width: 900px)').matches) {
-      requestAnimationFrame(() => document.getElementById('dna-detail')?.scrollIntoView({ block: 'nearest' }))
-    }
   }
+  const toggleDnaExpand = () => {
+    const next = !dnaExpanded
+    setDnaExpanded(next)
+    if (next) { dnaSectionRef.current?.requestFullscreen?.().catch(() => {}) }
+    else if (document.fullscreenElement) { document.exitFullscreen?.().catch(() => {}) }
+  }
+  useEffect(() => {
+    if (!dnaExpanded) return undefined
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        setDnaExpanded(false)
+        if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
+      }
+    }
+    const onFullscreenChange = () => { if (!document.fullscreenElement) setDnaExpanded(false) }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('fullscreenchange', onFullscreenChange)
+    }
+  }, [dnaExpanded])
   useEffect(() => { setSelectedConceptId(null) }, [course.id])
   const loadDna = async () => {
     setDnaLoading(true)
@@ -1834,7 +1860,7 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
       </>}</section>}
     {tab === 'quiz' && <QuizPanel course={course} run={run} busy={busy} refresh={refresh} notify={notify} user={user} initialGenerated={initialGeneratedQuiz} onOpenMistakes={onOpenMistakes} />}
     {tab === 'tutor' && <TutorPanel course={course} courses={courses} history={history} run={run} busy={busy} refresh={refresh} notify={notify} stats={stats} lang={user?.language || 'en'} mode={tutorMode} onModeChange={changeTutorMode} />}
-    {tab === 'dna' && <section className="surface inner-card">
+    {tab === 'dna' && <section ref={dnaSectionRef} className={`surface inner-card dna-section${dnaExpanded ? ' dna-expanded' : ''}`}>
       <div className="card-heading"><div><span className="eyebrow">{tr3('KNOWLEDGE DNA', 'ADN DES CONNAISSANCES', 'خريطة المعرفة')}</span><h3>{tr3('Concept map', 'Carte des concepts', 'خريطة المفاهيم')}</h3></div>
         <button className="button outline small" onClick={generateDna} disabled={busy || dnaLoading}><Sparkles size={16} /> {dna?.concepts?.length ? tr3('Refresh Knowledge DNA', 'Actualiser l’ADN des connaissances', 'تحديث خريطة المعرفة') : tr3('Generate Knowledge DNA', 'Générer l’ADN des connaissances', 'أنشئ خريطة المعرفة')}</button></div>
       <p className="muted">{tr3('Concepts and prerequisites are grounded in this course. Mastery is based on recorded evidence only.', 'Les concepts et prérequis sont fondés sur ce cours. La maîtrise repose uniquement sur des preuves enregistrées.', 'المفاهيم والمتطلبات مستندة إلى هذا المقرر. يعتمد الإتقان على الأدلة المسجلة فقط.')}</p>
@@ -1843,23 +1869,33 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
       {!!dna?.concepts?.length && dna.concepts.every((c) => !(c.mastery?.evidence_count)) && <p className="muted">{tr3('Mastery levels appear after you complete a quiz on this course.', 'Les niveaux de maîtrise apparaîtront après un quiz sur ce cours.', 'ستظهر مستويات الإتقان بعد إكمال اختبار في هذا المقرر.')}</p>}
       {!!dna?.concepts?.length && <><div className="dna-layout">
         <DnaGraph concepts={dna.concepts} selectedId={selectedConceptId} focusNonce={dnaFocusNonce}
-          onSelect={(id) => selectConcept(id)} tr3={tr3} />
-        <aside id="dna-detail" className="dna-detail" aria-live="polite">
+          onSelect={(id) => selectConcept(id)} onToggleExpand={toggleDnaExpand} expanded={dnaExpanded} tr3={tr3} />
+        <aside id="dna-detail" className={`dna-detail${selectedConcept ? '' : ' dna-detail-empty'}${dnaSheetCollapsed ? ' collapsed' : ''}`} aria-live="polite">
           {selectedConcept ? <>
             <div className="dna-detail-head">
               <h4>{selectedConcept.title}</h4>
-              <button type="button" className="icon-button" aria-label={tr3('Clear selection', 'Effacer la sélection', 'مسح التحديد')} onClick={() => selectConcept(null)}><X size={17} /></button>
+              <span className="dna-detail-actions">
+                <button type="button" className="icon-button dna-detail-toggle" aria-expanded={!dnaSheetCollapsed}
+                  aria-label={dnaSheetCollapsed ? tr3('Expand details', 'Déplier les détails', 'توسيع التفاصيل') : tr3('Collapse details', 'Replier les détails', 'طي التفاصيل')}
+                  onClick={() => setDnaSheetCollapsed((v) => !v)}><ChevronDown size={18} style={{ transform: dnaSheetCollapsed ? 'rotate(180deg)' : 'none' }} /></button>
+                <button type="button" className="icon-button" aria-label={tr3('Clear selection', 'Effacer la sélection', 'مسح التحديد')} onClick={() => selectConcept(null)}><X size={17} /></button>
+              </span>
             </div>
+            {!dnaSheetCollapsed && <>
             {selectedConcept.detail ? <RichText text={selectedConcept.detail} lang={user?.language || 'en'} /> : <p className="muted">{tr3('No description stored for this concept.', 'Aucune description enregistrée pour ce concept.', 'لا وصف محفوظ لهذا المفهوم.')}</p>}
-            <p className="muted"><strong>{tr3('Mastery', 'Maîtrise', 'الإتقان')}:</strong> {masteryLabel(selectedConcept.mastery?.category)} · {tr3('Evidence', 'Preuves', 'الأدلة')}: {selectedConcept.mastery?.evidence_count || 0} · {tr3('Correct', 'Correctes', 'صحيحة')}: {selectedConcept.mastery?.observed_correct || 0}</p>
+            <div className="dna-mastery-row">
+              <span className="dna-mastery-pill"><i style={{ background: ({ consistent_recent_practice: '#22c55e', developing: '#eab308', needs_practice: '#ef4444', unassessed: '#64748b' })[selectedConcept.mastery?.category] || '#64748b' }} />{masteryLabel(selectedConcept.mastery?.category)}</span>
+              <span className="muted">{tr3('Evidence', 'Preuves', 'الأدلة')}: {selectedConcept.mastery?.evidence_count || 0} · {tr3('Correct', 'Correctes', 'صحيحة')}: {selectedConcept.mastery?.observed_correct || 0}</span>
+            </div>
             {selectedPrereqs.length > 0 && <div className="dna-detail-group"><strong>{tr3('Prerequisites (understand first)', 'Prérequis (à maîtriser d’abord)', 'متطلبات سابقة (افهمها أولاً)')}</strong>
               <div className="dna-chip-row">{selectedPrereqs.map((c) => <button key={c.id} type="button" className="dna-chip" onClick={() => selectConcept(String(c.id), true)}>{c.title}</button>)}</div></div>}
             {selectedDependents.length > 0 && <div className="dna-detail-group"><strong>{tr3('Leads to (dependent concepts)', 'Mène à (concepts dépendants)', 'يؤدي إلى (مفاهيم تابعة)')}</strong>
               <div className="dna-chip-row">{selectedDependents.map((c) => <button key={c.id} type="button" className="dna-chip" onClick={() => selectConcept(String(c.id), true)}>{c.title}</button>)}</div></div>}
             {(selectedConcept.relations || []).length > selectedDependents.length && <div className="dna-detail-group"><strong>{tr3('Linked concepts', 'Concepts liés', 'مفاهيم مرتبطة')}</strong>
               <div className="dna-chip-row">{(selectedConcept.relations || []).filter((r) => !selectedDependents.some((d) => String(d.id) === String(r.to))).map((r, ri) => <button key={ri} type="button" className="dna-chip" onClick={() => selectConcept(String(r.to), true)}>{r.to_title}</button>)}</div></div>}
-            {selectedConcept.source_quote && <blockquote className="dna-quote"><small>{tr3('Source', 'Source', 'المصدر')}</small><p>“{selectedConcept.source_quote}”</p></blockquote>}
+            {selectedConcept.source_quote && <details className="dna-quote-details"><summary>{tr3('Source evidence', 'Preuve source', 'دليل المصدر')}</summary><blockquote className="dna-quote"><p>“{selectedConcept.source_quote}”</p></blockquote></details>}
             {['needs_practice', 'developing'].includes(selectedConcept.mastery?.category) && <button type="button" className="button outline small top-gap" onClick={() => changeTab('quiz')}><Target size={14} /> {tr3('Practice', 'Pratiquer', 'تدرّب على')} {selectedConcept.title}</button>}
+            </>}
           </> : <><h4>{tr3('Concept details', 'Détails du concept', 'تفاصيل المفهوم')}</h4>
             <p className="muted">{tr3('Select a node in the graph or a concept card below to see its definition, prerequisites and mastery.', 'Sélectionnez un nœud du graphe ou une carte ci-dessous pour voir sa définition, ses prérequis et sa maîtrise.', 'حدد عقدة في الرسم أو بطاقة مفهوم أدناه لعرض تعريفها ومتطلباتها ومستوى إتقانها.')}</p></>}
         </aside>
