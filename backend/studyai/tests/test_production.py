@@ -26,6 +26,8 @@ class SlashlessRouteTests(SimpleTestCase):
             self.assertEqual(resp.status_code, 200, url)
             self.assertEqual(resp.json(), {"status": "ok"})
             self.assertIn("no-store", resp.headers.get("Cache-Control", ""))
+        # UptimeRobot rechecks with HEAD: must also be 200, not 405.
+        self.assertEqual(client.head("/api/health/").status_code, 200)
 
     def test_status_and_me_without_trailing_slash(self):
         client = Client()

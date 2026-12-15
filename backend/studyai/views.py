@@ -93,7 +93,7 @@ def models_list(request):
     })
 
 
-@require_GET
+@require_http_methods(["GET", "HEAD"])
 def health_ping(request):
     """Keep-alive / readiness ping for external monitors and the frontend
     connecting probe: no DB, no auth, no AI calls, never cached."""
