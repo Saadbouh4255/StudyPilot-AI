@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft, ArrowRight, Award, BookOpen, Brain, Check, ChevronDown, Clock3,
   Download, FileQuestion, FileText, Flame, GraduationCap, LayoutDashboard,
-  LogOut, Menu, MessageCircle, Plus, Search, Send, Sparkles, Target, Trophy,
+  LogOut, Menu, MessageCircle, Moon, Plus, Search, Send, Sparkles, Sun, Target, Trophy,
   UploadCloud, X, Settings2, RefreshCw, Paperclip,
 } from 'lucide-react'
 import { api, downloadReport } from './api'
@@ -13,13 +13,13 @@ import { savePack as saveOfflinePackDb, getPack as getOfflinePackDb, removePack 
 const words = {
   en: { dashboard: 'Dashboard', courses: 'My courses', search: 'Search', progress: 'Progress',
     plan: 'Study Plan & Exam Rescue', exports: 'Export Center & Offline Pack', preferences: 'Preferences', welcome: 'Welcome back', signout: 'Sign out',
-    dna: 'Knowledge DNA', mistakes: 'Mistake Detective', teachback: 'Teach Back AI', examrescue: 'Exam Rescue Mode', offlinepack: 'Offline Study Pack', tools: 'Tools', addCourse: 'Add a course', tutor: 'AI Tutor', aiTutor: 'AI Tutor', workspaceLabel: 'Workspace', learningToolsLabel: 'Learning tools', yourWorkspace: 'Your workspace', searchAnything: 'Search anything...', skipToMain: 'Skip to main content', loadingSpace: 'Loading your space...', mainNav: 'Main navigation', closeMenu: 'Close menu', openMenu: 'Open menu', progressNextLevel: 'Progress to next level', searchAllMaterials: 'Search all learning materials', languageLabel: 'Language', mobileNavLabel: 'Mobile navigation', loadingLabel: 'Loading', madeForLearn: 'Made for the way you learn.' },
+    dna: 'Knowledge DNA', mistakes: 'Mistake Detective', teachback: 'Teach Back AI', examrescue: 'Exam Rescue Mode', offlinepack: 'Offline Study Pack', tools: 'Tools', addCourse: 'Add a course', tutor: 'AI Tutor', aiTutor: 'AI Tutor', workspaceLabel: 'Workspace', learningToolsLabel: 'Learning tools', yourWorkspace: 'Your workspace', searchAnything: 'Search anything...', skipToMain: 'Skip to main content', loadingSpace: 'Loading your space...', mainNav: 'Main navigation', closeMenu: 'Close menu', openMenu: 'Open menu', progressNextLevel: 'Progress to next level', searchAllMaterials: 'Search all learning materials', languageLabel: 'Language', mobileNavLabel: 'Mobile navigation', loadingLabel: 'Loading', madeForLearn: 'Made for the way you learn.', themeToggle: 'Toggle theme', themeLight: 'Light theme', themeDark: 'Dark theme', themeSystem: 'System theme' },
   fr: { dashboard: 'Tableau de bord', courses: 'Mes cours', search: 'Recherche', progress: 'Progrès',
     plan: 'Plan d’étude et révision d’urgence', exports: 'Centre d’export et pack hors ligne', preferences: 'Préférences', welcome: 'Bon retour', signout: 'Déconnexion',
-    dna: 'ADN des connaissances', mistakes: "Détective d'erreurs", teachback: 'Teach Back AI', examrescue: 'Mode Exam Rescue', offlinepack: 'Pack hors ligne', tools: 'Outils', addCourse: 'Ajouter un cours', tutor: 'Tuteur IA', aiTutor: 'Tuteur IA', workspaceLabel: 'Espace de travail', learningToolsLabel: 'Outils d’apprentissage', yourWorkspace: 'Votre espace', searchAnything: 'Rechercher...', skipToMain: 'Aller au contenu principal', loadingSpace: 'Chargement de votre espace...', mainNav: 'Navigation principale', closeMenu: 'Fermer le menu', openMenu: 'Ouvrir le menu', progressNextLevel: 'Progression vers le niveau suivant', searchAllMaterials: 'Rechercher dans tous vos supports', languageLabel: 'Langue', mobileNavLabel: 'Navigation mobile', loadingLabel: 'Chargement', madeForLearn: 'Conçu pour votre façon d’apprendre.' },
+    dna: 'ADN des connaissances', mistakes: "Détective d'erreurs", teachback: 'Teach Back AI', examrescue: 'Mode Exam Rescue', offlinepack: 'Pack hors ligne', tools: 'Outils', addCourse: 'Ajouter un cours', tutor: 'Tuteur IA', aiTutor: 'Tuteur IA', workspaceLabel: 'Espace de travail', learningToolsLabel: 'Outils d’apprentissage', yourWorkspace: 'Votre espace', searchAnything: 'Rechercher...', skipToMain: 'Aller au contenu principal', loadingSpace: 'Chargement de votre espace...', mainNav: 'Navigation principale', closeMenu: 'Fermer le menu', openMenu: 'Ouvrir le menu', progressNextLevel: 'Progression vers le niveau suivant', searchAllMaterials: 'Rechercher dans tous vos supports', languageLabel: 'Langue', mobileNavLabel: 'Navigation mobile', loadingLabel: 'Chargement', madeForLearn: 'Conçu pour votre façon d’apprendre.', themeToggle: 'Changer de thème', themeLight: 'Thème clair', themeDark: 'Thème sombre', themeSystem: 'Thème du système' },
   ar: { dashboard: 'لوحة التحكم', courses: 'دوراتي', search: 'بحث', progress: 'تقدمي',
     plan: 'خطة الدراسة والإنقاذ قبل الامتحان', exports: 'مركز التصدير وحزمة دون اتصال', preferences: 'التفضيلات', welcome: 'مرحبًا بعودتك', signout: 'تسجيل الخروج',
-    dna: 'خريطة المعرفة', mistakes: 'محقق الأخطاء', teachback: 'علّم الذكاء الاصطناعي', examrescue: 'إنقاذ الامتحان', offlinepack: 'حزمة دون اتصال', tools: 'الأدوات', addCourse: 'إضافة مقرر', tutor: 'المعلم الذكي', aiTutor: 'المعلم الذكي', workspaceLabel: 'مساحة العمل', learningToolsLabel: 'أدوات التعلم', yourWorkspace: 'مساحة عملك', searchAnything: 'ابحث عن أي شيء...', skipToMain: 'تخطَّ إلى المحتوى الرئيسي', loadingSpace: 'جارٍ تحميل مساحتك...', mainNav: 'التنقل الرئيسي', closeMenu: 'إغلاق القائمة', openMenu: 'فتح القائمة', progressNextLevel: 'التقدم نحو المستوى التالي', searchAllMaterials: 'البحث في جميع المواد', languageLabel: 'اللغة', mobileNavLabel: 'التنقل عبر الجوال', loadingLabel: 'جارٍ التحميل', madeForLearn: 'صُنع ليتناسب مع طريقة تعلمك.' },
+    dna: 'خريطة المعرفة', mistakes: 'محقق الأخطاء', teachback: 'علّم الذكاء الاصطناعي', examrescue: 'إنقاذ الامتحان', offlinepack: 'حزمة دون اتصال', tools: 'الأدوات', addCourse: 'إضافة مقرر', tutor: 'المعلم الذكي', aiTutor: 'المعلم الذكي', workspaceLabel: 'مساحة العمل', learningToolsLabel: 'أدوات التعلم', yourWorkspace: 'مساحة عملك', searchAnything: 'ابحث عن أي شيء...', skipToMain: 'تخطَّ إلى المحتوى الرئيسي', loadingSpace: 'جارٍ تحميل مساحتك...', mainNav: 'التنقل الرئيسي', closeMenu: 'إغلاق القائمة', openMenu: 'فتح القائمة', progressNextLevel: 'التقدم نحو المستوى التالي', searchAllMaterials: 'البحث في جميع المواد', languageLabel: 'اللغة', mobileNavLabel: 'التنقل عبر الجوال', loadingLabel: 'جارٍ التحميل', madeForLearn: 'صُنع ليتناسب مع طريقة تعلمك.', themeToggle: 'تبديل المظهر', themeLight: 'المظهر الفاتح', themeDark: 'المظهر الداكن', themeSystem: 'مظهر النظام' },
 }
 // Student-facing copy for loading / waiting / error states, fully localized.
 // Technical details (provider names, quotas, retries, endpoints) stay in
@@ -2620,6 +2620,20 @@ export default function App() {
     }
   }
   const [menuOpen, setMenuOpen] = useState(false)
+  const [themeMode, setThemeMode] = useState(() => {
+    try { return localStorage.getItem('studypilot.theme') || 'system' } catch { return 'system' }
+  })
+  useEffect(() => {
+    const root = document.documentElement
+    if (themeMode === 'light' || themeMode === 'dark') root.dataset.theme = themeMode
+    else delete root.dataset.theme
+    try {
+      if (themeMode === 'system') localStorage.removeItem('studypilot.theme')
+      else localStorage.setItem('studypilot.theme', themeMode)
+    } catch { /* private mode: theme simply will not persist */ }
+  }, [themeMode])
+  const themeIsDark = themeMode === 'dark'
+    || (themeMode === 'system' && (window.matchMedia?.('(prefers-color-scheme: dark)').matches || window.matchMedia?.('(max-width: 690px)').matches))
   const [isMobile, setIsMobile] = useState(false)
   useEffect(() => {
     const mq = window.matchMedia?.('(max-width: 690px)')
@@ -2933,6 +2947,10 @@ export default function App() {
         <div className="breadcrumb">{t.yourWorkspace} <span>/</span> <strong>{currentCourse ? currentCourse.title : t[view]}</strong></div>
         <div className="topbar-actions"><button className="topbar-search" onClick={() => navigate('search')} aria-label={t.searchAllMaterials}>
           <Search size={18} /><span>{t.searchAnything}</span><kbd>/</kbd></button>
+          <button type="button" className="icon-button theme-toggle" aria-label={t.themeToggle}
+            title={themeMode === 'dark' ? t.themeDark : themeMode === 'light' ? t.themeLight : t.themeSystem}
+            onClick={() => setThemeMode((m) => (m === 'system' ? 'light' : m === 'light' ? 'dark' : 'system'))}>
+            {themeIsDark ? <Sun size={18} /> : <Moon size={18} />}</button>
           <label className="topbar-lang"><span className="sr-only">{t.languageLabel}</span>
             <select aria-label={t.languageLabel} value={user?.language || 'en'} onChange={(e) => savePreferences({ goals: user.goals, subjects: user.subjects, study_minutes: user.study_minutes, language: e.target.value })}>
               <option value="en">EN</option><option value="fr">FR</option><option value="ar">AR</option>

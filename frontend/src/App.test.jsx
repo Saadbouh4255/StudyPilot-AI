@@ -450,6 +450,31 @@ describe('StudyPilot interface', () => {
     expect(screen.getAllByText(/updates automatically/i)).toHaveLength(1)
   })
 
+  it('theme toggle cycles system/light/dark, sets data-theme and persists', async () => {
+    localStorage.clear()
+    render(<App />)
+    const toggle = await screen.findByRole('button', { name: 'Toggle theme' })
+    fireEvent.click(toggle) // system -> light
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'))
+    expect(localStorage.getItem('studypilot.theme')).toBe('light')
+    fireEvent.click(toggle) // light -> dark
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'))
+    expect(localStorage.getItem('studypilot.theme')).toBe('dark')
+    fireEvent.click(toggle) // dark -> system (attribute removed)
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBeUndefined())
+    expect(localStorage.getItem('studypilot.theme')).toBeNull()
+  })
+
+  it('theme tokens drive chat surfaces (no hardcoded white bubble/composer)', () => {
+    const css = readFileSync(join(process.cwd(), 'src/styles.css'), 'utf8')
+    expect(css).toContain('--bubble-ai:#ffffff')
+    expect(css).toContain('--bubble-ai:#0d2350')
+    expect(css).not.toMatch(/\.ai-bubble\{[^}]*background:#fff/)
+    expect(css).not.toMatch(/\.chat-form\{[^}]*background:#fff/)
+    expect(css).toContain('@media (prefers-color-scheme: dark)')
+    expect(css).toContain(':root[data-theme="dark"]')
+  })
+
   it('ships the favicon and manifest icons every page references (no 404s)', () => {
     const root = process.cwd()
     const html = readFileSync(join(root, 'index.html'), 'utf8')
