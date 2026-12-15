@@ -478,6 +478,8 @@ describe('StudyPilot interface', () => {
     expect(css).not.toMatch(/\.mistake-summary>div\{[^}]*background:#f8fafd/)
     expect(css).not.toMatch(/\.mistake-diagnosis[^{]*\{[^}]*background:#f8fafd/)
     expect(css).not.toMatch(/\.source-ref\{[^}]*background:#f8fafd/)
+    expect(css).not.toMatch(/\.verification-box\{[^}]*background:#f8fbff/)
+    expect(css).toContain('.verification-box{border:1px solid var(--line);background:var(--surface-2)')
     expect(css).toContain('--answer-wrong:#f87171')
     expect(css).toContain('--answer-right:#4ade80')
     expect(css).toContain('.mistake-wrong{color:var(--answer-wrong)}')
