@@ -1453,7 +1453,7 @@ function TutorPanel({ course = null, courses = [], history = [], run, busy, refr
             // Daily exhaustion surfaces immediately (see task()): never
             // restart a stream against a reset hours away.
             const retryable = !partial && event.code !== 'quota_exceeded' && event.kind !== 'daily'
-              && (event.code === 'rate_limited' || event.code === 'quota_deferred')
+              && (event.code === 'rate_limited' || event.code === 'quota_deferred' || event.code === 'provider_error')
             if (retryable) {
               const rawDelay = Number(event.retry_after)
               const delay = Number.isFinite(rawDelay) && rawDelay > 0 ? rawDelay : 5
@@ -2810,7 +2810,7 @@ export default function App() {
           // Surface it immediately (localized daily-limit copy + the
           // provider's reliable retry time) instead of polling.
           if (code === 'quota_exceeded' || error?.kind === 'daily') throw error
-          const retryable = code === 'rate_limited' || code === 'quota_deferred'
+          const retryable = code === 'rate_limited' || code === 'quota_deferred' || code === 'provider_error'
             || /rate.?limit|quota|retry in about/i.test(error?.message || '')
           if (!retryable) throw error
           // Honor the provider/scheduler wait as-is (within the 240s

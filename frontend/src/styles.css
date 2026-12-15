@@ -2447,3 +2447,18 @@ label{letter-spacing:.01em}
 /* Theme toggle on public (pre-auth) screens: fixed corner, safe-area aware. */
 .theme-toggle-public{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));inset-inline-end:12px;z-index:120;background:var(--surface);border:1px solid var(--line);color:var(--ink);box-shadow:var(--sp-shadow-md)}
 .theme-toggle-public:hover{background:var(--surface-2)}
+
+/* Drawer sidebar up to 1024px (covers landscape phones 844-932px and
+   small tablets, where the sticky sidebar squeezed content). Desktop
+   >1024px keeps the permanent sidebar. */
+@media (max-width:1024px){
+  .sidebar{position:fixed;transform:translateX(-100%);transition:transform .2s;box-shadow:10px 0 30px #13295424;width:min(280px,85vw);min-width:0;height:100dvh;max-height:100dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain}
+  .sidebar.open{transform:translateX(0)}
+  [dir=rtl] .sidebar{right:0;left:auto;transform:translateX(100%)}
+  [dir=rtl] .sidebar.open{transform:translateX(0)}
+  .sidebar-backdrop{display:block;position:fixed;inset:0;border:0;background:#10234f80;z-index:19}
+  .menu-button,.mobile-close{display:grid}
+}
+@media (max-width:690px){
+  .sidebar{padding-bottom:calc(73px + env(safe-area-inset-bottom,0px) + 18px)}
+}
