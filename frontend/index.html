@@ -5,6 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <script>(function(){try{var t=localStorage.getItem('studypilot.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(e){}})();</script>
+    <!-- Boot watchdog: if React has not mounted within 8s (stale/broken service
+         worker or cache from a previous deployment can stall the load forever),
+         unregister workers + clear Cache Storage and reload once. User data
+         (localStorage, IndexedDB, cookies/sessions) is deliberately untouched. -->
+    <script>(function(){try{var start=Date.now();var iv=setInterval(function(){var root=document.getElementById('root');if(root&&root.children.length){clearInterval(iv);return;}if(Date.now()-start<8000)return;clearInterval(iv);var last=0;try{last=parseInt(sessionStorage.getItem('sp:sw-recovery-at')||'0',10)||0}catch(e){}if(Date.now()-last<60000)return;try{sessionStorage.setItem('sp:sw-recovery-at',String(Date.now()))}catch(e){}var reloaded=false;function reload(){if(reloaded)return;reloaded=true;location.reload();}var jobs=[];if('serviceWorker' in navigator){jobs.push(navigator.serviceWorker.getRegistrations().then(function(rs){return Promise.all(rs.map(function(r){return r.unregister()}))}).catch(function(){}));}if('caches' in window){jobs.push(caches.keys().then(function(ks){return Promise.all(ks.map(function(k){return caches.delete(k)}))}).catch(function(){}));}Promise.all(jobs).then(reload,function(){reload()});setTimeout(reload,3000);},500);}catch(e){}})();</script>
     <meta name="theme-color" content="#f5f7fc" />
     <meta name="description" content="StudyPilot AI — a focused space to learn, practice and grow." />
     <style>html{background:#050e26}html[data-theme="light"]{background:#f5f7fc}</style>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'studypilot-shell-v4';
+const CACHE_NAME = 'studypilot-shell-v5';
 const APP_SHELL = ['/', '/index.html'];
 // Navigations try the network briefly, then fall back to the cached shell.
 // On networks where DNS/connectivity hangs (observed 2026-12-15: router
@@ -54,18 +54,14 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Hashed build assets are immutable: cache-first. Repeat visits never
-  // wait on the network for JS/CSS, and a miss fetches + stores them.
+  // wait on the network for JS/CSS, and a miss fetches (time-bounded, so
+  // a dead network cannot stall the module load forever) + stores them.
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith((async () => {
       const cached = await caches.match(event.request, { ignoreSearch: true });
       if (cached) return cached;
-      try {
-        const response = await fetch(event.request);
-        if (response.ok) await cachePut(event.request, response).catch(() => {});
-        return response;
-      } catch {
-        return Response.error();
-      }
+      const response = await networkRaced(event.request, event);
+      return response || Response.error();
     })());
     return;
   }

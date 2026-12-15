@@ -99,6 +99,22 @@ describe('service worker caching policy', () => {
     expect(cache.put).toHaveBeenCalledTimes(1)
   })
 
+  it('hashed-asset miss on a hanging network times out instead of stalling the module load', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchImpl = vi.fn(() => new Promise(() => {}))
+      const { listeners } = loadServiceWorker(fetchImpl)
+      const event = dispatchFetch(listeners, 'GET', 'http://localhost/assets/index-abc.js')
+      const responsePromise = event.responsePromise
+      await vi.advanceTimersByTimeAsync(4001)
+      const response = await responsePromise
+      expect(response.shell).not.toBe(true)
+      expect(response.status).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('failed hashed-asset fetch offline returns an error response, never the HTML shell', async () => {
     // Serving index.html for a JS request makes browsers fail module
     // parsing (blank app); an error response is the honest signal.

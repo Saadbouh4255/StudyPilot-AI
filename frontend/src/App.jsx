@@ -2800,7 +2800,11 @@ export default function App() {
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return
     if (import.meta.env.PROD) {
-      navigator.serviceWorker.register('/service-worker.js')
+      // Versioned script URL: forces browsers to fetch a fresh worker
+      // script after fixes, bypassing any stale HTTP-cached copy that
+      // could keep a broken worker in control. Keep ?v= in step with
+      // CACHE_NAME bumps in public/service-worker.js.
+      navigator.serviceWorker.register('/service-worker.js?v=5')
         .then((registration) => { registration.update().catch(() => {}) })
         .catch(() => {})
     } else {
