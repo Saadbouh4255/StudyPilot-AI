@@ -543,7 +543,7 @@ function AuthScreen({ onAuth, notify, busy, notice = null, themeIsDark = false, 
     submitInFlight.current = true
     setSubmitting(true)
     try {
-      await onAuth(register ? '/auth/register/' : '/auth/login/', { username: username.trim(), password })
+      await onAuth(register ? '/auth/register/' : '/auth/login/', { username: username.replace(/[\u200B-\u200F\uFEFF\u2060\u00AD]/g, '').trim(), password })
     } finally {
       submitInFlight.current = false
       setSubmitting(false)

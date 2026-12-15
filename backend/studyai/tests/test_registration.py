@@ -57,3 +57,37 @@ class RegistrationCodeTests(TestCase):
         res = self._register("Learner99", "xK9!mQ2vLp8z")
         self.assertEqual(res.status_code, 400)
         self.assertEqual(res.json()["error"]["code"], "username_taken")
+
+
+class InvisibleCharacterTests(TestCase):
+    """iOS keyboards/autofill can insert zero-width format characters
+    that are invisible in the field but failed username validation and
+    login (production incident 2026-12-15, phone-only failures)."""
+
+    def test_register_with_zero_width_characters_succeeds(self):
+        self.client.get("/api/auth/csrf/")
+        res = self.client.post(
+            "/api/auth/register/",
+            data=json.dumps({"username": "ro\u200bro\u200b", "password": "xK9!mQ2vLp8z"}),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+        )
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(res.json()["username"], "roro")
+
+    def test_login_with_zero_width_and_case_difference_succeeds(self):
+        self.client.get("/api/auth/csrf/")
+        tok = self.client.cookies["csrftoken"].value
+        res = self.client.post(
+            "/api/auth/register/",
+            data=json.dumps({"username": "CaseUser9", "password": "xK9!mQ2vLp8z"}),
+            content_type="application/json", HTTP_X_CSRFTOKEN=tok)
+        self.assertEqual(res.status_code, 201, res.content)
+        self.client.post("/api/auth/logout/", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+        tok = self.client.cookies["csrftoken"].value
+        res = self.client.post(
+            "/api/auth/login/",
+            data=json.dumps({"username": "\u200bcaseuser9", "password": "xK9!mQ2vLp8z"}),
+            content_type="application/json", HTTP_X_CSRFTOKEN=tok)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["username"], "CaseUser9")

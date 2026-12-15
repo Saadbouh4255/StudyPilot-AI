@@ -71,14 +71,25 @@ def csrf(request):
     return JsonResponse({"ok": True})
 
 
+_INVISIBLE_CHARS = re.compile("[\u200b-\u200f\ufeff\u2060\u00ad]")
+
+
+def _clean_username(value):
+    # iOS keyboards/autofill can insert zero-width format characters that
+    # are invisible in the field but fail the username regex (observed in
+    # production 2026-12-15: "roro" + ZWSP rejected, login 401). Remove
+    # them, then trim ordinary whitespace. Passwords are never touched.
+    if not isinstance(value, str):
+        return value
+    return _INVISIBLE_CHARS.sub("", value).strip()
+
+
 @require_POST
 def register(request):
     try:
         data = body(request)
-        username = data.get("username", "")
+        username = _clean_username(data.get("username", ""))
         password = data.get("password", "")
-        if isinstance(username, str):
-            username = username.strip()
         if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9_]{3,50}", username):
             return error("username_invalid", "Use a username of 3–50 letters, numbers or underscores.")
         if not isinstance(password, str):
@@ -114,7 +125,15 @@ def sign_in(request):
         data = body(request)
         if not isinstance(data.get("username"), str) or not isinstance(data.get("password"), str):
             raise ValueError("Enter a username and password.")
-        user = authenticate(request, username=data["username"], password=data["password"])
+        cleaned = _clean_username(data["username"])
+        user = authenticate(request, username=cleaned, password=data["password"])
+        if user is None:
+            # Mobile keyboards often autocapitalize the first letter; a
+            # case-insensitive lookup stays secure (password is still
+            # verified by authenticate against the canonical username).
+            match = User.objects.filter(username__iexact=cleaned).first()
+            if match is not None:
+                user = authenticate(request, username=match.get_username(), password=data["password"])
         if user is None:
             return error("invalid_credentials", "Incorrect username or password.", 401)
         login(request, user)
