@@ -3,6 +3,16 @@
 These rules exist because previously fixed defects regressed after unrelated
 changes. Read them before editing backend or frontend code.
 
+## Branch & deployment policy (single source of truth)
+
+`main` is the ONLY branch. Vercel (Production Branch = `main`) and Render
+(Deployment Branch = `main`, autoDeploy) both deploy automatically from
+`main`. Commit and push fixes directly on `main` — do not create feature
+branches, bisect branches, or long-lived side branches. (Temporary
+preview branches used for iPhone bisect testing must be deleted right
+after use; the repo must always end with `main` only, locally and
+remotely.)
+
 ## Verification discipline
 
 - Run the **full** backend suite (`backend: .venv/bin/python manage.py test studyai.tests`)

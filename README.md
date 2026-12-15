@@ -241,9 +241,12 @@ DJANGO_DEBUG=false DJANGO_SECRET_KEY='<secret-long>' DJANGO_ALLOWED_HOSTS=localh
 | Backend (Render Free, web + worker) | https://studypilot-api-mc6v.onrender.com |
 | Base + stockage (Supabase Free) | projet `StudyPilot-AI` (`vpgzjmlrtfqktuvjcakj`), bucket privé `course-uploads` |
 
-- Branche de production approuvée : `ui/ux-premium-polish` (non mergée dans
-  `main`). Chaque push sur cette branche redéploie automatiquement le
-  backend (Render) et le frontend (Vercel, domaine assigné à la branche).
+- **Branche unique : `main`** (source de vérité du dépôt). Vercel
+  (Production Branch = `main`) et Render (Deployment Branch = `main`,
+  autoDeploy) redéploient automatiquement chaque push sur `main`. Tous les
+  correctifs et déploiements se font directement sur `main` ; ne pas créer
+  de branches annexes (les anciennes `ui/ux-premium-polish` et `bisect-*`
+  ont été supprimées après migration vérifiée).
 - La base de production est **neuve et vide** : seules les migrations de
   schéma y ont été appliquées — aucune donnée locale (SQLite, comptes,
   cours, fichiers) n'a été importée. Le développement local reste sur
