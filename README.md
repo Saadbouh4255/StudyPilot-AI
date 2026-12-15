@@ -1,256 +1,156 @@
 # StudyPilot AI
 
-Application d'apprentissage **React + Django**, avec Groq comme moteur IA
-exclusif. Les cours et résultats sont liés au compte de l'étudiant ; aucune
-requête du navigateur n'est envoyée directement à Groq.
+Learn with direction. StudyPilot AI turns your own course documents into an
+interactive study system: upload a course, and the app analyzes it into
+concepts you can quiz yourself on, explore as a knowledge graph, discuss
+with a grounded AI tutor, and review through personalized study plans and
+offline packs — in English, French, or Arabic (with full RTL support).
 
-## Démarrage local
+**Live application:** https://studypilot-ai-dusky-chi.vercel.app/
 
-Prérequis : Python 3.12+, Node.js 20+ et une clé Groq valide.
+## The problem
 
-**OCR local (PDF scannés/images, gratuit)** : les pages sans couche texte
-sont reconnues automatiquement avec Tesseract (limité aux pages qui en ont
-besoin, en parallèle), en français, anglais et arabe selon la langue du
-cours. Installation système :
+Students accumulate course PDFs, slides, and notes, but studying from static
+files is passive: re-reading highlights little, self-testing is tedious to
+prepare, and generic AI chatbots answer without grounding in the actual
+course material (and sometimes invent details).
 
-```bash
-sudo apt-get install -y tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng tesseract-ocr-ara poppler-utils
-```
+## The solution
 
-Emplacements non standards : `TESSERACT_CMD` (chemin du binaire) et
-`TESSDATA_PREFIX` (dossier des données). Les pages illisibles sont
-signalées explicitement dans le texte du cours — jamais inventées.
+StudyPilot AI closes the loop between documents and understanding:
 
-Depuis la racine du dépôt, `./start.sh` démarre tout (worker backend,
-Django sur le port 8000 et Vite sur le port 5173) et installe
-automatiquement les dépendances manquantes sur un checkout propre
-(virtualenv `backend/.venv` + `pip install`, puis `npm ci` dans
-`frontend/`). Sans `backend/.env`, l'application démarre en mode
-démonstration.
+- **Course ingestion & analysis** — upload PDF, DOCX, PPTX, XLSX, TXT,
+  Markdown, or images (OCR included, Tesseract preferred with a RapidOCR
+  fallback). Documents are extracted page/slide/sheet by page, analyzed into
+  summaries, key definitions, and revision notes, with verbatim source
+  quotes that later ground every generated artifact.
+- **AI Tutor** — streaming chat over your whole course library with
+  citations (page/slide/row), answering in the language of your question.
+  Pure greetings get an instant conversational reply; course questions are
+  answered from retrieved passages with sources.
+- **Knowledge DNA** — an interactive concept graph (packages per course)
+  showing how ideas connect, with search, zoom/pan, and concept details.
+- **Quizzes & mistake analysis** — generated quizzes with grounded
+  questions, corrective practice, and a "Mistake Detective" that diagnoses
+  why an answer was wrong and builds targeted follow-up exercises.
+- **Teach Back AI** — explain a concept in your own words and receive
+  grounded feedback plus a follow-up question, with a short verification
+  quiz recorded as learning evidence.
+- **Study Plan & Exam Rescue** — a personalized plan built from your
+  progress, weak topics, and available daily time.
+- **Progress & motivation** — XP, levels, streaks, and quiz accuracy.
+- **Export Center & Offline Pack** — PDF reports and encrypted offline
+  study packs (PWA) so you can keep studying without a connection.
+- **Light & dark themes**, fully localized interface (EN/FR/AR) with RTL.
 
-Installation manuelle équivalente :
+## Technology stack
 
-```bash
-cd backend
-python -m venv .venv
-.venv/bin/pip install -r requirements.txt
-```
-
-Modifiez **`backend/.env`** (déjà présent et ignoré par Git), ou copiez
-`backend/.env.example` vers `backend/.env` si nécessaire :
-
-```dotenv
-GROQ_MODEL=identifiant-d-un-modele-disponible-avec-mode-json
-GROQ_BASE_URL=https://api.groq.com/openai/v1
-GROQ_MAX_COURSE_CHARS=10000
-# Dedicated key per AI feature (backend only; empty = feature unavailable,
-# no fallback to another feature's key or to a shared key):
-GROQ_API_KEY_COURSE_ANALYSIS=
-GROQ_API_KEY_QUIZ_GENERATION=
-GROQ_API_KEY_CORRECTIVE_PRACTICE=
-GROQ_API_KEY_AI_TUTOR=
-GROQ_API_KEY_KNOWLEDGE_DNA=
-GROQ_API_KEY_MISTAKE_DETECTIVE=
-GROQ_API_KEY_TEACH_BACK=
-GROQ_API_KEY_EXAM_RESCUE=
-GROQ_API_KEY_STUDY_PLAN=
-GROQ_API_KEY_RECOMMENDATIONS=
-GROQ_API_KEY_QUIZ_EXPLANATION=
-GROQ_API_KEY_WEAKNESSES=
-GROQ_API_KEY_FOLLOW_UPS=
-GROQ_API_KEY_OFFLINE_STUDY_PACK=
-```
-
-> Chaque fonctionnalité IA utilise **exclusivement** sa propre clé : files
-> d'attente, cooldowns de rate-limit et concurrence sont indépendants par
-> fonctionnalité, sans contournement des limites Groq au niveau organisation.
-> Un ordonnanceur central suit les buckets partagés de l'organisation
-> (en-têtes `x-ratelimit-*`) dans un état persistant en base
-> (`AiQuotaState`, par modèle), partagé entre processus web, workers et
-> redémarrages, avec des réservations atomiques en une seule requête
-> UPDATE conditionnelle : les requêtes interactives (tuteur, teach-back,
-> explications) sont prioritaires, une réserve de tokens
-> (`AI_INTERACTIVE_TOKEN_RESERVE`, défaut 2500) protège les tâches de fond
-> (analyse PDF, gros quiz), qui se mettent en pause et reprennent
-> automatiquement selon les délais réels du fournisseur
-> (`AI_SCHEDULER_WAIT_SECONDS`, `AI_BACKGROUND_MAX_WAIT_SECONDS`).
-> Le modèle peut être surchargé par fonctionnalité via
-> `GROQ_MODEL_<FONCTIONNALITE>` (vide = `GROQ_MODEL` partagé).
-> Les connaissances restent partagées : le contexte d'apprentissage stocké en
-> base (contenu extrait, sections, concepts, maîtrise, erreurs, résultats)
-> est réutilisé par toutes les fonctionnalités, chacune avec sa propre clé.
-
-Choisissez un modèle de chat **actif dans votre catalogue Groq** et compatible
-avec `response_format: {"type":"json_object"}`. Le modèle se configure **une
-seule fois** dans `.env` ; aucun modèle n'est imposé dans le code. Ne mettez
-jamais la clé dans `frontend/`, Git, une requête web ou un journal. Redémarrez
-Django après toute modification de `.env`.
-
-Dans le dossier `backend` :
-
-```bash
-.venv/bin/python manage.py test
-.venv/bin/python manage.py test_groq
-./start_dev.sh
-```
-
-**Important :** `start_dev.sh` applique les migrations et lance **Django +
-le worker d'analyse** dans le même terminal. Si vous préférez démarrer Django
-avec `manage.py runserver`, ouvrez aussi un autre terminal dans `backend` et
-lancez `.venv/bin/python manage.py process_ai_jobs` ; sans ce worker, les
-documents longs restent en attente. Un seul worker à la fois avec SQLite.
-Après un redémarrage, il reprend les sections déjà enregistrées.
-
-Dans un **deuxième terminal**, depuis la racine du dépôt :
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Ouvrez **http://127.0.0.1:5173**. Vite transfère `/api` à Django ; les
-sessions et jetons CSRF restent sur la même origine du navigateur. Pour
-vérifier l'interface : `cd frontend && npm test && npm run build`.
-
-`test_groq` effectue quelques vraies requêtes uniquement si une clé est
-configurée : authentification, modèle, JSON, chat et résumé. Pour tester
-aussi quiz et tutor en anglais, français et arabe, lancer
-`manage.py test_groq --full` : les requêtes sont espacées par défaut de
-10 secondes afin de préserver le quota. Aucun test ne révèle la clé.
-Sans clé, `/api/status/` annonce le **mode démonstration** et les fonctions IA
-renvoient une erreur claire : aucune fausse réponse n'est créée.
-
-## Parcours étudiant
-
-1. **Créer un compte / se connecter** - Inscription avec username (3-50 chars)
-   et mot de passe (validé par Django). Connexion avec CSRF protection.
-
-2. **Compléter l'accueil** - Objectifs d'apprentissage, langues (en/fr/ar),
-   matières d'intérêt et temps d'étude quotidien. Ces préférences sont
-   stockées dans le profil élève et utilisées pour les plans de study et
-   les réponses IA.
-
-3. **Ajouter un cours** - Deux options :
-   - **Upload PDF** : Jusqu'à 20 Mo, 500 pages, 1 million de caractères extraits.
-     Les cours lourds sont analysés section par section en arrière-plan.
-   - **Coller du texte** : Coller le contenu du cours directement. Limite
-     d'1 million de caractères, aussi traité par sections.
-
-4. **Monitorer l'analyse** - La progression apparaît dans le tableau de bord.
-   Le worker Django traite les sections et met à jour l'état du cours.
-   Des notifications indiquent quand l'analyse est prête.
-
-5. **Ouvrir le cours** - Accéder au espace de travail du cours avec :
-   - Résumé global et concepts clés
-   - Notes de révision automatiques
-   - Quiz d'entraînement (généré par IA)
-   - Tuteur IA pour poser des questions sur le matériel
-
-6. **Générer un quiz** - L'IA crée des questions à choix multiples basées
-   sur le contenu du cours. Nombre configurable (5, 10, 20, 30, 50 ou
-   personnalisé de 1 à 50), difficulté (facile/moyen/difficile/mixte) et
-   couverture (cours entier, concepts choisis, points faibles). Les lots
-   de 5 questions sont générés en arrière-plan au-delà de 5 questions,
-   avec progression visible ; les questions sont uniques, leurs réponses
-   sont notées côté serveur et le score XP est attribué une seule fois
-   par quiz.
-
-7. **Utiliser le tuteur** - Poser des questions sur le cours ; les réponses
-   incluent de vrais extraits du matériel avec citations authentiques.
-
-8. **Rechercher dans le contenu** - Trouver des concepts, notes, questions de
-   quiz ou conversations de tuteur à travers tous les cours sauvegardés.
-
-9. **Plan d'étude** - Obtenir des étapes personnalisées basées sur les
-   résultats de quiz, les objectifs et le temps d'étude disponible.
-
-10. **Statistiques et récompenses** - Voir XP, niveau, séries, badges gagnés
-    et historique des quiz. Tous dérivés d'activités réelles.
-
-11. **Exporter des rapports** - PDFs de résumé, de notes, de quiz, de résultats
-    et d'analytique. Tous générés depuis l'activité d'apprentissage réelle.
-
-12. **Changer de langue** - Basculer entre anglais, français et arabe. L'arabe
-    s'affiche en écriture de droite à gauche (RTL) avec mise en page adaptée.
-
-13. **Déconnexion** - Déconnexion propre qui nettoie la session.
-
-## Fonctionnalités Techniques
-
-### Architecture
-- **React + Vite** pour l'interface utilisateur
-- **Django + SQLite** pour le backend (développement)
-- **Groq** comme fournisseur IA exclusif (toutes les requêtes passent par le serveur)
-- Authentification par session Django avec protection CSRF
-
-### Design System
-- 10+ largeurs de viewport supportées (320px - 1920px, mobile-first)
-- Système de design unifié avec tokens de couleur, typographie, espacement
-- Compatibilité arabe RTL avec règles `[dir=rtl]`
-- 2 préréglages de langue: anglais, français, arabe
-- Indicateur de focus visible, contraste des couleurs conforme WCAG 2.2 AA
-
-### Sécurité
-- Mot de passe haché par Django (validated par `validate_password`)
-- Protection CSRF sur toutes les requêtes POST
-- Validation côté serveur de toutes les entrées
-- Isolation des données par utilisateur (chaque élève ne voit que ses propres cours)
-- Téléchargement de PDF sécurisé avec validation de contenu
-- Clés API Groq jamais exposées dans le navigateur ou les logs
-- Développement avec `DEBUG=false` en production
-
-### Pages de l'application
-- **Authentification** : Connexion, inscription, écran d'accueil
-- **Onboarding** : Objectifs, matières, langue, routine d'étude
-- **Dashboard** : Vue d'ensemble avec stats, cours récents, réalisations, sélecteur de langue
-- **Bibliothèque de cours** : Ajouter et visualiser ses cours
-- **Détail du cours** : Résumé, notes, quiz, tuteur IA, onglet Knowledge DNA (concepts/prérequis/maîtrise basée sur preuves)
-- **Quiz** : Génération, réponse, soumission, résultats, action "Understand my mistake" (hypothèse de misconception, source du cours)
-- **Tuteur** : Mode AI Tutor / Teach Back (feedback provisoire ancré dans le cours)
-- **Recherche** : Recherche globale à travers tout le contenu
-- **Plan d'étude** : Plan régulier / mode Exam Rescue (date d'examen, fuseau horaire, temps disponible, tâches)
-- **Centre d'export** : Rapports PDF + sauvegarde locale d'un pack d'étude hors ligne (sur cet appareil)
-- **Préférences** : Objectifs, langue, matières, temps d'étude, gestion du stockage hors ligne
-
-### Statut des fonctionnalités adaptatives (Phase H)
-- **Knowledge DNA / Mistake Detective / Teach Back / Exam Rescue / Offline Study Pack** : interfaces intégrées dans l'application active et endpoints backend présents.
-- **Offline** : cache applicatif sûr (service worker shell-only dans `frontend/public/service-worker.js`, limité aux GET same-origin hors `/api/` — aucune réponse API privée, d'authentification ou de requête non-GET n'est mise en cache), pack d'étude local chiffré AES-GCM (PBKDF2, `frontend/src/offline.js`), file d'attente IndexedDB chiffrée des tentatives hors ligne, et endpoint serveur authentifié de synchronisation/idempotence (`/api/offline/sync/`) avec correction côté serveur. Limites restantes : pas de relecture hors ligne complète depuis IndexedDB pour tous les contenus, pas de preuve navigateur complète en émulation réseau.
-- **Vérification** : tests frontend/backend automatisés passent; une validation E2E navigateur complète hors ligne n'est pas encore prouvée.
-
-### Tests
-
-```bash
-# Frontend
-cd frontend
-npm test        # ✓ 32/32 tests passent (14 originaux + 5 UI fonctionnalités + 2 chiffrement hors ligne + 11 politique de cache du service worker)
-npm run build   # ✓ Build réussi
-
-# Backend
-cd backend
-.venv/bin/python manage.py test    # ✓ 88/88 tests passent (dont clés par fonctionnalité, ordonnanceur de quotas partagé en base, quiz dynamiques, annulation/reprise et contexte partagé)
-.venv/bin/python manage.py check   # ✓ Aucune erreur
-DJANGO_DEBUG=false DJANGO_SECRET_KEY='<secret-long>' DJANGO_ALLOWED_HOSTS=localhost DJANGO_SESSION_COOKIE_SECURE=true DJANGO_CSRF_COOKIE_SECURE=true DJANGO_SECURE_SSL_REDIRECT=true DJANGO_SECURE_HSTS_SECONDS=3600 DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS=true DJANGO_SECURE_HSTS_PRELOAD=true .venv/bin/python manage.py check --deploy  # ✓ Vérifications déploiement (avec variables prod)
-```
-
-## Production déployée (2026-12-14)
-
-| Service | Adresse |
+| Layer | Technology |
 |---|---|
-| Application (Vercel Hobby) | https://studypilot-ai-dusky-chi.vercel.app/ |
-| Backend (Render Free, web + worker) | https://studypilot-api-mc6v.onrender.com |
-| Base + stockage (Supabase Free) | projet `StudyPilot-AI` (`vpgzjmlrtfqktuvjcakj`), bucket privé `course-uploads` |
+| Frontend | React 19 + Vite, plain CSS design tokens, KaTeX for math |
+| Backend | Django 5.2 (Python 3.12), Gunicorn |
+| AI providers | Groq (primary), Google Gemini, OpenRouter (free tiers, routed with failover and quota-aware scheduling) |
+| Database | PostgreSQL in production (Supabase); SQLite for local development |
+| Storage | Supabase Storage (private bucket) in production |
+| Document processing | pypdf plus standard-library OOXML parsing, Tesseract / RapidOCR |
 
-- **Branche unique : `main`** (source de vérité du dépôt). Vercel
-  (Production Branch = `main`) et Render (Deployment Branch = `main`,
-  autoDeploy) redéploient automatiquement chaque push sur `main`. Tous les
-  correctifs et déploiements se font directement sur `main` ; ne pas créer
-  de branches annexes (les anciennes `ui/ux-premium-polish` et `bisect-*`
-  ont été supprimées après migration vérifiée).
-- La base de production est **neuve et vide** : seules les migrations de
-  schéma y ont été appliquées — aucune donnée locale (SQLite, comptes,
-  cours, fichiers) n'a été importée. Le développement local reste sur
-  SQLite (`DJANGO_USE_POSTGRES` non défini) et les deux bases sont
-  totalement indépendantes.
-- Détails complets (architecture, vérifications réelles en Chrome, limites
-  connues) : voir [`DEPLOYMENT_REPORT.md`](DEPLOYMENT_REPORT.md).
+All AI generation goes through a multi-provider router with per-feature
+order, model-level fallbacks, a shared quota scheduler backed by the
+database, and strict output validation (every generated claim must cite a
+real passage; invalid output is regenerated or dropped per item, never
+invented).
+
+## Architecture overview
+
+```
+Browser (React SPA)
+  │  /api/* (same-origin; Vercel rewrites to Render in production)
+  ▼
+Django API ──► PostgreSQL (courses, users, conversations, quota state)
+  │   │
+  │   └────► Supabase Storage (uploaded course files)
+  ├────► Background worker (process_ai_jobs): analysis, quizzes, OCR
+  └────► Provider router ──► Groq / Gemini / OpenRouter (free tiers)
+```
+
+- The frontend never calls AI providers directly; the backend enforces
+  grounded, cited generation and returns stable, localized error codes.
+- Long jobs (course analysis, quiz generation) run in the background
+  worker with resumable, page-level checkpoints; the UI polls status.
+- `GET /api/health/` is a dependency-free readiness endpoint used by the
+  frontend's cold-start probe and external uptime monitoring.
+
+## Local development
+
+Prerequisites: Python 3.12+, Node.js 20+. Optional (documented in
+`backend/.env.example`): Groq/Gemini/OpenRouter keys, Tesseract for
+scanned-PDF OCR. Without any API keys the app starts in demonstration mode.
+
+From the repository root, `./start.sh` installs missing dependencies
+(virtualenv in `backend/.venv`, `npm ci` in `frontend/`) and starts the
+worker, Django on port 8000, and Vite on port 5173.
+
+Manual equivalent:
+
+```bash
+cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env   # then fill in your own keys (never commit .env)
+.venv/bin/python manage.py migrate
+.venv/bin/python manage.py runserver          # terminal 1
+.venv/bin/python manage.py process_ai_jobs    # terminal 2
+
+cd frontend && npm ci && npm run dev          # terminal 3
+```
+
+Open http://127.0.0.1:5173/ and create an account.
+
+### Environment variables
+
+Copy `backend/.env.example` to `backend/.env` and replace every placeholder.
+The essential ones:
+
+| Variable | Purpose |
+|---|---|
+| `DJANGO_SECRET_KEY` | Django secret key (required in production) |
+| `DJANGO_DEBUG` | `false` in production |
+| `DATABASE_URL` | PostgreSQL URL in production; leave unset for local SQLite |
+| `GROQ_API_KEY` | Groq API key (primary AI provider) |
+| `GEMINI_API_KEY` | Google AI Studio key (fallback provider) |
+| `OPENROUTER_API_KEY` | OpenRouter key (fallback provider) |
+
+Optional per-feature overrides follow the pattern
+`GROQ_API_KEY_<FEATURE>` / `GROQ_MODEL_<FEATURE>` (e.g.
+`GROQ_API_KEY_QUIZ_GENERATION`); see `backend/.env.example` for the full
+list, model choices, and Google Drive / Supabase storage options. Never
+commit real keys: `.env` files are git-ignored.
+
+## Testing
+
+```bash
+# Backend (mocked providers — no real AI calls)
+cd backend && .venv/bin/python manage.py test studyai.tests
+
+# Frontend
+cd frontend && npm test -- --run && npm run build
+```
+
+## Deployment
+
+`main` is the single source of truth and the only branch.
+
+- **Frontend** — Vercel project rooted at `frontend/`
+  (Production Branch: `main`, auto-deploys on push).
+- **Backend** — Render web service (root directory `backend/`, deployment
+  branch `main`, auto-deploy on push) running Gunicorn plus the
+  `process_ai_jobs` worker under a supervisor loop.
+- **Data** — Supabase PostgreSQL + private Storage bucket; credentials are
+  supplied through each platform's environment settings only.
+
+Render's free tier sleeps after ~15 minutes without traffic; an external
+uptime monitor pings `GET /api/health/` every 5 minutes to keep the
+service warm, and the frontend shows a localized "Connecting…" state with
+bounded retries if it ever cold-starts.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

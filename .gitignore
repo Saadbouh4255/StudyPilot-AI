@@ -216,3 +216,34 @@ Thumbs.db
 backend/.sysroot/
 backend/.aptcache/
 backend/.aptlists/
+
+# --- Repository hygiene: development reports, agent artefacts, personal files ---
+# AI-generated audit/verification/implementation reports (root-level/*.md)
+*_REPORT.md
+*_AUDIT*.md
+*_VERIFICATION.md
+*_MATRIX.md
+AI_LANGUAGE_VERIFICATION.md
+PROJECT_AUDIT.md
+STUDYPILOT_*.md
+docs/superpowers/
+docs/superpowers/**
+AGENTS.md
+# Screenshots, recordings, and coverage output
+/screenshots/
+/*.png
+!frontend/public/*.png
+coverage/
+htmlcov/
+.coverage
+lcov.info
+# Local archives and personal material
+*.zip
+*.tar
+*.tar.gz
+.vscode/
+.idea/
+StudyPilot_Design_References/
+photos-references/
+photos-references.zip
+StudyPilot-Dev-Archive*/
