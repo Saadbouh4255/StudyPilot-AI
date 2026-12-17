@@ -270,10 +270,11 @@ def process_course(course, *, service=None):
         try:
             outcome = run_task("analysis", parts[len(completed)], course.language, service=client)
         except GroqError as exc:
-            if exc.code in ("rate_limited", "quota_deferred"):
+            if exc.code in ("rate_limited", "quota_deferred", "quota_exceeded"):
                 delay = max(30, exc.retry_after or 0)
                 course.analysis_state = "queued"
                 course.analysis_retry_at = timezone.now() + timedelta(seconds=delay)
+                course.analysis_error_code = exc.code
                 reason = "provider rate limit" if exc.code == "rate_limited" else "scheduler reserve"
                 course.analysis_error = f"Waiting for {reason}; retry in about {delay} seconds."
             elif exc.code in TRANSIENT_ERRORS and course.analysis_retry_count < 3:
@@ -281,6 +282,7 @@ def process_course(course, *, service=None):
                 course.analysis_state = "queued"
                 course.analysis_retry_at = timezone.now() + timedelta(
                     seconds=min(30 * (2 ** (course.analysis_retry_count - 1)), 600))
+                course.analysis_error_code = "provider_error"
                 course.analysis_error = "Temporary Groq interruption; the saved sections will be resumed."
             elif exc.code in ("invalid_response", "invalid_json", "ungrounded_citation") \
                     and course.analysis_retry_count < 3:
@@ -292,11 +294,13 @@ def process_course(course, *, service=None):
                 course.analysis_state = "queued"
                 course.analysis_retry_at = timezone.now() + timedelta(
                     seconds=min(30 * (2 ** (course.analysis_retry_count - 1)), 600))
+                course.analysis_error_code = "invalid_json"
                 course.analysis_error = "A section needed another attempt; analysis will resume from saved sections."
             else:
                 course.analysis_state = "failed"
+                course.analysis_error_code = exc.code
                 course.analysis_error = str(exc)[:250]
-            course.save(update_fields=["analysis_state", "analysis_retry_at", "analysis_error", "analysis_retry_count"])
+            course.save(update_fields=["analysis_state", "analysis_retry_at", "analysis_error", "analysis_error_code", "analysis_retry_count"])
             return
         completed.append(outcome)
         course.analysis_parts = completed

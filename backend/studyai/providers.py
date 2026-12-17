@@ -551,6 +551,59 @@ class AIRouter(BaseAIService):
             return owner._state(bare)
         return {}
 
+    # -- dynamic candidate ordering -------------------------------------------
+    # Static per-feature order is only the tie-breaker: candidates whose
+    # models are in provider cooldown (or nearly drained) are demoted
+    # behind available ones for THIS call, using the shared scheduler
+    # snapshots. This spreads load proactively instead of always burning
+    # the first provider's quota until it fails. Every probe is guarded:
+    # any failure keeps the static order untouched.
+    def _candidate_availability(self, candidate, est):
+        try:
+            chain = candidate._model_chain()
+        except Exception:  # noqa: BLE001
+            return (0, 0, 0.0)
+        if not isinstance(chain, (list, tuple)) or not chain:
+            return (0, 0, 0.0)
+        best = None
+        for model in chain[:3]:
+            try:
+                unavailable = candidate._model_unavailable(model, est)
+            except Exception:  # noqa: BLE001
+                unavailable = None
+            cooldown = int(unavailable[0]) if unavailable else 0
+            ratio = 0.5
+            try:
+                scope_fn = getattr(candidate, "_scheduler_scope", None)
+                scope_model = scope_fn(model) if callable(scope_fn) else model
+                snap = get_scheduler().snapshot(model=scope_model) or {}
+                remaining = snap.get("remaining_tokens")
+                limit = snap.get("limit_tokens")
+                if remaining is not None and limit:
+                    ratio = max(0.0, min(1.0, remaining / limit))
+            except Exception:  # noqa: BLE001
+                pass
+            score = (1 if cooldown else 0, cooldown, -ratio)
+            if best is None or score < best:
+                best = score
+        return best or (0, 0, 0.0)
+
+    def _ordered_candidates(self, system, user, context, max_tokens):
+        candidates = list(self.candidates)
+        if len(candidates) < 2:
+            return candidates
+        try:
+            total_chars = len(system or "") + len(user or "")
+            for entry in context or []:
+                if isinstance(entry, dict):
+                    total_chars += len(entry.get("content") or "")
+            est = int(total_chars / 2.5) + min(int(max_tokens or 1800), 2000)
+            indexed = list(enumerate(candidates))
+            indexed.sort(key=lambda pair: (self._candidate_availability(pair[1], est), pair[0]))
+            return [candidate for _, candidate in indexed]
+        except Exception:  # noqa: BLE001 - ordering is an optimization only
+            return candidates
+
     # -- completion ---------------------------------------------------------
     # NOTE: no @bounded_completion here. Each candidate adapter sets its
     # own per-call budget (GroqService.chat / GeminiService.chat); an
@@ -560,7 +613,8 @@ class AIRouter(BaseAIService):
     # real fallback path).
     def chat(self, system, user, *, context=None, structured=True, max_tokens=None):
         last_exc = None
-        for index, candidate in enumerate(self.candidates):
+        ordered = self._ordered_candidates(system, user, context, max_tokens)
+        for index, candidate in enumerate(ordered):
             try:
                 return candidate.chat(
                     system, user, context=context, structured=structured,
@@ -582,7 +636,8 @@ class AIRouter(BaseAIService):
 
     def chat_stream(self, system, user, *, context=None, structured=True, max_tokens=None):
         last_exc = None
-        for index, candidate in enumerate(self.candidates):
+        ordered = self._ordered_candidates(system, user, context, max_tokens)
+        for index, candidate in enumerate(ordered):
             yielded = False
             try:
                 for piece in candidate.chat_stream(

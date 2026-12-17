@@ -203,6 +203,34 @@ class RouterTests(SimpleTestCase):
         router = AIRouter([first, second], feature="tutor")
         self.assertEqual("".join(router.chat_stream("s", "u", structured=False)), "streamed")
 
+    def test_dynamic_ordering_demotes_cooled_candidate(self):
+        # Intelligent distribution: a candidate whose models are in
+        # provider cooldown must be demoted behind an available one for
+        # this call, instead of burning latency/quota on it first.
+        class CooledStub(_StubService):
+            def __init__(self, name, behavior, cooldown=0):
+                super().__init__(name, behavior)
+                self._cooldown = cooldown
+
+            def _model_unavailable(self, model, est=0):
+                return (self._cooldown, "tokens") if self._cooldown else None
+
+            def _scheduler_scope(self, model):
+                return model
+
+        cooled = CooledStub("a", {"ok": "a"}, cooldown=600)
+        available = CooledStub("b", {"ok": "b"}, cooldown=0)
+        router = AIRouter([cooled, available], feature="analysis")
+        self.assertEqual(router.chat("s", "u"), {"ok": "b"})
+        self.assertEqual((cooled.calls, available.calls), (0, 1))
+
+        # Among cooled candidates, the soonest retry goes first.
+        late = CooledStub("c", {"ok": "c"}, cooldown=600)
+        soon = CooledStub("d", {"ok": "d"}, cooldown=30)
+        router = AIRouter([late, soon], feature="analysis")
+        self.assertEqual(router.chat("s", "u"), {"ok": "d"})
+        self.assertEqual((late.calls, soon.calls), (0, 1))
+
     def test_model_chain_prefixes_and_with_model_owner(self):
         groq = _StubService("g", {})
         gemini = GeminiService(key="k", feature="analysis", session=Mock())

@@ -1906,7 +1906,9 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
           ? <><p className="muted">{s.analysisFailedBody}</p>
             <button className="button primary" onClick={() => retry(course.id)}>{s.retryPrepare} <ArrowRight size={16} /></button></>
           : <><p><strong>{progress}%</strong> · {stage}</p>
-            <p className="muted">{s.analysisWaiting}</p></>}
+            {course.status === 'queued' && course.error_code
+              ? <p className="muted">{localizedError({ code: course.error_code, retryAfter: course.retry_after }, user?.language || 'en', '')}</p>
+              : <p className="muted">{s.analysisWaiting}</p>}</>}
       </section>
     </>
   }
@@ -2930,7 +2932,7 @@ export default function App() {
         const data = await api(`/courses/${selectedCourse}/status/`)
         if (!active) return
         setCourses((previous) => previous.map((course) => course.id === selectedCourse
-          ? { ...course, status: data.status, progress: data.progress, total: data.total, message: data.message } : course))
+          ? { ...course, status: data.status, progress: data.progress, total: data.total, message: data.message, error_code: data.error_code || '', retry_after: data.retry_after || 0 } : course))
         if (data.status === 'ready') {
           await refresh()
         } else if (data.status === 'failed') {
