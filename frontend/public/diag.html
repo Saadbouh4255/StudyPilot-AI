@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>StudyPilot startup diagnostic</title>
+<style>
+  body{font-family:-apple-system,system-ui,sans-serif;background:#050e26;color:#e8eefc;margin:0;padding:20px;line-height:1.5}
+  h1{font-size:1.3rem;margin:0 0 4px}
+  p.sub{color:#9db4d8;margin:0 0 16px;font-size:.92rem}
+  button{background:#384cce;color:#fff;border:0;border-radius:10px;padding:12px 18px;font-size:1rem;font-weight:700;margin:0 8px 10px 0}
+  button.secondary{background:#16294f}
+  pre{background:#0a1730;border:1px solid #1e3a6e;border-radius:12px;padding:14px;white-space:pre-wrap;word-break:break-word;font-size:.85rem;max-height:55vh;overflow:auto}
+  .ok{color:#4ade80}.bad{color:#f87171}.warn{color:#fbbf24}
+</style>
+</head>
+<body>
+<h1>StudyPilot startup diagnostic</h1>
+<p class="sub">Privacy-safe: this page shows timings and statuses only — never cookies, tokens, or credentials.</p>
+<button id="run">Run startup tests</button>
+<button id="recover" class="secondary">Unregister SW + clear caches + reload</button>
+<pre id="out">loading…</pre>
+<script>
+(function () {
+  var out = document.getElementById('out');
+  var lines = [];
+  function log(msg, cls) { lines.push(msg); out.textContent = lines.join('\n'); if (cls) out.className = cls; }
+  function timedFetch(label, url, opts) {
+    var t0 = Date.now();
+    var ctrl = ('AbortController' in window) ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 8000) : null;
+    var o = Object.assign({}, opts || {});
+    if (ctrl) o.signal = ctrl.signal;
+    return fetch(url, o).then(function (r) {
+      if (timer) clearTimeout(timer);
+      return r.text().then(function (txt) {
+        log(label + ': status ' + r.status + ' in ' + (Date.now() - t0) + 'ms, bodyBytes=' + txt.length);
+      });
+    }).catch(function (e) {
+      if (timer) clearTimeout(timer);
+      log(label + ': FAILED (' + (e && e.name ? e.name : 'error') + ') after ' + (Date.now() - t0) + 'ms');
+    });
+  }
+  function run() {
+    lines = [];
+    var ua = navigator.userAgent || '';
+    log('UA(iPhone?)=' + (/iPhone|iPad/.test(ua)) + ' lang=' + (navigator.language || '?'));
+    var controlled = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+    log('SW controller: ' + (controlled ? navigator.serviceWorker.controller.scriptURL : 'none'));
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function (regs) {
+        log('SW registrations: ' + regs.length + regs.map(function (r) {
+          return ' [scope=' + r.scope + ' active=' + (r.active ? r.active.state : 'none') + ' waiting=' + (r.waiting ? 'yes' : 'no') + ' installing=' + (r.installing ? 'yes' : 'no') + ']';
+        }).join(''));
+      }).catch(function (e) { log('SW registrations: error ' + (e && e.name)); });
+    } else { log('SW registrations: unsupported'); }
+    if ('caches' in window) {
+      caches.keys().then(function (keys) {
+        log('Cache Storage: ' + (keys.length ? keys.join(', ') : '(empty)'));
+        return Promise.all(keys.map(function (k) {
+          return caches.open(k).then(function (c) { return c.keys().then(function (ks) { log('  cache ' + k + ': ' + ks.length + ' entr(ies)'); }); });
+        }));
+      }).catch(function (e) { log('Cache Storage: error ' + (e && e.name)); });
+    }
+    try {
+      var lm = 'sp-diag-probe';
+      localStorage.setItem(lm, '1');
+      var ok = localStorage.getItem(lm) === '1';
+      localStorage.removeItem(lm);
+      log('localStorage write/read: ' + (ok ? 'OK' : 'MISMATCH'));
+    } catch (e) { log('localStorage write/read: FAILED (' + (e && e.name) + ')'); }
+    if ('indexedDB' in window) {
+      var done = false;
+      var req;
+      try { req = indexedDB.open('studypilot-offline', 2); } catch (e) { log('IndexedDB open: threw ' + (e && e.name)); }
+      if (req) {
+        var to = setTimeout(function () { if (!done) { done = true; log('IndexedDB open: TIMEOUT 3s'); } }, 3000);
+        req.onsuccess = function () { if (!done) { done = true; clearTimeout(to); try { req.result.close(); } catch (e) {} log('IndexedDB open: OK'); } };
+        req.onerror = function () { if (!done) { done = true; clearTimeout(to); log('IndexedDB open: ERROR'); } };
+        req.onblocked = function () { if (!done) { done = true; clearTimeout(to); log('IndexedDB open: BLOCKED'); } };
+      }
+    } else { log('IndexedDB open: unsupported'); }
+    timedFetch('GET /api/health/ plain', '/api/health/')
+      .then(function () { return timedFetch('GET /api/health/ probe-style (signal+no-store)', '/api/health/', { cache: 'no-store', credentials: 'same-origin' }); })
+      .then(function () { return timedFetch('GET /api/auth/csrf/ credentials', '/api/auth/csrf/', { credentials: 'same-origin' }); })
+      .then(function () { return timedFetch('GET /api/auth/me/ credentials', '/api/auth/me/', { credentials: 'same-origin' }); })
+      .then(function () { log('DONE'); });
+  }
+  document.getElementById('run').addEventListener('click', run);
+  document.getElementById('recover').addEventListener('click', function () {
+    var jobs = [];
+    if ('serviceWorker' in navigator) {
+      jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) {
+        return Promise.all(rs.map(function (r) { return r.unregister(); }));
+      }).catch(function () {}));
+    }
+    if ('caches' in window) {
+      jobs.push(caches.keys().then(function (ks) {
+        return Promise.all(ks.map(function (k) { return caches.delete(k); }));
+      }).catch(function () {}));
+    }
+    Promise.all(jobs).then(function () { location.reload(); }, function () { location.reload(); });
+    setTimeout(function () { location.reload(); }, 3000);
+  });
+  run();
+})();
+</script>
+</body>
+</html>
