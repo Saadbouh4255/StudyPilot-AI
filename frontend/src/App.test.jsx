@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App.jsx'
 import { api, downloadReport } from './api'
 import { existsSync, readFileSync } from 'node:fs'
@@ -139,6 +139,29 @@ describe('StudyPilot interface', () => {
       delete global.fetch
     }
   })
+
+  it('boot timeout renders the auth shell with a retry instead of gating forever', async () => {
+    // Regression (2026-12-17 iPhone normal Safari): auth bootstrap stalls
+    // left the app on "Connecting…" indefinitely. After 10s it must render
+    // provisionally, offer Retry, and still upgrade to the real session
+    // when the pending bootstrap finally resolves.
+    let resolveMe
+    mockBackend({ '/auth/me/': async () => new Promise((resolve) => { resolveMe = resolve }) })
+    global.fetch = vi.fn(async () => { throw new Error('still waking') })
+    vi.useFakeTimers()
+    try {
+      render(<App />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(10001) })
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+      await act(async () => { resolveMe(profile) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+      expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+      delete global.fetch
+    }
+  }, 20000)
 
   it('exports real reports from the export center', async () => {
     render(<App />)

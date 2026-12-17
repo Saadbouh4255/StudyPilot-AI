@@ -172,6 +172,28 @@ class WorkerRefillTests(TestCase):
             process_quiz_job(resumed)
         self.assertEqual(mock_get2.call_args, (("quiz",), {"priority": 0}))
 
+    def test_daily_quota_queues_instead_of_failing_resume_loop(self):
+        # Regression (2026-12-17 iPhone): quota_exceeded fell through to the
+        # failed branch, so "Resume generation" re-failed instantly with the
+        # same quota error forever. Quota must queue with retry_at instead,
+        # preserving saved questions.
+        from datetime import timedelta
+
+        saved = _question("Already saved?")
+        self.job.questions = [saved]
+        self.job.generated_count = 1
+        self.job.save(update_fields=["questions", "generated_count"])
+        service = Mock()
+        service._max_completion_tokens = 65536
+        err = GroqError("quota_exceeded", "daily quota exhausted", 429, retry_after=3600, rate_limit_kind="daily")
+        with patch("studyai.course_processing.run_task", side_effect=err):
+            process_quiz_job(self.job, service=service)
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.status, "queued")
+        self.assertEqual(self.job.generated_count, 1)
+        self.assertEqual(self.job.questions, [saved])
+        self.assertGreater(self.job.retry_at, self.job.updated_at + timedelta(minutes=30))
+
     def test_invalid_batch_refills_instead_of_failing_job(self):
         good = [_question("What keeps planets in orbit?"), _question("Why does the Moon stay near Earth?")]
         service = Mock()

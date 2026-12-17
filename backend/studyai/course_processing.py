@@ -579,14 +579,20 @@ def process_quiz_job(job, *, service=None):
             job.refresh_from_db()
             if job.status in ("cancelled", "ready"):
                 return
-            if exc.code in ("rate_limited", "quota_deferred"):
+            if exc.code in ("rate_limited", "quota_deferred", "quota_exceeded"):
                 # Provider quota cycles must not consume the transient-failure
                 # budget: a long job may legitimately wait out many cooldowns.
+                # quota_exceeded (incl. daily exhaustion) previously fell to
+                # the failed branch below, so Resume re-failed instantly with
+                # the identical quota error in a loop until the window reset
+                # (observed live: resume never progressed; navigating away
+                # and back later worked once quota returned).
                 delay = max(30, exc.retry_after or 0)
                 job.status = "queued"
                 job.retry_at = timezone.now() + timedelta(seconds=delay)
                 kind_label = (
                     "scheduler reserve" if exc.code == "quota_deferred"
+                    else "daily quota" if getattr(exc, "rate_limit_kind", None) == "daily"
                     else getattr(exc, "rate_limit_kind", None) or "rate limit"
                 )
                 job.error = f"Waiting for quiz-generation {kind_label} quota; retry in about {delay} seconds."

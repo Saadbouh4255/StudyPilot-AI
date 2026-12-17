@@ -1,4 +1,4 @@
-const CACHE_NAME = 'studypilot-shell-v5';
+const CACHE_NAME = 'studypilot-shell-v6';
 const APP_SHELL = ['/', '/index.html'];
 // Navigations try the network briefly, then fall back to the cached shell.
 // On networks where DNS/connectivity hangs (observed 2026-12-15: router
@@ -27,8 +27,18 @@ function cachePut(request, response) {
 
 // Start the network fetch now, refresh the cache in the background when it
 // lands (even if the caller already stopped waiting), and race a timeout.
+function rawFetch(request) {
+  // Safari can throw synchronously for navigate-mode requests passed to
+  // fetch(); fall back to a plain URL fetch in that case.
+  try {
+    return fetch(request);
+  } catch {
+    return fetch(request.url);
+  }
+}
+
 function networkRaced(request, event) {
-  const network = fetch(request).then((response) => {
+  const network = rawFetch(request).then((response) => {
     if (response && response.ok) cachePut(request, response).catch(() => {});
     return response;
   });

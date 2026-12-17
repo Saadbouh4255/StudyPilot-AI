@@ -755,6 +755,45 @@ describe('Phase C-G UI integration', () => {
     expect(api.mock.calls.filter(([path]) => path === '/knowledge-dna/')).toHaveLength(1)
   })
 
+  it('resumable quiz banner offers start-with-available and applies finalized questions', async () => {
+    // Regression (2026-12-17 iPhone): a failed/resumable job only offered
+    // "Resume", which could loop on the same quota error, while saved
+    // questions stayed hidden until navigating away and back.
+    mockBackend({
+      '/quiz/generate/': async () => ({ job_id: 'job-r1', status: 'queued', generated_count: 5, requested_count: 20 }),
+      '/quiz/generate/job-r1/status/': async () => ({ status: 'failed', generated_count: 5, requested_count: 20, resumable: true, cancellable: false, error: 'Daily quota exhausted' }),
+      '/quiz/generate/job-r1/finalize/': async () => ({
+        status: 'ready', quiz_id: 'quiz-r1', generated_count: 5, requested_count: 20,
+        questions: [{ question: 'Saved partial question?', options: ['a', 'b', 'c', 'd'], correct_index: 0, explanation: 'Gravity.', source_quote: 'Gravity keeps planets in orbit.' }],
+      }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'My courses' }))
+    fireEvent.click(screen.getByRole('button', { name: /Physics Gravity keeps planets/i }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Practice quiz' }))
+    const start = await screen.findByRole('button', { name: 'Start with 5 questions' }, { timeout: 9000 })
+    fireEvent.click(start)
+    expect(await screen.findByText('Saved partial question?')).toBeInTheDocument()
+  }, 20000)
+
+  it('Knowledge DNA reloads on tab re-entry so quiz mastery updates without page reload', async () => {
+    let calls = 0
+    mockBackend({
+      '/courses/course-1/knowledge-dna/': async () => {
+        calls += 1
+        return { course_id: 'course-1', concepts: [{ id: 'c1', title: 'Gravity', detail: 'Mass attracts mass.', source_quote: 'Gravity keeps planets in orbit.', mastery: { category: 'unassessed', evidence_count: 0, observed_correct: 0 }, relations: [] }] }
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue learning' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Knowledge DNA' }))
+    expect((await screen.findAllByText('Gravity')).length).toBeGreaterThan(0)
+    const afterFirst = calls
+    fireEvent.click(screen.getByRole('tab', { name: 'AI tutor' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Knowledge DNA' }))
+    await waitFor(() => expect(calls).toBeGreaterThan(afterFirst))
+  })
+
   it('AI Tutor attaches a document, shows a chip, and removes it', async () => {
     mockBackend({
       '/tutor/attachments/': async (options = {}) => (options.method === 'POST'

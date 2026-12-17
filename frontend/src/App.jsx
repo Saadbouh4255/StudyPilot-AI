@@ -1127,6 +1127,43 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
     if (!jobProgress?.jobId) return
     try { await api(`/quiz/generate/${jobProgress.jobId}/cancel/`, { method: 'POST', body: {} }) } catch {}
   }
+  // Silent background sync while the resumable banner is showing: the
+  // worker keeps generating server-side after a failure/resume, and the
+  // student must see saved questions appear without navigating away and
+  // back (observed live defect). Bounded (~30 min), stops on terminal
+  // states, and applying a ready quiz cancels the banner exactly once.
+  const resumableId = resumableJob?.id || null
+  useEffect(() => {
+    if (!resumableId || jobProgress) return undefined
+    let cancelled = false
+    let polls = 0
+    const tick = async () => {
+      polls += 1
+      if (cancelled || polls > 225) return
+      try {
+        const st = await api(`/quiz/generate/${resumableId}/status/`)
+        if (cancelled) return
+        if (st.status === 'ready' && (st.quiz_id || st.questions)) {
+          setResumableJob(null)
+          await applyGenerated(st)
+          return
+        }
+        if (st.status === 'failed' || st.status === 'cancelled') {
+          setResumableJob((prev) => (prev ? {
+            ...prev, generated: st.generated_count || prev.generated, total: st.requested_count || prev.total,
+          } : prev))
+          return
+        }
+        setResumableJob((prev) => (prev ? {
+          ...prev, generated: st.generated_count || 0, total: st.requested_count || prev.total,
+        } : prev))
+      } catch {}
+      if (!cancelled) timer = setTimeout(tick, 8000)
+    }
+    let timer = setTimeout(tick, 8000)
+    return () => { cancelled = true; clearTimeout(timer) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumableId, !!jobProgress])
   const resumeJob = async () => {
     if (!resumableJob?.id) return
     const resumed = await run(`/quiz/generate/${resumableJob.id}/resume/`, {})
@@ -1266,6 +1303,7 @@ function QuizPanel({ course, run, busy, refresh, notify, user, initialGenerated 
     </div>}
     {resumableJob && !jobProgress && <div className="field">
       <span>{s.resumeSaved}{resumableJob.smart ? '' : ` (${resumableJob.generated} of ${resumableJob.total})`}</span>
+      {resumableJob.generated > 0 && <button type="button" className="button outline small" disabled={busy} onClick={async () => { const fin = await finalizeQuizJob(resumableJob.id); if (fin) await applyGenerated(fin) }}>{(s.quizStartWith || '').replace('{count}', resumableJob.generated)}</button>}
       <button type="button" className="button primary small" onClick={resumeJob} disabled={busy}>{s.resumeGeneration}</button>
     </div>}
     <button className="button outline" type="button" onClick={generate} disabled={busy || !!jobProgress}><Plus size={17} /> {s.generateQuiz}</button>
@@ -1819,7 +1857,11 @@ function CourseDetail({ course, courses = [], back, run, busy, refresh, history,
       if (data) { await loadDna() }
     } finally { setDnaLoading(false) }
   }
-  useEffect(() => { if (tab === 'dna' && !dna && !dnaLoading) loadDna() }, [tab])
+  // Always reload on entering the DNA tab: concepts persist server-side
+  // and mastery is recomputed from quiz evidence, so returning from the
+  // quiz tab (or after a background generation finished) must resync
+  // without a page reload. Cheap GET; guarded only against overlap.
+  useEffect(() => { if (tab === 'dna' && !dnaLoading) loadDna() }, [tab])
   const onTabKey = (event, id) => {
     const current = tabIds.indexOf(id)
     const next = event.key === 'ArrowRight' ? (current + 1) % tabIds.length :
@@ -2758,7 +2800,7 @@ export default function App() {
     let cancelled = false
     const reveal = setTimeout(() => { if (!cancelled) setBackendSlow(true) }, 1200)
     const probe = async () => {
-      for (let attempt = 0; attempt < 24 && !cancelled; attempt += 1) {
+      for (let attempt = 0; attempt < 24 && !cancelled && userRef.current === undefined; attempt += 1) {
         try {
           const ctrl = new AbortController()
           const timeout = setTimeout(() => ctrl.abort(), 6000)
@@ -2772,13 +2814,39 @@ export default function App() {
     probe()
     return () => { cancelled = true; clearTimeout(reveal) }
   }, [])
-  useEffect(() => {
+  // Boot must never gate rendering indefinitely (observed on iOS Safari
+  // normal browsing: stuck on "Connecting…" while Private Browsing, with
+  // no service worker, loaded instantly). If auth bootstrap has not
+  // resolved in 10s, render the app shell provisionally (auth screen)
+  // with a Retry affordance; the bootstrap keeps running in the
+  // background and upgrades the session silently when it resolves.
+  const bootAttemptRef = useRef(0)
+  const userRef = useRef(undefined)
+  useEffect(() => { userRef.current = user }, [user])
+  const [bootDegraded, setBootDegraded] = useState(false)
+  const runBoot = () => {
+    const attempt = ++bootAttemptRef.current
     api('/auth/csrf/').then(() => api('/auth/me/')).then((current) => {
-      if (!current?.username) { setUser(null); return }
-      setUser(current)
-      if (current.onboarded) refresh().catch((error) => setNotice(error.message))
-    }).catch(() => setUser(null))
+      if (bootAttemptRef.current !== attempt) return
+      setUser((prev) => {
+        if (prev !== undefined) return prev
+        return current?.username ? current : null
+      })
+      if (current?.username && current.onboarded && userRef.current?.username !== current.username) {
+        refresh().catch((error) => setNotice(error.message))
+      }
+    }).catch(() => {
+      if (bootAttemptRef.current === attempt) {
+        setUser((prev) => (prev === undefined ? null : prev))
+      }
+    })
     api('/status/').then(setStatus).catch(() => {})
+  }
+  useEffect(() => {
+    runBoot()
+    const timer = setTimeout(() => { if (userRef.current === undefined) setBootDegraded(true) }, 10000)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   useEffect(() => {
     const onKey = (event) => {
@@ -2804,7 +2872,7 @@ export default function App() {
       // script after fixes, bypassing any stale HTTP-cached copy that
       // could keep a broken worker in control. Keep ?v= in step with
       // CACHE_NAME bumps in public/service-worker.js.
-      navigator.serviceWorker.register('/service-worker.js?v=5')
+      navigator.serviceWorker.register('/service-worker.js?v=6')
         .then((registration) => { registration.update().catch(() => {}) })
         .catch(() => {})
     } else {
@@ -2995,8 +3063,11 @@ export default function App() {
     lockAllPacks()
     setUser(null); setCourses([]); setDashboard(null); setSelectedCourse(null); setView('dashboard')
   })
-  if (user === undefined) return <div className="loading-screen" role="status"><Brand /><span className="spinner" /> {backendSlow ? (lang === 'fr' ? 'Connexion à StudyPilot AI…' : lang === 'ar' ? 'جارٍ الاتصال بـ StudyPilot AI…' : 'Connecting to StudyPilot AI…') : t.loadingSpace}</div>
-  if (!user) return <><a className="skip-link" href="#main">{t.skipToMain}</a><AuthScreen themeIsDark={themeIsDark} onCycleTheme={() => setThemeMode((m) => (m === 'system' ? 'light' : m === 'light' ? 'dark' : 'system'))} onAuth={auth} busy={busy} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
+  const connectingText = lang === 'fr' ? 'Connexion à StudyPilot AI…' : lang === 'ar' ? 'جارٍ الاتصال بـ StudyPilot AI…' : 'Connecting to StudyPilot AI…'
+  const authScreen = <AuthScreen themeIsDark={themeIsDark} onCycleTheme={() => setThemeMode((m) => (m === 'system' ? 'light' : m === 'light' ? 'dark' : 'system'))} onAuth={auth} busy={busy} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} />
+  if (user === undefined && bootDegraded) return <><a className="skip-link" href="#main">{t.skipToMain}</a><div className="boot-retry-bar" role="alert"><span>{connectingText}</span><button type="button" className="button outline small" onClick={() => runBoot()}>{lang === 'fr' ? 'Réessayer' : lang === 'ar' ? 'حاول مجدداً' : 'Try again'}</button></div>{authScreen}</>
+  if (user === undefined) return <div className="loading-screen" role="status"><Brand /><span className="spinner" /> {backendSlow ? connectingText : t.loadingSpace}</div>
+  if (!user) return <><a className="skip-link" href="#main">{t.skipToMain}</a>{authScreen}</>
   if (!user.onboarded) return <><a className="skip-link" href="#main">{t.skipToMain}</a><Onboarding user={user} save={saveOnboarding} busy={busy} lang={lang} themeIsDark={themeIsDark} onCycleTheme={() => setThemeMode((m) => (m === 'system' ? 'light' : m === 'light' ? 'dark' : 'system'))} notice={<Notice notice={noticeState} lang={lang} clear={() => setNotice('')} />} /></>
   const currentCourse = courses.find((course) => course.id === selectedCourse)
   const readyCourses = courses.filter((course) => !course.status || course.status === 'ready')

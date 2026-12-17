@@ -2483,3 +2483,19 @@ label{letter-spacing:.01em}
    Notice alone was easy to miss on mobile; the question stays above). */
 .live-error{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink)}
 .live-error p{margin:0;flex:1 1 200px}
+
+/* Boot degraded banner: shown only if auth bootstrap stalls >10s; the app
+   shell (auth screen) renders underneath so the UI is never gated on the
+   backend. */
+.boot-retry-bar{position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);inset-inline:12px;z-index:130;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 16px;border-radius:14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);box-shadow:var(--sp-shadow-md)}
+
+/* Upload panel: long unbroken filenames (e.g. Chapitre_5_Bases_de_Donnees_
+   Packages.pptx) blew out the grid track (min-content) and pushed the form
+   past the viewport on mobile. Every level may shrink + wrap. */
+.upload-panel{min-width:0;max-width:100%}
+.upload-head>*{min-width:0}
+.upload-form>*{min-width:0}
+.file-drop{min-width:0;max-width:100%}
+.file-drop label{display:block;min-width:0;max-width:100%}
+.file-drop label strong,.file-drop label span{overflow-wrap:anywhere}
+.segmented{flex-wrap:wrap;max-width:100%}
