@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>StudyPilot isolated diagnostic</title>
+<style>
+  body{font-family:-apple-system,system-ui,sans-serif;background:#050e26;color:#e8eefc;margin:0;padding:20px;line-height:1.5}
+  h1{font-size:1.25rem;margin:0 0 4px}
+  p.sub{color:#9db4d8;margin:0 0 16px;font-size:.92rem}
+  button{background:#384cce;color:#fff;border:0;border-radius:10px;padding:12px 18px;font-size:1rem;font-weight:700;margin:0 8px 10px 0}
+  pre{background:#0a1730;border:1px solid #1e3a6e;border-radius:12px;padding:14px;white-space:pre-wrap;word-break:break-word;font-size:.85rem;max-height:58vh;overflow:auto}
+</style>
+</head>
+<body>
+<h1>Isolated diagnostic (no service worker on this origin)</h1>
+<p class="sub">Timings and statuses only — no cookies, tokens, or credentials are shown.</p>
+<button id="run">Run tests</button>
+<pre id="out">starting…</pre>
+<script>
+(function () {
+  var out = document.getElementById('out');
+  var lines = [];
+  function log(m) { lines.push(m); out.textContent = lines.join('\n'); }
+  function timedFetch(label, url, opts, timeoutMs) {
+    var t0 = Date.now();
+    var ms = timeoutMs || 8000;
+    var ctrl = ('AbortController' in window) ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, ms) : null;
+    var o = Object.assign({}, opts || {});
+    if (ctrl) o.signal = ctrl.signal;
+    return fetch(url, o).then(function (r) {
+      if (timer) clearTimeout(timer);
+      return r.text().then(function (txt) {
+        log(label + ': status ' + r.status + ' in ' + (Date.now() - t0) + 'ms bytes=' + txt.length);
+      });
+    }).catch(function (e) {
+      if (timer) clearTimeout(timer);
+      log(label + ': FAILED ' + (e && e.name ? e.name : 'error') + ' after ' + (Date.now() - t0) + 'ms');
+    });
+  }
+  var PROD = 'https://studypilot-ai-dusky-chi.vercel.app';
+  var API = 'https://studypilot-api-mc6v.onrender.com';
+  function run() {
+    lines = [];
+    var ua = navigator.userAgent || '';
+    log('origin=' + location.origin);
+    log('UA(iPhone?)=' + (/iPhone|iPad/.test(ua)) + ' lang=' + (navigator.language || '?') + ' online=' + navigator.onLine);
+    log('SW controller on THIS origin: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? navigator.serviceWorker.controller.scriptURL : 'none'));
+    try {
+      localStorage.setItem('sp-diag', '1');
+      log('localStorage: ' + (localStorage.getItem('sp-diag') === '1' ? 'OK' : 'MISMATCH'));
+      localStorage.removeItem('sp-diag');
+    } catch (e) { log('localStorage: FAILED ' + (e && e.name)); }
+    if ('indexedDB' in window) {
+      var done = false, req;
+      try { req = indexedDB.open('sp-diag-db', 1); } catch (e) { log('IndexedDB: threw ' + (e && e.name)); }
+      if (req) {
+        var to = setTimeout(function () { if (!done) { done = true; log('IndexedDB: TIMEOUT 3s'); } }, 3000);
+        req.onsuccess = function () { if (!done) { done = true; clearTimeout(to); try { req.result.close(); } catch (e) {} log('IndexedDB: OK'); } };
+        req.onerror = function () { if (!done) { done = true; clearTimeout(to); log('IndexedDB: ERROR'); } };
+        req.onblocked = function () { if (!done) { done = true; clearTimeout(to); log('IndexedDB: BLOCKED'); } };
+      }
+    } else { log('IndexedDB: unsupported'); }
+    timedFetch('GET prod-frontend /api/health/ (same-origin-style via vercel rewrite)', PROD + '/api/health/')
+      .then(function () { return timedFetch('GET backend-direct /api/health/', API + '/api/health/'); })
+      .then(function () { return timedFetch('GET backend-direct /api/auth/csrf/ credentials', API + '/api/auth/csrf/', { credentials: 'include' }); })
+      .then(function () { return timedFetch('GET backend-direct /api/auth/me/ credentials', API + '/api/auth/me/', { credentials: 'include' }); })
+      .then(function () { return timedFetch('GET prod-frontend index hash-check /diag.html', PROD + '/diag.html'); })
+      .then(function () { log('DONE'); });
+  }
+  document.getElementById('run').addEventListener('click', run);
+  run();
+})();
+</script>
+</body>
+</html>
