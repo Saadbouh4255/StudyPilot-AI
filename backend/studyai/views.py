@@ -2142,6 +2142,13 @@ def analyze(request):
                         "If it is a scan, try a clearer scan or a text-based PDF.",
                         supported_details()))
                 sync_text = text
+                # Free the raw upload + per-page lists before the (potentially
+                # minutes-long) synchronous analysis below: on the 512 MiB
+                # Render container shared with the worker process, holding
+                # every copy through the AI call is a needless peak.
+                del data, digital, reader
+                import gc as _gc
+                _gc.collect()
             else:
                 if not ocr_ready:
                     return _document_error_response(DocumentError(

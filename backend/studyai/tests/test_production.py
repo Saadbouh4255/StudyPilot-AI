@@ -29,6 +29,22 @@ class SlashlessRouteTests(SimpleTestCase):
         # UptimeRobot rechecks with HEAD: must also be 200, not 405.
         self.assertEqual(client.head("/api/health/").status_code, 200)
 
+    def test_worker_recycles_between_jobs_to_bound_memory(self):
+        # Regression (2026-12-17 Render OOM at 512Mi): the long-lived
+        # worker process (shared container with gunicorn) accumulated
+        # arenas/caches until the cgroup killed the instance. It must
+        # exit between jobs (supervisor restarts it; checkpoints in DB
+        # make the restart lossless) by job count or RSS.
+        from studyai.management.commands.process_ai_jobs import (
+            _RECYCLE_AFTER_JOBS, _RECYCLE_RSS_MB, _should_recycle,
+        )
+
+        self.assertFalse(_should_recycle(0, 100))
+        self.assertFalse(_should_recycle(_RECYCLE_AFTER_JOBS - 1, 100))
+        self.assertTrue(_should_recycle(_RECYCLE_AFTER_JOBS, 100))
+        self.assertTrue(_should_recycle(1, _RECYCLE_RSS_MB + 1))
+        self.assertLess(_RECYCLE_RSS_MB, 512)
+
     def test_status_and_me_without_trailing_slash(self):
         client = Client()
         self.assertEqual(client.get("/api/status").status_code, 200)
