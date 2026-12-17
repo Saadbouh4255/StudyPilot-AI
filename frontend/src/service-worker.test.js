@@ -43,10 +43,11 @@ function loadServiceWorker(fetchImpl) {
   return { listeners, cache, cacheStore, caches: sandbox.caches }
 }
 
-function dispatchFetch(listeners, method, url) {
+function dispatchFetch(listeners, method, url, mode) {
   const event = {
-    request: { method, url },
+    request: { method, url, mode, headers: new Headers() },
     responsePromise: null,
+    waitUntil() {},
     respondWith(promise) { this.responsePromise = promise },
   }
   listeners.fetch(event)
@@ -124,6 +125,19 @@ describe('service worker caching policy', () => {
     const event = dispatchFetch(listeners, 'GET', 'http://localhost/assets/index-abc.js')
     const response = await event.responsePromise
     expect(response.shell).not.toBe(true)
+  })
+
+  it('navigate-mode requests are fetched by URL string, never by Request object', async () => {
+    // Regression (iPhone normal browsing stuck on Connecting while Private
+    // Browsing worked): passing a navigate-mode Request to fetch() stalls
+    // or throws in iOS Safari's service worker, wedging the navigation
+    // that would deliver recovery code. URL fetch avoids the mode trap.
+    const seen = []
+    const fetchImpl = vi.fn(async (arg) => { seen.push(typeof arg); return { ok: true, clone() { return this } } })
+    const { listeners } = loadServiceWorker(fetchImpl)
+    const event = dispatchFetch(listeners, 'GET', 'http://localhost/', 'navigate')
+    await event.responsePromise
+    expect(seen[0]).toBe('string')
   })
 
   it('navigation falls back to the cached shell when the network fails', async () => {

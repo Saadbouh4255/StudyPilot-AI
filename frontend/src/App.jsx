@@ -2828,7 +2828,13 @@ export default function App() {
   const [bootDegraded, setBootDegraded] = useState(false)
   const runBoot = () => {
     const attempt = ++bootAttemptRef.current
-    api('/auth/csrf/').then(() => api('/auth/me/')).then((current) => {
+    // Bounded bootstrap: abort after 10s so a hung request cannot hold
+    // the boot promise (and the UI) open forever; the degraded shell +
+    // Retry affordance take over meanwhile (see bootDegraded below).
+    const ctrl = new AbortController()
+    const bootTimer = setTimeout(() => ctrl.abort(), 10000)
+    api('/auth/csrf/', { signal: ctrl.signal }).then(() => api('/auth/me/', { signal: ctrl.signal })).then((current) => {
+      clearTimeout(bootTimer)
       if (bootAttemptRef.current !== attempt) return
       setUser((prev) => {
         if (prev !== undefined) return prev
@@ -2838,6 +2844,7 @@ export default function App() {
         refresh().catch((error) => setNotice(error.message))
       }
     }).catch(() => {
+      clearTimeout(bootTimer)
       if (bootAttemptRef.current === attempt) {
         setUser((prev) => (prev === undefined ? null : prev))
       }
@@ -2874,7 +2881,7 @@ export default function App() {
       // script after fixes, bypassing any stale HTTP-cached copy that
       // could keep a broken worker in control. Keep ?v= in step with
       // CACHE_NAME bumps in public/service-worker.js.
-      navigator.serviceWorker.register('/service-worker.js?v=6')
+      navigator.serviceWorker.register('/service-worker.js?v=7')
         .then((registration) => { registration.update().catch(() => {}) })
         .catch(() => {})
     } else {
